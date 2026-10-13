@@ -28,16 +28,17 @@ Provider/AnthropicProvider.cs: Anthropic messages 与 base64 图片块
 Provider/EditorHttpPump.cs: EditorApplication.update 泵送，域重载中止
 RecognizeUiPromptBuilder.cs: 规则段取自设置,类型清单从 catalog 遍历,两者拼成 system prompt
 RecognizeUiResponseParser.cs: 剥围栏并解析 elements
-RecognizeNode.cs: 标注节点,坐标始终相对原图;isTemplate 标记 catalog 生成的结构节点
+RecognizeNode.cs: 标注节点,坐标始终相对原图;TrySetRect 是 x/y/w/h 唯一入口;isTemplate 标记 catalog 生成的结构节点
 RecognizePromptSettings.cs: 识图规则段,存 EditorPrefs,可改可复位;类型清单不在此处
-RecognizeTree.cs: 由包含关系建初始父子级,处理拖拽、成环拒绝和命中
+RecognizeTree.cs: 由包含关系建初始父子级,处理拖拽、成环拒绝、增加子节点和命中
+RecognizeBoxDrag.cs: 左栏绿框边线命中与移动/缩放会话,不是 EditorWindow;属性区 Pos X/Y Width/Height 像素字段也在这里画
 RecognizeProjectFile.cs: .uirecognize 项目文件读写,不含密钥
 RecognizeProjectImporter.cs: 让 Project 双击 .uirecognize 打开标注窗口
 Provider/VisionProviders.cs: 按协议选适配器,OpenAI 与 DeepSeek 共用 chat/completions,Gemini 走 generateContent
 ModelSettingsWindow.cs: 聊天与生图两套模型配置,各自含协议、endpoint、model、Key;识图只读聊天
 ImageGenerateWindow.cs: 生图窗口,只读生图配置,结果保存为 png
-UIRecognizeWindow.cs: 左栏原图与绿框,未知类型用虚线;右栏可改类型、右键删除和拖拽层级
-Tests/RecognizeTreeTests.cs: 建树、拖拽、命中和项目文件往返
+UIRecognizeWindow.cs: 左栏原图与绿框,选中后可拖动/缩放;未知类型用虚线;右栏可增加/删除节点、拖拽层级;工具栏「清空」只留 root,置脏不写盘
+Tests/RecognizeTreeTests.cs: 建树、拖拽、命中、TryAddChild、TrySetRect/边线命中、项目文件往返
 Tests/: EditMode 测试，与工具同在 Assembly-CSharp-Editor
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

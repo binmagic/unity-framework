@@ -1,7 +1,7 @@
 /**
- * [INPUT]: 依赖 UnityEditor 的 EditorWindow/Selection/EditorPrefs,依赖识别请求、RecognizeTree 与 RecognizeProjectFile
+ * [INPUT]: 依赖 UnityEditor 的 EditorWindow/Selection/EditorPrefs,依赖识别请求、RecognizeTree、RecognizeBoxDrag 与 RecognizeProjectFile
  * [OUTPUT]: 对外提供菜单 Tools/UI/识图生成 UI,以及 OpenProject 供双击 .uirecognize 恢复标注
- * [POS]: UIRecognize 的编辑器入口,左栏画原图和绿框,右栏编辑层级;不生成 prefab 或 Lua
+ * [POS]: UIRecognize 的编辑器入口,左栏画原图和绿框,选中后可拖动/缩放;右栏可增加/删除节点、拖拽层级;不生成 prefab 或 Lua
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System.Collections.Generic;
@@ -31,7 +31,8 @@ public sealed class UIRecognizeWindow : EditorWindow
     int imageHeight;
     bool busy;
     Vector2 treeScroll;
-    RecognizeTree tree = new RecognizeTree();
+    RecognizeTree tree = RecognizeTree.FromElements(null, "原图", 0, 0);
+    RecognizeBoxDrag boxDrag = new RecognizeBoxDrag();
     UIRecognizeCatalog catalog;
 
     [MenuItem("Tools/UI/识图生成 UI")]
@@ -55,6 +56,7 @@ public sealed class UIRecognizeWindow : EditorWindow
     void OnDisable()
     {
         EditorHttpPump.Abort();
+        boxDrag.Abort();
         busy = false;
     }
 
@@ -182,9 +184,10 @@ public sealed class UIRecognizeWindow : EditorWindow
         imageWidth = selected.width;
         imageHeight = selected.height;
         imageGuid = AssetDatabase.AssetPathToGUID(path);
-        tree = new RecognizeTree();
+        tree = RecognizeTree.FromElements(null, selected.name, selected.width, selected.height, catalog);
         selectedId = string.Empty;
         hasUnsavedChanges = false;
+        boxDrag.Abort();
     }
 
     void UseProjectSelection()
@@ -215,6 +218,14 @@ public sealed class UIRecognizeWindow : EditorWindow
             }
 
             note = EditorGUILayout.TextField(note);
+            using (new EditorGUI.DisabledScope(busy || tree.Nodes.Count <= 1))
+            {
+                if (GUILayout.Button("清空", GUILayout.Width(60f)))
+                {
+                    ClearAnnotations();
+                }
+            }
+
             using (new EditorGUI.DisabledScope(busy || image == null))
             {
                 if (GUILayout.Button(busy ? "识别中..." : "识别", GUILayout.Width(80f)))
@@ -240,22 +251,15 @@ public sealed class UIRecognizeWindow : EditorWindow
         GUI.DrawTexture(dest, image, ScaleMode.ScaleToFit);
         foreach (var node in tree.Nodes)
         {
-            if (node.id == RecognizeTree.RootId)
+            if (node.id == RecognizeTree.RootId || node.isTemplate)
             {
                 continue;
             }
 
-            // 模板节点是 catalog 给的结构,不画框,避免盖在真实识别框上。
-            if (node.isTemplate)
-            {
-                continue;
-            }
-
-            // 颜色只由 selectedId 决定,取消选中后下一帧自然画回蓝色。
             var selected = node.id == selectedId;
             var color = selected ? SelectedBox : NormalBox;
             Handles.color = color;
-            var rect = new Rect(dest.x + node.x * dest.width, dest.y + node.y * dest.height, node.w * dest.width, node.h * dest.height);
+            var rect = RecognizeBoxDrag.ToScreen(dest, node);
             if (node.isUnknown)
             {
                 DrawDashed(rect, color);
@@ -267,17 +271,22 @@ public sealed class UIRecognizeWindow : EditorWindow
 
             if (selected)
             {
-                Handles.color = color;
                 Handles.DrawAAPolyLine(3f, Corner(rect));
+                if (!busy)
+                {
+                    boxDrag.DrawHandles(rect);
+                }
             }
         }
 
-        var current = Event.current;
-        if (current.type == EventType.MouseDown && dest.Contains(current.mousePosition))
+        bool changed;
+        if (boxDrag.HandleEvent(dest, tree, ref selectedId, busy, out changed))
         {
-            var hit = tree.Hit((current.mousePosition.x - dest.x) / dest.width, (current.mousePosition.y - dest.y) / dest.height);
-            selectedId = hit == null ? string.Empty : hit.id;
-            current.Use();
+            if (changed)
+            {
+                MarkDirty();
+            }
+
             Repaint();
         }
     }
@@ -287,7 +296,16 @@ public sealed class UIRecognizeWindow : EditorWindow
         GUI.Box(area, GUIContent.none);
         GUILayout.BeginArea(area);
         treeScroll = EditorGUILayout.BeginScrollView(treeScroll);
-        DrawRows(RecognizeTree.RootId, 0);
+        var root = tree.Find(RecognizeTree.RootId);
+        if (root != null)
+        {
+            DrawRow(root, 0);
+            if (root.expanded)
+            {
+                DrawRows(RecognizeTree.RootId, 1);
+            }
+        }
+
         EditorGUILayout.EndScrollView();
         DrawInspector();
         GUILayout.EndArea();
@@ -297,31 +315,37 @@ public sealed class UIRecognizeWindow : EditorWindow
     {
         foreach (var node in tree.Children(parentId))
         {
-            var row = GUILayoutUtility.GetRect(20f, 20f);
-            if (node.id == selectedId)
-            {
-                EditorGUI.DrawRect(row, new Color(0.2f, 0.45f, 0.25f, 0.35f));
-            }
+            DrawRow(node, depth);
+        }
+    }
 
-            var label = new Rect(row.x + depth * 16f, row.y, row.width, row.height);
-            var children = tree.Children(node.id);
-            if (children.Count > 0 && GUI.Button(new Rect(label.x, label.y, 16f, 16f), node.expanded ? "▾" : "▸", EditorStyles.label))
-            {
-                node.expanded = !node.expanded;
-                MarkDirty();
-            }
+    void DrawRow(RecognizeNode node, int depth)
+    {
+        var row = GUILayoutUtility.GetRect(20f, 20f);
+        if (node.id == selectedId)
+        {
+            EditorGUI.DrawRect(row, new Color(0.2f, 0.45f, 0.25f, 0.35f));
+        }
 
-            var style = node.isTemplate ? TemplateRowStyle() : EditorStyles.label;
-            GUI.Label(new Rect(label.x + 18f, label.y, label.width - 18f, label.height),
-                node.name + "   " + TypeLabel(node), style);
-            if (!node.isTemplate)
-            {
-                HandleRow(row, node);
-            }
-            if (node.expanded)
-            {
-                DrawRows(node.id, depth + 1);
-            }
+        var label = new Rect(row.x + depth * 16f, row.y, row.width, row.height);
+        var children = tree.Children(node.id);
+        if (children.Count > 0 && GUI.Button(new Rect(label.x, label.y, 16f, 16f), node.expanded ? "▾" : "▸", EditorStyles.label))
+        {
+            node.expanded = !node.expanded;
+            MarkDirty();
+        }
+
+        var style = node.isTemplate ? TemplateRowStyle() : EditorStyles.label;
+        GUI.Label(new Rect(label.x + 18f, label.y, label.width - 18f, label.height),
+            node.name + "   " + TypeLabel(node), style);
+        if (!node.isTemplate)
+        {
+            HandleRow(row, node);
+        }
+
+        if (node.id != RecognizeTree.RootId && node.expanded)
+        {
+            DrawRows(node.id, depth + 1);
         }
     }
 
@@ -346,7 +370,8 @@ public sealed class UIRecognizeWindow : EditorWindow
         // 不能用 GUIUtility.keyboardControl != 0 判断:它是「当前键盘控件 id」,
         // 属性区的 Slider 与 TextField 每帧都申请 id,那个条件会把删除全拦下。
         var focused = GUI.GetNameOfFocusedControl();
-        if (focused == NameFieldControl || focused == TextFieldControl)
+        if (focused == NameFieldControl || focused == TextFieldControl
+            || (!string.IsNullOrEmpty(focused) && focused.StartsWith(RecognizeBoxDrag.RectFieldPrefix)))
         {
             return;
         }
@@ -363,6 +388,19 @@ public sealed class UIRecognizeWindow : EditorWindow
         Repaint();
     }
 
+    void AddChildUnder(string parentId)
+    {
+        var child = tree.TryAddChild(parentId);
+        if (child == null)
+        {
+            return;
+        }
+
+        selectedId = child.id;
+        MarkDirty();
+        Repaint();
+    }
+
     void HandleRow(Rect row, RecognizeNode node)
     {
         var current = Event.current;
@@ -370,14 +408,23 @@ public sealed class UIRecognizeWindow : EditorWindow
         {
             selectedId = node.id;
             var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("删除"), false, () =>
+            menu.AddItem(new GUIContent("增加"), false, () => AddChildUnder(node.id));
+            if (node.id == RecognizeTree.RootId)
             {
-                if (tree.Remove(node.id))
+                menu.AddDisabledItem(new GUIContent("删除"));
+            }
+            else
+            {
+                menu.AddItem(new GUIContent("删除"), false, () =>
                 {
-                    selectedId = string.Empty;
-                    MarkDirty();
-                }
-            });
+                    if (tree.Remove(node.id))
+                    {
+                        selectedId = string.Empty;
+                        MarkDirty();
+                    }
+                });
+            }
+
             menu.ShowAsContext();
             current.Use();
             return;
@@ -388,9 +435,13 @@ public sealed class UIRecognizeWindow : EditorWindow
             selectedId = node.id;
             // 从名称/文案框点回树时要放掉焦点,否则 Delete 会被当成编辑文字而放行。
             GUI.FocusControl(null);
-            DragAndDrop.PrepareStartDrag();
-            DragAndDrop.SetGenericData(DragKey, node.id);
-            DragAndDrop.StartDrag(node.name);
+            if (node.id != RecognizeTree.RootId)
+            {
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.SetGenericData(DragKey, node.id);
+                DragAndDrop.StartDrag(node.name);
+            }
+
             current.Use();
         }
 
@@ -413,18 +464,18 @@ public sealed class UIRecognizeWindow : EditorWindow
         }
 
         var local = (current.mousePosition.y - row.y) / row.height;
-        if (local < 0.25f)
-        {
-            tree.TryReparent(dragged, node.parentId, node.siblingIndex);
-        }
-        else if (local > 0.75f)
-        {
-            tree.TryReparent(dragged, node.parentId, node.siblingIndex + 1);
-        }
-        else
+        if (node.id == RecognizeTree.RootId || (local >= 0.25f && local <= 0.75f))
         {
             node.expanded = true;
             tree.TryReparent(dragged, node.id, tree.Children(node.id).Count);
+        }
+        else if (local < 0.25f)
+        {
+            tree.TryReparent(dragged, node.parentId, node.siblingIndex);
+        }
+        else
+        {
+            tree.TryReparent(dragged, node.parentId, node.siblingIndex + 1);
         }
 
         DragAndDrop.AcceptDrag();
@@ -468,11 +519,8 @@ public sealed class UIRecognizeWindow : EditorWindow
             EditorGUILayout.LabelField("归属", "控件内部文字，已并入上级控件");
         }
 
-        node.x = EditorGUILayout.Slider("原图 x", node.x, 0f, 1f);
-        node.y = EditorGUILayout.Slider("原图 y", node.y, 0f, 1f);
-        node.w = EditorGUILayout.Slider("原图 w", node.w, 0.01f, 1f);
-        node.h = EditorGUILayout.Slider("原图 h", node.h, 0.01f, 1f);
-        if (EditorGUI.EndChangeCheck())
+        var rectChanged = RecognizeBoxDrag.DrawPixelRect(node, imageWidth, imageHeight);
+        if (rectChanged || EditorGUI.EndChangeCheck())
         {
             MarkDirty();
         }
@@ -482,9 +530,6 @@ public sealed class UIRecognizeWindow : EditorWindow
         {
             EditorGUILayout.LabelField("相对父级", px.ToString("0.###") + ", " + py.ToString("0.###") + ", " + pw.ToString("0.###") + ", " + ph.ToString("0.###"));
         }
-
-        EditorGUILayout.LabelField("像素", Mathf.RoundToInt(node.x * imageWidth) + ", " + Mathf.RoundToInt(node.y * imageHeight)
-            + "  " + Mathf.RoundToInt(node.w * imageWidth) + "×" + Mathf.RoundToInt(node.h * imageHeight));
     }
 
     void DrawTypePopup(RecognizeNode node)
@@ -529,6 +574,22 @@ public sealed class UIRecognizeWindow : EditorWindow
         MarkDirty();
     }
 
+    void ClearAnnotations()
+    {
+        if (!EditorUtility.DisplayDialog("清空", "删除当前项目中的框和层级？", "清空", "取消"))
+        {
+            return;
+        }
+
+        tree = RecognizeTree.FromElements(
+            null, image != null ? image.name : "原图", imageWidth, imageHeight, catalog);
+        selectedId = string.Empty;
+        boxDrag.Abort();
+        MarkDirty();
+        status = "已清空识别结果。";
+        Repaint();
+    }
+
     void StartRecognize()
     {
         if (!ModelSettings.IsReady(ModelKind.Chat))
@@ -546,6 +607,7 @@ public sealed class UIRecognizeWindow : EditorWindow
         var bytes = File.ReadAllBytes(path);
         var extension = Path.GetExtension(path).ToLowerInvariant();
         busy = true;
+        boxDrag.Abort();
         var config = ModelSettings.Load(ModelKind.Chat);
         var provider = VisionProviders.Create(config);
         var request = new VisionRequest
@@ -580,6 +642,7 @@ public sealed class UIRecognizeWindow : EditorWindow
             tree = RecognizeTree.FromElements(
                 new List<RecognizedUiElement>(normalized.Elements), image.name, imageWidth, imageHeight, catalog);
             selectedId = string.Empty;
+            boxDrag.Abort();
             MarkDirty();
             status = "识别到 " + normalized.Elements.Count + " 个组件。";
         }
@@ -622,6 +685,7 @@ public sealed class UIRecognizeWindow : EditorWindow
             return;
         }
 
+        boxDrag.Abort();
         projectPath = path;
         imageGuid = project.ImageGuid;
         imageWidth = project.ImageWidth;

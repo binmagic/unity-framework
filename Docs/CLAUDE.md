@@ -12,7 +12,7 @@ cowart-recognize-ui-functional-design.md: 识图生成 UI 组件功能设计（C
 
 cowart-recognize-ui-technical-design.md: 上者的技术实现文档。核心价值在流水线定义、噪声过滤阈值（面积 0.001 / 短边 8px / 上限 80）、错误码语义划分（`MalformedResponse` 与 `RecognitionEmpty` 不可混用）——这三组约束被 Unity 版原样继承。
 
-unity-recognize-ui-functional-design.md: 识图标注功能设计。识别后不落盘 prefab/Lua。左栏是原图和绿色识别框，右栏是可拖拽改父子级的树。一次标注存成 Assets 下的 .uirecognize 项目文件，双击恢复原图、框、层级和选中项。
+unity-recognize-ui-functional-design.md: 识图标注功能设计。识别后不落盘 prefab/Lua。左栏原图绿框可点选、可拖动/缩放，右栏树拖拽改父子级。一次标注存成 Assets 下的 .uirecognize 项目文件，双击恢复原图、框、层级和选中项。
 
 unity-recognize-ui-technical-design.md: 上者的技术设计。当前流程见 §13（包含关系建树、框的绘制矩形、拖拽改 parentId）。§1–§12 的生成 prefab/Lua 方案已废止，窗口不再调用。
 

@@ -1019,11 +1019,13 @@ sealed class RecognizeNode {
 
 `nodes` 与 `RecognizeNode` 一致。`imageGuid` 用 `AssetDatabase.AssetPathToGUID` 写入，打开时 `GUIDToAssetPath` 找回贴图。编码 UTF-8 无 BOM。文件中禁止出现 API Key、endpoint、模型名。
 
-保存：窗口有脏标记。拖拽、改属性、删节点、确认重新识别后置脏，标题加 `*`。`Ctrl/Cmd+S` 或「保存」写回；还没有路径时走「另存为」。先写同目录临时文件，再替换目标，避免半截文件。写完 `AssetDatabase.ImportAsset`。
+保存：窗口有脏标记。拖拽、改属性、删节点、确认清空或重新识别后置脏，标题加 `*`。`Ctrl/Cmd+S` 或「保存」写回；还没有路径时走「另存为」。先写同目录临时文件，再替换目标，避免半截文件。写完 `AssetDatabase.ImportAsset`。
 
 打开：双击，或窗口里「打开标注」。`version` 不是 1，或 JSON 无法解析：不打开，对话框说明原因。原图 GUID 找不到：文件仍打开，树和属性可用，左栏显示「找不到原图」，不画框。`imageWidth/Height` 与现贴图不一致：仍载入（坐标是 0–1），状态栏提示尺寸已变。
 
 关闭窗口：有脏标记时三选一，保存 / 不保存 / 取消。取消则不关。
+
+清空：已有节点时先对话框「删除当前项目中的框和层级？」。确认后 `FromElements(null, …)` 只留 root，清选中，置脏，不立刻写盘。识别中或只剩 root 时按钮不可点。
 
 重新识别：已有节点时先对话框「覆盖当前项目中的框和层级？」。确认后替换内存树并置脏，不立刻写盘。
 
@@ -1053,7 +1055,9 @@ parent(child) = 面积最小的节点 P，满足
 
 `Handles.DrawSolidRectangleWithOutline` 在 `GUILayout` 区域里不可靠。用 `GUI.BeginClip(dest)` 之后画 `EditorGUI.DrawRect` 四条边，或在 `Repaint` 事件里用 `Handles`。线色固定 `new Color(0.2f, 0.9f, 0.35f, 1f)`。未知用 4 像素一截的虚线。选中线宽 3，其余 1。
 
-命中测试：鼠标先换成 `dest` 内归一化坐标，再选**包含该点且面积最小**的节点。根不参与。
+命中测试：鼠标先换成 `dest` 内归一化坐标，再选**包含该点且面积最小**的节点。根不参与。模板不参与。
+
+选中可编辑节点只加粗线框，不画把手。悬停左右边横向光标，上下边纵向光标，框内平移光标。边线命中在屏幕空间，容差 8px，等距时左右优先于上下。已选中节点的边线优先于 `tree.Hit()`；点内部仍按面积最小。`RecognizeBoxDrag` 持有会话，`GUIUtility.hotControl` 使拖出框仍继续。几何写入 `RecognizeNode.TrySetRect`：最小边 0.01，整框飞出原图则拒绝。平移时整框留在原图内；缩放对边不动。不改子孙几何。识别中不进手势。
 
 ### 13.4 相对父级坐标（只读）
 
@@ -1066,7 +1070,7 @@ parentLocalH = child.h / parent.h
 
 根的相对原图就是它自己。父级宽或高为 0 时显示「—」，不除零。
 
-像素坐标：`round(x * texture.width)` 等四个数，只读。
+属性区 Rect 按 UGUI 排成两行：`Pos X` / `Width`，`Pos Y` / `Height`，单位是原图像素。写入时除以 `imageWidth/Height` 再走 `TrySetRect`。图上拖框改的是同一套归一化字段，下一帧像素框跟上。
 
 ### 13.5 树的拖拽
 
@@ -1080,6 +1084,8 @@ IMGUI 没有现成的 Hierarchy。自己画折叠行，行高 20。
 - 松手后只改 `parentId` 和兄弟的 `siblingIndex`，不改 `x/y/w/h`。
 - `Repaint` 即可。数据是窗口字段，不是另一份缓存。
 
+右键「增加」走 `RecognizeTree.TryAddChild`。模板不能当父。根可以当父。新节点 `id` 扫描现有 `n{数字}` 取 max+1，不复用空洞。矩形相对父框四边各缩 20%；边长低于 0.01 时退回与父框重合。插在该父下最后一个真实子节点之后、模板之前。创建后的拖框仍夹原图，不夹父框。
+
 ### 13.6 与现有代码的边界
 
 | 继续用 | 本流程不调用 |
@@ -1088,7 +1094,7 @@ IMGUI 没有现成的 Hierarchy。自己画折叠行，行高 20。
 | `RecognizeUiError` 里与识别请求相关的码 | `LuaScriptEmitter`、`RegistryPatcher`、`GenerationTransaction` |
 | 窗口菜单 `Tools/UI/识图生成 UI` | 两张 Lua 注册表。已写入的锚点保持不动，不要再往里插行 |
 
-新增类型建议：`RecognizeNode`、`RecognizeTree`（建树、改父级、命中测试）、窗口拆出 `RecognizeImagePane` 与 `RecognizeTreePane`。单文件仍不超过 800 行。
+新增类型建议：`RecognizeNode`、`RecognizeTree`（建树、改父级、命中测试）、`RecognizeBoxDrag`（左栏绿框拖拽会话，非 EditorWindow）。单文件仍不超过 800 行。不要借这次去拆 `RecognizeImagePane`。
 
 ### 13.7 测试
 
@@ -1099,6 +1105,10 @@ IMGUI 没有现成的 Hierarchy。自己画折叠行，行高 20。
 - 拖到自己的子孙被拒绝，`parentId` 不变。
 - 改父级后原图 `x/y/w/h` 不变，相对父级四元组变了。
 - 命中重叠区时返回面积最小的节点。
+- `TrySetRect` 拒绝过小或完全出图，部分出界仍接受。
+- `HitHandle` 边线命中，角上等距时左右优先，中心为 Move。
+- `Propose` 平移把整框夹在原图内；缩放对边不动，边长不小于 0.01。
+- `TryAddChild` 矩形落在父框内；模板当父被拒绝；id 取 max+1 不复用空洞。
 - 保存后再读回，父子级、兄弟顺序、原图坐标、选中 id 与写盘前一致。
 - 读回的 JSON 不含 ApiKey、endpoint、model 字段。
 - version 不对或 JSON 损坏时打开失败，不抛未捕获异常。

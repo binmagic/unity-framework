@@ -1,7 +1,7 @@
 /**
- * [INPUT]: 依赖 NUnit.Framework,依赖 RecognizeTree 与 RecognizeProjectFile
- * [OUTPUT]: 对外提供建树、拖拽和项目文件往返的 EditMode 测试
- * [POS]: UIRecognize 测试层,锁住包含关系、成环拒绝,以及 .uirecognize 不含密钥
+ * [INPUT]: 依赖 NUnit.Framework,依赖 RecognizeTree、RecognizeBoxDrag 与 RecognizeProjectFile
+ * [OUTPUT]: 对外提供建树、拖拽、增加子节点、矩形 helper 和项目文件往返的 EditMode 测试
+ * [POS]: UIRecognize 测试层,锁住包含关系、成环拒绝、TryAddChild、TrySetRect/边线命中,以及 .uirecognize 不含密钥
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System.IO;
@@ -198,6 +198,77 @@ public sealed class RecognizeTreeTests
     }
 
     [Test]
+    public void TryAddChild_PlacesUnknownInsideParent()
+    {
+        var tree = RecognizeTree.FromElements(new[]
+        {
+            Box("Panel1", 0.1f, 0.1f, 0.8f, 0.8f),
+        }, "Shop.png", 1000, 1000);
+        var panel = FindByName(tree, "Panel1");
+        var child = tree.TryAddChild(panel.id);
+        Assert.That(child, Is.Not.Null);
+        Assert.That(child.parentId, Is.EqualTo(panel.id));
+        Assert.That(child.isUnknown, Is.True);
+        Assert.That(child.id, Is.EqualTo("n2"));
+        Assert.That(child.x, Is.EqualTo(0.26f).Within(0.0001f));
+        Assert.That(child.y, Is.EqualTo(0.26f).Within(0.0001f));
+        Assert.That(child.w, Is.EqualTo(0.48f).Within(0.0001f));
+        Assert.That(child.h, Is.EqualTo(0.48f).Within(0.0001f));
+        Assert.That(child.x + child.w, Is.LessThanOrEqualTo(panel.x + panel.w + 0.0001f));
+        Assert.That(child.y + child.h, Is.LessThanOrEqualTo(panel.y + panel.h + 0.0001f));
+    }
+
+    [Test]
+    public void TryAddChild_SkipsDeletedIds()
+    {
+        var tree = RecognizeTree.FromElements(new[]
+        {
+            Box("Panel1", 0.1f, 0.1f, 0.8f, 0.8f),
+            Box("Button1", 0.2f, 0.2f, 0.2f, 0.1f),
+        }, "Shop.png", 1000, 1000);
+        Assert.That(tree.Remove(FindByName(tree, "Button1").id), Is.True);
+        var child = tree.TryAddChild(FindByName(tree, "Panel1").id);
+        Assert.That(child.id, Is.EqualTo("n3"));
+    }
+
+    [Test]
+    public void TryAddChild_OnRoot_UsesInsetOfFullImage()
+    {
+        var tree = RecognizeTree.FromElements(null, "Shop.png", 1000, 1000);
+        var child = tree.TryAddChild(RecognizeTree.RootId);
+        Assert.That(child, Is.Not.Null);
+        Assert.That(child.parentId, Is.EqualTo(RecognizeTree.RootId));
+        Assert.That(child.x, Is.EqualTo(0.2f).Within(0.0001f));
+        Assert.That(child.w, Is.EqualTo(0.6f).Within(0.0001f));
+    }
+
+    [Test]
+    public void TryAddChild_OnTemplate_IsRejected()
+    {
+        var tree = RecognizeTree.FromElements(new[]
+        {
+            Typed("Button1", "ui-button", 0.1f, 0.1f, 0.4f, 0.1f, string.Empty),
+        }, "Shop.png", 1000, 1000, catalog);
+        var template = tree.Children(FindByType(tree, "ui-button").id)[0];
+        Assert.That(template.isTemplate, Is.True);
+        Assert.That(tree.TryAddChild(template.id), Is.Null);
+    }
+
+    [Test]
+    public void TryAddChild_InsertsBeforeTemplates()
+    {
+        var tree = RecognizeTree.FromElements(new[]
+        {
+            Typed("Button1", "ui-button", 0.1f, 0.1f, 0.4f, 0.1f, string.Empty),
+        }, "Shop.png", 1000, 1000, catalog);
+        var button = FindByType(tree, "ui-button");
+        var child = tree.TryAddChild(button.id);
+        var children = tree.Children(button.id);
+        Assert.That(children[0].id, Is.EqualTo(child.id));
+        Assert.That(children[1].isTemplate, Is.True);
+    }
+
+    [Test]
     public void InnerLabel_InsideButton_BecomesChild_AndFillsHostText()
     {
         var tree = RecognizeTree.FromElements(new[]
@@ -370,6 +441,118 @@ public sealed class RecognizeTreeTests
         }
 
         return null;
+    }
+}
+
+public sealed class RecognizeBoxDragTests
+{
+    [Test]
+    public void TrySetRect_RejectsTooSmall_AndKeepsOld()
+    {
+        var node = new RecognizeNode { x = 0.2f, y = 0.3f, w = 0.4f, h = 0.5f };
+        Assert.That(node.TrySetRect(0.2f, 0.3f, 0f, 0.5f), Is.False);
+        Assert.That(node.TrySetRect(0.2f, 0.3f, 0.009f, 0.5f), Is.False);
+        Assert.That(node.TrySetRect(0.2f, 0.3f, 0.4f, 0f), Is.False);
+        Assert.That(node.x, Is.EqualTo(0.2f));
+        Assert.That(node.y, Is.EqualTo(0.3f));
+        Assert.That(node.w, Is.EqualTo(0.4f));
+        Assert.That(node.h, Is.EqualTo(0.5f));
+    }
+
+    [Test]
+    public void TrySetRect_RejectsFullyOffImage()
+    {
+        var node = new RecognizeNode { x = 0.2f, y = 0.2f, w = 0.2f, h = 0.2f };
+        Assert.That(node.TrySetRect(1f, 0.2f, 0.01f, 0.2f), Is.False);
+        Assert.That(node.TrySetRect(0.2f, 1f, 0.2f, 0.01f), Is.False);
+        Assert.That(node.TrySetRect(-0.2f, 0.2f, 0.2f, 0.2f), Is.False);
+        Assert.That(node.x, Is.EqualTo(0.2f));
+        Assert.That(node.w, Is.EqualTo(0.2f));
+    }
+
+    [Test]
+    public void TrySetRect_AcceptsPartialOverflow()
+    {
+        var node = new RecognizeNode();
+        Assert.That(node.TrySetRect(0.9f, 0.1f, 0.2f, 0.2f), Is.True);
+        Assert.That(node.x, Is.EqualTo(0.9f));
+        Assert.That(node.w, Is.EqualTo(0.2f));
+    }
+
+    [Test]
+    public void TrySetRect_WritesLegalRect()
+    {
+        var node = new RecognizeNode();
+        Assert.That(node.TrySetRect(0.1f, 0.2f, 0.3f, 0.4f), Is.True);
+        Assert.That(node.x, Is.EqualTo(0.1f));
+        Assert.That(node.y, Is.EqualTo(0.2f));
+        Assert.That(node.w, Is.EqualTo(0.3f));
+        Assert.That(node.h, Is.EqualTo(0.4f));
+    }
+
+    [Test]
+    public void HitHandle_EdgesBeatInterior_SidesPreferHorizontal()
+    {
+        var box = new Rect(100f, 100f, 200f, 100f);
+        Assert.That(RecognizeBoxDrag.HitHandle(box, new Vector2(100f, 100f)), Is.EqualTo(RecognizeBoxDrag.Handle.W));
+        Assert.That(RecognizeBoxDrag.HitHandle(box, new Vector2(200f, 100f)), Is.EqualTo(RecognizeBoxDrag.Handle.N));
+        Assert.That(RecognizeBoxDrag.HitHandle(box, new Vector2(100f, 150f)), Is.EqualTo(RecognizeBoxDrag.Handle.W));
+        Assert.That(RecognizeBoxDrag.HitHandle(box, new Vector2(200f, 150f)), Is.EqualTo(RecognizeBoxDrag.Handle.Move));
+        Assert.That(RecognizeBoxDrag.HitHandle(box, new Vector2(10f, 10f)), Is.EqualTo(RecognizeBoxDrag.Handle.None));
+    }
+
+    [Test]
+    public void Propose_Move_ClampsInsideImage()
+    {
+        float x, y, w, h;
+        RecognizeBoxDrag.Propose(
+            RecognizeBoxDrag.Handle.Move, 0.4f, 0.4f, 0.3f, 0.3f,
+            new Vector2(0.5f, 0.5f), new Vector2(2f, -1f),
+            out x, out y, out w, out h);
+        Assert.That(x + w, Is.EqualTo(1f).Within(0.0001f));
+        Assert.That(y, Is.EqualTo(0f).Within(0.0001f));
+        Assert.That(w, Is.EqualTo(0.3f));
+        Assert.That(h, Is.EqualTo(0.3f));
+    }
+
+    [Test]
+    public void Propose_ResizeE_KeepsLeftEdge()
+    {
+        float x, y, w, h;
+        RecognizeBoxDrag.Propose(
+            RecognizeBoxDrag.Handle.E, 0.2f, 0.2f, 0.3f, 0.2f,
+            new Vector2(0.5f, 0.3f), new Vector2(0.8f, 0.3f),
+            out x, out y, out w, out h);
+        Assert.That(x, Is.EqualTo(0.2f));
+        Assert.That(w, Is.EqualTo(0.6f).Within(0.0001f));
+        Assert.That(y, Is.EqualTo(0.2f));
+        Assert.That(h, Is.EqualTo(0.2f));
+    }
+
+    [Test]
+    public void Propose_ResizeW_KeepsRightEdgeAtMinSize()
+    {
+        float x, y, w, h;
+        RecognizeBoxDrag.Propose(
+            RecognizeBoxDrag.Handle.W, 0.2f, 0.2f, 0.3f, 0.2f,
+            new Vector2(0.2f, 0.3f), new Vector2(0.9f, 0.3f),
+            out x, out y, out w, out h);
+        Assert.That(x + w, Is.EqualTo(0.5f).Within(0.0001f));
+        Assert.That(w, Is.EqualTo(0.01f).Within(0.0001f));
+    }
+
+    [Test]
+    public void Propose_ResizeNW_KeepsBottomRight()
+    {
+        float x, y, w, h;
+        RecognizeBoxDrag.Propose(
+            RecognizeBoxDrag.Handle.NW, 0.2f, 0.2f, 0.4f, 0.4f,
+            new Vector2(0.2f, 0.2f), new Vector2(0.3f, 0.3f),
+            out x, out y, out w, out h);
+        Assert.That(x + w, Is.EqualTo(0.6f).Within(0.0001f));
+        Assert.That(y + h, Is.EqualTo(0.6f).Within(0.0001f));
+        Assert.That(x, Is.EqualTo(0.3f).Within(0.0001f));
+        Assert.That(y, Is.EqualTo(0.3f).Within(0.0001f));
     }
 }
 

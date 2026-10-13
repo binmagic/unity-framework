@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 RecognizeNode 与 UiElementNormalizer 产出的 RecognizedUiElement
- * [OUTPUT]: 对外提供 RecognizeTree 的建树、改父级、命中与相对父坐标
- * [POS]: UIRecognize 标注层级的唯一规则实现,窗口只调用这里,不自己改 parentId
+ * [OUTPUT]: 对外提供 RecognizeTree 的建树、改父级、增加子节点、命中与相对父坐标
+ * [POS]: UIRecognize 标注层级的唯一规则实现,窗口只调用这里,不自己改 parentId 或塞节点
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System;
@@ -260,6 +260,54 @@ public sealed class RecognizeTree
         }
     }
 
+    public RecognizeNode TryAddChild(string parentId)
+    {
+        var parent = Find(parentId);
+        if (parent == null || parent.isTemplate)
+        {
+            return null;
+        }
+
+        var index = NextNodeIndex();
+        var child = new RecognizeNode
+        {
+            id = "n" + index.ToString(),
+            parentId = parent.id,
+            name = "Node" + index.ToString(),
+            guessedName = "Node" + index.ToString(),
+            isUnknown = true,
+            expanded = true,
+        };
+        if (!PlaceInsideParent(child, parent))
+        {
+            child.TrySetRect(parent.x, parent.y, parent.w < 0.01f ? 0.01f : parent.w, parent.h < 0.01f ? 0.01f : parent.h);
+        }
+
+        var siblings = Children(parent.id);
+        var insert = siblings.Count;
+        for (var i = 0; i < siblings.Count; i++)
+        {
+            if (siblings[i].isTemplate)
+            {
+                insert = i;
+                break;
+            }
+        }
+
+        child.siblingIndex = insert;
+        for (var i = 0; i < siblings.Count; i++)
+        {
+            if (siblings[i].siblingIndex >= insert)
+            {
+                siblings[i].siblingIndex++;
+            }
+        }
+
+        parent.expanded = true;
+        nodes.Add(child);
+        return child;
+    }
+
     public RecognizeNode Find(string id)
     {
         foreach (var node in nodes)
@@ -366,6 +414,49 @@ public sealed class RecognizeTree
         }
 
         return true;
+    }
+
+    int NextNodeIndex()
+    {
+        var max = 0;
+        foreach (var node in nodes)
+        {
+            int index;
+            if (TryParseNodeIndex(node.id, out index) && index > max)
+            {
+                max = index;
+            }
+        }
+
+        return max + 1;
+    }
+
+    static bool TryParseNodeIndex(string id, out int index)
+    {
+        index = 0;
+        if (string.IsNullOrEmpty(id) || id[0] != 'n' || id.Length < 2)
+        {
+            return false;
+        }
+
+        for (var i = 1; i < id.Length; i++)
+        {
+            if (id[i] < '0' || id[i] > '9')
+            {
+                return false;
+            }
+        }
+
+        return int.TryParse(id.Substring(1), out index);
+    }
+
+    static bool PlaceInsideParent(RecognizeNode child, RecognizeNode parent)
+    {
+        return child.TrySetRect(
+            parent.x + parent.w * 0.2f,
+            parent.y + parent.h * 0.2f,
+            parent.w * 0.6f,
+            parent.h * 0.6f);
     }
 
     public RecognizeNode Hit(float x, float y)
