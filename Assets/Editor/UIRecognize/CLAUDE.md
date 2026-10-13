@@ -1,0 +1,43 @@
+# UIRecognize/
+
+> L2 | 父级: [../../CLAUDE.md](../../CLAUDE.md)
+
+编辑器识图生成 UI。选中贴图，调用视觉模型，按 catalog 白名单生成 UGUI prefab 与 Lua Config/View/Ctrl，并登记两张窗口表。
+
+## 成员清单
+
+UiComponentKind.cs: 可挂载组件枚举，排除裸构建会崩的 Slider 与自定义 ScrollView
+UiComponentResolver.cs: 枚举到 Type 的唯一映射，锁住 NewButton/NewTMPText 无命名空间
+RecognizeUiError.cs: 错误码、异常与用户文案
+UIRecognizeCatalog.cs: 白名单 ScriptableObject，别名归一与 Validate
+UIRecognizeCatalogFactory.cs: 默认 18 条目录，菜单「创建识图组件目录」
+RectTransformMapper.cs: 750×1350 根尺寸与左上锚点换算
+UiElementNormalizer.cs: 草稿过滤、截断、节点命名
+LuaIdentifier.cs: kebab 转 PascalCase 与字段名
+UiPrefabPlan.cs: 节点计划、绑定计划
+UiPrefabPlanner.cs: 识别结果到计划，按钮文案落到 Text 子节点
+LuaScriptEmitter.cs: Config/View/Ctrl 文本，LF，文本组件用 UINewTMPText
+RecognizeUiPaths.cs: prefab、Lua 目录与两张真表路径
+RegistryPatcher.cs: 锚点注入与原字节还原，CRLF
+UiPrefabBuilder.cs: 按计划写 prefab，销毁临时对象
+GenerationManifest.cs: 产物清单与回滚顺序
+GenerationTransaction.cs: 批处理落盘，失败先停批处理再回滚
+GenerationSteps.cs: prefab、Lua、注册表三步
+Provider/IVisionProvider.cs: 视觉模型适配缝
+Provider/AnthropicProvider.cs: Anthropic messages 与 base64 图片块
+Provider/EditorHttpPump.cs: EditorApplication.update 泵送，域重载中止
+RecognizeUiPromptBuilder.cs: 规则段取自设置,类型清单从 catalog 遍历,两者拼成 system prompt
+RecognizeUiResponseParser.cs: 剥围栏并解析 elements
+RecognizeNode.cs: 标注节点,坐标始终相对原图;isTemplate 标记 catalog 生成的结构节点
+RecognizePromptSettings.cs: 识图规则段,存 EditorPrefs,可改可复位;类型清单不在此处
+RecognizeTree.cs: 由包含关系建初始父子级,处理拖拽、成环拒绝和命中
+RecognizeProjectFile.cs: .uirecognize 项目文件读写,不含密钥
+RecognizeProjectImporter.cs: 让 Project 双击 .uirecognize 打开标注窗口
+Provider/VisionProviders.cs: 按协议选适配器,OpenAI 与 DeepSeek 共用 chat/completions,Gemini 走 generateContent
+ModelSettingsWindow.cs: 聊天与生图两套模型配置,各自含协议、endpoint、model、Key;识图只读聊天
+ImageGenerateWindow.cs: 生图窗口,只读生图配置,结果保存为 png
+UIRecognizeWindow.cs: 左栏原图与绿框,未知类型用虚线;右栏可改类型、右键删除和拖拽层级
+Tests/RecognizeTreeTests.cs: 建树、拖拽、命中和项目文件往返
+Tests/: EditMode 测试，与工具同在 Assembly-CSharp-Editor
+
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

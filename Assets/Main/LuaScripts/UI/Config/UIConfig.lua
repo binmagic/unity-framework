@@ -27,6 +27,8 @@ local UIConfig = {
 
 	-- 通用消息提示条（UIUtil.ShowTips 依赖）
 	[UIWindowNames.UICommonMessageBar] = "UI.UICommonMessageBar.Config",
+	-- [识图生成] 以下由工具维护
+	-- [识图生成结束]
 }
 --[[
 local UIConfig = {}

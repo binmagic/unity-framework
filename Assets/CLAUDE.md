@@ -32,10 +32,11 @@ unity-lianlian-copy/
 │   └── launcher.unity          # 启动场景
 ├── ProjectSettings/            # Unity 项目设置
 ├── Packages/                   # Unity Package Manager 配置
+├── Docs/                       # 设计文档（功能设计 / 技术实现成对组织）
 └── AssetBundles/               # 打包产物
 ```
 
-> 本工程从上游 SLG 母工程裁剪而来。母工程曾有 `MapEditor/`、`Tools/`、`Docs/`、`proj_android/`、`proj_xcode/`、`proj_CN/` 等目录，本工程未包含；`Scripts`、`DataTable` 在母工程是 Git 子模块，本工程为主仓库直接追踪。
+> 本工程从上游 SLG 母工程裁剪而来。母工程曾有 `MapEditor/`、`Tools/`、`proj_android/`、`proj_xcode/`、`proj_CN/` 等目录，本工程未包含；`Scripts`、`DataTable` 在母工程是 Git 子模块，本工程为主仓库直接追踪。`Docs/` 为本工程新建，非母工程遗留。
 
 ---
 
