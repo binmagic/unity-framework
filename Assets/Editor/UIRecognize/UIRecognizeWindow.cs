@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 UnityEditor 的 EditorWindow/Selection/EditorPrefs,依赖识别请求、RecognizeTree、RecognizeBoxDrag 与 RecognizeProjectFile
  * [OUTPUT]: 对外提供菜单 Tools/UI/识图生成 UI,以及 OpenProject 供双击 .uirecognize 恢复标注
- * [POS]: UIRecognize 的编辑器入口,左栏画原图和绿框,选中后可拖动/缩放;右栏可增加/删除节点、拖拽层级;不生成 prefab 或 Lua
+ * [POS]: UIRecognize 的编辑器入口,左栏画原图和绿框,选中后可拖动/缩放;右栏可增加/删除节点、拖拽层级;工具栏「参考图」打开风格生图;不生成 prefab 或 Lua
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System.Collections.Generic;
@@ -217,6 +217,14 @@ public sealed class UIRecognizeWindow : EditorWindow
                 ModelSettingsWindow.Open();
             }
 
+            using (new EditorGUI.DisabledScope(!CanOpenStyle()))
+            {
+                if (GUILayout.Button("参考图", GUILayout.Width(60f)))
+                {
+                    OpenStyle();
+                }
+            }
+
             note = EditorGUILayout.TextField(note);
             using (new EditorGUI.DisabledScope(busy || tree.Nodes.Count <= 1))
             {
@@ -236,6 +244,46 @@ public sealed class UIRecognizeWindow : EditorWindow
         }
 
         titleContent = new GUIContent(FileName() + (hasUnsavedChanges ? "*" : string.Empty));
+    }
+
+    bool CanOpenStyle()
+    {
+        return image != null && !busy && HasStyleSource(tree);
+    }
+
+    static bool HasStyleSource(RecognizeTree source)
+    {
+        var nodes = source == null ? null : source.Nodes;
+        if (nodes == null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node != null && node.id != RecognizeTree.RootId && !node.isTemplate)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void OpenStyle()
+    {
+        string error;
+        var snapshot = StyleSnapshot.Capture(
+            image, imageWidth, imageHeight, imageGuid, tree.Nodes, catalog, out error);
+        if (snapshot == null)
+        {
+            status = error;
+            EditorUtility.DisplayDialog("无法打开参考图", error, "确定");
+            return;
+        }
+
+        StyleReferenceWindow.Open(snapshot);
     }
 
     void DrawImage(Rect area)

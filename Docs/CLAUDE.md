@@ -16,6 +16,10 @@ unity-recognize-ui-functional-design.md: 识图标注功能设计。识别后不
 
 unity-recognize-ui-technical-design.md: 上者的技术设计。当前流程见 §13（包含关系建树、框的绘制矩形、拖拽改 parentId）。§1–§12 的生成 prefab/Lua 方案已废止，窗口不再调用。
 
+unity-style-reference-generate-functional-design.md: 风格参考生图功能设计。识图窗口「模型」后增加「参考图」，弹出窗口带布局原图、一张风格参考图和当前树快照，生成组件布局不变、风格跟随参考图的新 UI 图。只写设计，不写代码。不替代 Tools/UI/生图。
+
+unity-style-reference-generate-technical-design.md: 上者的技术实现。新窗口自持请求，打 OpenAI `/v1/images/edits`（两张 png + 提示词），不走 `EditorHttpPump`（全局单请求，关窗会掐掉别人）也不走 `IVisionProvider`。节点框是 0–1 归一化，进清单前换算成像素。Endpoint、Model、ApiKey 取生图配置；Protocol 只作闸，不换实现，非 OpenAI 拒绝发送。
+
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
 法则: 成员完整·一行一文件·父级链接·技术词前置
