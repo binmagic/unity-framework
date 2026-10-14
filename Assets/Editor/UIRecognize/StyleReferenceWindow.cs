@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 StyleSnapshot、StyleImageRequest、StyleImageResponse,依赖 ModelSettings 的生图配置
  * [OUTPUT]: 对外提供 StyleReferenceWindow.Open
- * [POS]: 风格参考生图窗口,自持一个请求,不走 EditorHttpPump,也不调用文字生图窗口
+ * [POS]: 风格参考生图窗口,自持一个请求,不走 EditorHttpPump;结果可另存,也可写回识图窗口并清空其标注
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System;
@@ -161,6 +161,11 @@ public sealed class StyleReferenceWindow : EditorWindow
             EditorGUILayout.LabelField("结果预览");
             using (new EditorGUI.DisabledScope(png == null))
             {
+                if (GUILayout.Button("写回识别界面", GUILayout.Width(110f)))
+                {
+                    WriteBack();
+                }
+
                 if (GUILayout.Button("保存为 PNG", GUILayout.Width(100f)))
                 {
                     SavePng();
@@ -359,6 +364,26 @@ public sealed class StyleReferenceWindow : EditorWindow
         DestroyTexture(ref style);
         stylePng = null;
         status = "已清除风格参考图。";
+    }
+
+    void WriteBack()
+    {
+        var directory = snapshot == null ? "Assets" : snapshot.imageDirectory;
+        if (!directory.StartsWith("Assets", StringComparison.Ordinal) || !Directory.Exists(directory))
+        {
+            status = "原图不在工程内，无法写回";
+            return;
+        }
+
+        var assetPath = AssetDatabase.GenerateUniqueAssetPath(
+            directory + "/" + (snapshot == null ? "image" : snapshot.imageName) + "_styled.png");
+        File.WriteAllBytes(assetPath, png);
+        AssetDatabase.ImportAsset(assetPath);
+        var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+        var recognize = EditorWindow.GetWindow<UIRecognizeWindow>("识图标注", false);
+        recognize.ReplaceImage(texture);
+        recognize.Focus();
+        status = "已写回 " + assetPath + "，识别结果已清空。";
     }
 
     void SavePng()

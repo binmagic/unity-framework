@@ -34,15 +34,16 @@ RecognizeTree.cs: 由包含关系建初始父子级,处理拖拽、成环拒绝�
 RecognizeBoxDrag.cs: 左栏绿框边线命中与移动/缩放会话,不是 EditorWindow;属性区 Pos X/Y Width/Height 像素字段也在这里画
 RecognizeProjectFile.cs: .uirecognize 项目文件读写,不含密钥
 RecognizeProjectImporter.cs: 让 Project 双击 .uirecognize 打开标注窗口
-Provider/VisionProviders.cs: 按协议选适配器,OpenAI 与 DeepSeek 共用 chat/completions,Gemini 走 generateContent
+Provider/VisionProviders.cs: 按协议选适配器,OpenAI 与 DeepSeek 共用 chat/completions,Gemini 走 generateContent;取文本时跳过带 thought 的 part,答案不在第一个 part 时仍能拿到
+Tests/GeminiResponseTests.cs: Gemini 响应取文本,思考段在前时取后面的 JSON,无思考标记时取第一个 part
 ModelSettingsWindow.cs: 聊天与生图两套模型配置,各自含协议、endpoint、model、Key;识图只读聊天
 ImageGenerateWindow.cs: 生图窗口,只读生图配置,结果保存为 png
 StyleSnapshot.cs: 风格生图的快照与像素换算,打开瞬间从识图窗口拷走,过滤根与模板节点
 StylePrompt.cs: 风格生图提示词,布局、风格、文案三段固定在前,补充说明只追加在末尾
 StyleImageRequest.cs: 组装 /v1/images/edits 的 multipart,协议只作闸,只构造不发送
 StyleImageResponse.cs: 从响应正文取 b64_json,失败不抛异常
-StyleReferenceWindow.cs: 风格参考生图窗口,自持请求与泵,不走 EditorHttpPump
-UIRecognizeWindow.cs: 左栏原图与绿框,选中后可拖动/缩放;未知类型用虚线;右栏可增加/删除节点、拖拽层级;工具栏「模型」后是「参考图」,无原图、识别中或只有根时灰掉;「清空」只留 root,置脏不写盘
+StyleReferenceWindow.cs: 风格参考生图窗口,自持请求与泵,不走 EditorHttpPump;「写回识别界面」把生成图存成同目录新 png,识图窗口换图并清空标注
+UIRecognizeWindow.cs: 左栏原图与绿框,选中后可拖动/缩放;未知类型用虚线;右栏可增加/删除节点、拖拽层级;工具栏「模型」后是「参考图」,无原图、识别中或只有根时灰掉;ReplaceImage 接受风格图写回,换图时清空框;「清空」只留 root,置脏不写盘
 Tests/StyleReferenceTests.cs: 快照过滤、像素换算、提示词、multipart 与失败不覆盖
 Tests/RecognizeTreeTests.cs: 建树、拖拽、命中、TryAddChild、TrySetRect/边线命中、项目文件往返
 Tests/: EditMode 测试，与工具同在 Assembly-CSharp-Editor

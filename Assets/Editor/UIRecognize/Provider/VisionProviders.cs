@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 UnityEngine.Networking,依赖 IVisionProvider,不引用 LitJson
  * [OUTPUT]: 对外提供 OpenAiCompatibleProvider、GeminiProvider 与 VisionProviders.Create
- * [POS]: UIRecognize 的协议适配层,按 ModelProtocol 选实现;OpenAI 与 DeepSeek 共用 chat/completions 报文
+ * [POS]: UIRecognize 的协议适配层,按 ModelProtocol 选实现;OpenAI 与 DeepSeek 共用 chat/completions 报文;Gemini 取文本时跳过带 thought 标记的 part
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System;
@@ -149,10 +149,24 @@ public static class VisionProviders
 
     internal static string ReadQuoted(string body, string marker, int from)
     {
+        string value;
+        int next;
+        if (!TryReadQuoted(body, marker, from, out value, out next))
+        {
+            throw new RecognizeUiException(RecognizeUiError.MalformedResponse, "响应里没有文本");
+        }
+
+        return value;
+    }
+
+    internal static bool TryReadQuoted(string body, string marker, int from, out string value, out int next)
+    {
+        value = string.Empty;
+        next = from;
         var start = (body ?? string.Empty).IndexOf(marker, from < 0 ? 0 : from, StringComparison.Ordinal);
         if (start < 0)
         {
-            throw new RecognizeUiException(RecognizeUiError.MalformedResponse, "响应里没有文本");
+            return false;
         }
 
         start = body.IndexOf('"', start + marker.Length);
@@ -161,23 +175,25 @@ public static class VisionProviders
             throw new RecognizeUiException(RecognizeUiError.MalformedResponse, "响应文本格式不对");
         }
 
-        var value = new StringBuilder();
+        var builder = new StringBuilder();
         for (var i = start + 1; i < body.Length; i++)
         {
             var ch = body[i];
             if (ch == '"')
             {
-                return value.ToString();
+                value = builder.ToString();
+                next = i + 1;
+                return true;
             }
 
             if (ch != '\\' || i + 1 >= body.Length)
             {
-                value.Append(ch);
+                builder.Append(ch);
                 continue;
             }
 
             var escaped = body[++i];
-            value.Append(escaped == 'n' ? '\n' : escaped == 'r' ? '\r' : escaped == 't' ? '\t' : escaped);
+            builder.Append(escaped == 'n' ? '\n' : escaped == 'r' ? '\r' : escaped == 't' ? '\t' : escaped);
         }
 
         throw new RecognizeUiException(RecognizeUiError.MalformedResponse, "响应文本没有结束");
@@ -293,8 +309,39 @@ public sealed class GeminiProvider : IVisionProvider
     public string ExtractText(string responseBody)
     {
         var body = responseBody ?? string.Empty;
-        var candidates = body.IndexOf("\"candidates\"", StringComparison.Ordinal);
-        return VisionProviders.ReadQuoted(body, "\"text\":", candidates);
+        var from = body.IndexOf("\"candidates\"", StringComparison.Ordinal);
+        if (from < 0)
+        {
+            from = 0;
+        }
+
+        // 思考段是散文,答案是 JSON。不靠 thought 标记的位置判断:
+        // 标记夹在两个 "text" 之间,按位置切分总会把它算进相邻的那一段。
+        string fallback = null;
+        while (from < body.Length)
+        {
+            string text;
+            int next;
+            if (!VisionProviders.TryReadQuoted(body, "\"text\":", from, out text, out next))
+            {
+                break;
+            }
+
+            fallback = text;
+            if (text.TrimStart().StartsWith("{", StringComparison.Ordinal))
+            {
+                return text;
+            }
+
+            from = next;
+        }
+
+        if (fallback != null)
+        {
+            return fallback;
+        }
+
+        throw new RecognizeUiException(RecognizeUiError.MalformedResponse, "响应里没有文本");
     }
 
     public RecognizeUiError ClassifyError(UnityWebRequest request)

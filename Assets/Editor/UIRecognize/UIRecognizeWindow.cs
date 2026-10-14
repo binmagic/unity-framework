@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 UnityEditor 的 EditorWindow/Selection/EditorPrefs,依赖识别请求、RecognizeTree、RecognizeBoxDrag 与 RecognizeProjectFile
- * [OUTPUT]: 对外提供菜单 Tools/UI/识图生成 UI,以及 OpenProject 供双击 .uirecognize 恢复标注
+ * [OUTPUT]: 对外提供菜单 Tools/UI/识图生成 UI,OpenProject 供双击 .uirecognize 恢复标注,以及 ReplaceImage 供风格图写回
  * [POS]: UIRecognize 的编辑器入口,左栏画原图和绿框,选中后可拖动/缩放;右栏可增加/删除节点、拖拽层级;工具栏「参考图」打开风格生图;不生成 prefab 或 Lua
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -184,10 +184,37 @@ public sealed class UIRecognizeWindow : EditorWindow
         imageWidth = selected.width;
         imageHeight = selected.height;
         imageGuid = AssetDatabase.AssetPathToGUID(path);
-        tree = RecognizeTree.FromElements(null, selected.name, selected.width, selected.height, catalog);
-        selectedId = string.Empty;
+        ResetTree(selected.name, selected.width, selected.height);
         hasUnsavedChanges = false;
         boxDrag.Abort();
+    }
+
+    /// <summary>
+    /// 风格生图写回。换成新图并清空框和层级，原图文件不动。
+    /// </summary>
+    public void ReplaceImage(Texture2D selected)
+    {
+        if (selected == null)
+        {
+            return;
+        }
+
+        var path = AssetDatabase.GetAssetPath(selected);
+        image = selected;
+        imageWidth = selected.width;
+        imageHeight = selected.height;
+        imageGuid = AssetDatabase.AssetPathToGUID(path);
+        ResetTree(selected.name, selected.width, selected.height);
+        boxDrag.Abort();
+        MarkDirty();
+        status = "已换成风格图，识别结果已清空。";
+        Repaint();
+    }
+
+    void ResetTree(string imageName, int width, int height)
+    {
+        tree = RecognizeTree.FromElements(null, imageName, width, height, catalog);
+        selectedId = string.Empty;
     }
 
     void UseProjectSelection()
