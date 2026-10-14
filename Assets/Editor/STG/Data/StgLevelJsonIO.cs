@@ -49,6 +49,20 @@ public static class StgLevelJsonIO
         return root;
     }
 
+    public static string BackgroundLayersToJsonString(List<StgBackgroundLayer> layers)
+    {
+        if (layers == null || layers.Count == 0) return "";
+        return ListToJson(layers, BackgroundLayerToJson).ToJsonString();
+    }
+
+    public static List<StgBackgroundLayer> BackgroundLayersFromJsonString(string json)
+    {
+        var list = new List<StgBackgroundLayer>();
+        if (string.IsNullOrEmpty(json)) return list;
+        JsonData arr = StgJsonValue.Parse(json);
+        return FromArray(arr, BackgroundLayerFromJson);
+    }
+
     static JsonData ListToJson<T>(List<T> list, System.Func<T, JsonData> converter)
     {
         var arr = StgJsonValue.NewArray();

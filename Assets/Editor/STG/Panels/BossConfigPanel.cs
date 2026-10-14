@@ -56,7 +56,7 @@ public class BossConfigPanel : IStgPanel
             selectionType = SelectionType.Single,
         };
         listView.style.width = 200;
-        listView.showAddRemoveFooter = true;
+        listView.showAddRemoveFooter = !m_Context.IsTableSource;
         listView.itemsAdded += indices =>
         {
             foreach (var idx in indices)
@@ -167,7 +167,7 @@ public class BossConfigPanel : IStgPanel
             el.Q<IntegerField>("count").SetValueWithoutNotify(drops[i].count);
         });
         listView.style.height = 100;
-        listView.showAddRemoveFooter = true;
+        listView.showAddRemoveFooter = !m_Context.IsTableSource;
         listView.itemsAdded += _ =>
         {
             drops[drops.Count - 1] = new StgDropFixedEntry { count = 1 };

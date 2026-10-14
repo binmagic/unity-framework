@@ -112,6 +112,12 @@ public class ValidationPanel : IStgPanel
         // 必填字段
         if (string.IsNullOrEmpty(m.levelId)) issues.Add(new Issue { Severity = Severity.Error, Message = "levelId 未填写" });
 
+        int bornCount = 0;
+        foreach (var e in m.timeline.events)
+            if (e.bornId > 0) bornCount++;
+        if (bornCount > 0 && m.timeline.duration <= 0)
+            issues.Add(new Issue { Severity = Severity.Error, Message = "duration 必须大于 0" });
+
         // 波次模板引用
         foreach (var t in m.enemyWaveTemplates)
         {
@@ -187,6 +193,9 @@ public class ValidationPanel : IStgPanel
                 case "spawn_item":
                     if (string.IsNullOrEmpty(e.itemId) || !itemIds.Contains(e.itemId))
                         issues.Add(new Issue { Severity = Severity.Error, Message = $"时间轴事件 spawn_item@{e.time}s 引用了不存在的物品「{e.itemId}」" });
+                    break;
+                case "skipped_born":
+                    issues.Add(new Issue { Severity = Severity.Warning, Message = $"bornId={e.bornId} {e.text}（真机暂不刷出）" });
                     break;
             }
         }

@@ -72,7 +72,7 @@ public class ItemDropPanel : IStgPanel
             selectionType = SelectionType.Single,
         };
         listView.style.width = 200;
-        listView.showAddRemoveFooter = true;
+        listView.showAddRemoveFooter = !m_Context.IsTableSource;
         listView.itemsAdded += indices =>
         {
             foreach (var idx in indices)
@@ -168,7 +168,7 @@ public class ItemDropPanel : IStgPanel
             selectionType = SelectionType.Single,
         };
         listView.style.width = 200;
-        listView.showAddRemoveFooter = true;
+        listView.showAddRemoveFooter = !m_Context.IsTableSource;
         listView.itemsAdded += indices =>
         {
             foreach (var idx in indices)
@@ -227,7 +227,7 @@ public class ItemDropPanel : IStgPanel
 
         var entriesListView = new ListView(d.entries, 22, MakeEntryRow, (el, i) => BindEntryRow(el, d.entries[i]));
         entriesListView.style.height = 160;
-        entriesListView.showAddRemoveFooter = true;
+        entriesListView.showAddRemoveFooter = !m_Context.IsTableSource;
         entriesListView.itemsAdded += _ =>
         {
             int lastIndex = d.entries.Count - 1;

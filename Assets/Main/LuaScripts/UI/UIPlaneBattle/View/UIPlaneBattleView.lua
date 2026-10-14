@@ -24,6 +24,8 @@ local RectTransform  = typeof(CS.UnityEngine.RectTransform)
 local Image          = typeof(CS.UnityEngine.UI.Image)
 local Button         = typeof(CS.UnityEngine.UI.Button)
 local Text           = typeof(CS.UnityEngine.UI.Text)
+local Mask           = typeof(CS.UnityEngine.UI.Mask)
+local ScrollRect     = typeof(CS.UnityEngine.UI.ScrollRect)
 local TMPText        = typeof(CS.TMPro.TextMeshProUGUI)
 local TMPAlign       = CS.TMPro.TextAlignmentOptions
 local Vector2        = CS.UnityEngine.Vector2
@@ -236,7 +238,7 @@ function UIPlaneBattleView:ApplyUserData()
 end
 
 --- 进入指定关卡战斗（从选关界面点按钮 / ApplyUserData 直传关卡号 都走这里）
---- 优先走 STG 路径（Game/STG JSON + StgBattleLogic）；无 JSON 时回退旧 PlaneSpawn_Config 路径
+--- 选关传入的 id 是 aps_pve_level_old.id，与 LastZ JumpLevel 一致。
 function UIPlaneBattleView:_EnterLevel(levelId)
     self.levelId = levelId
     self:_HideLevelSelect()
@@ -276,7 +278,7 @@ end
 --- STG 路径：StgBattleLogic 驱动
 --- ---------------------------------------------------------------
 
---- @return boolean 是否成功启动（false = 无 STG JSON，走 legacy）
+--- @return boolean 是否成功启动（false = old 表适配失败，走 legacy）
 function UIPlaneBattleView:_TryStartStgBattle(levelId)
     if self.logic ~= nil then
         self.logic:Destroy()
@@ -374,6 +376,11 @@ function UIPlaneBattleView:_BuildStgCallbacks()
         end,
         OnBattleLose = function()
             view:_OnStgBattleEnd(false)
+        end,
+
+        -- 加载失败：非玩家操作导致，弹提示退出关卡，不写存档/不算败局
+        OnLoadError = function(levelId)
+            view:_OnStgLoadError(levelId)
         end,
     }
 end
@@ -534,6 +541,18 @@ function UIPlaneBattleView:_OnStgBattleEnd(isWin)
     else
         self:_ShowResultPanel(false)
     end
+end
+
+--- 关卡配置/资源加载失败：不是玩家操作导致的败局，提示后直接退出，
+--- 不弹败局结算面板、不写存档、不广播胜负事件
+function UIPlaneBattleView:_OnStgLoadError(levelId)
+    if self.isBattleOver then
+        return
+    end
+    self.isBattleOver = true
+    Logger.LogError('#PlaneBattle# 关卡加载失败 levelId=' .. tostring(levelId))
+    UIUtil.ShowTips("关卡加载失败，请重试")
+    self:_CloseSelf()
 end
 
 --- ---------------------------------------------------------------
@@ -1532,16 +1551,52 @@ function UIPlaneBattleView:_BuildLevelSelectPanel()
     _RequestChineseFont(goldText)
     self.selectGoldText = goldText
 
-    -- 关卡按钮容器（垂直列表，关卡数少用简单布局即可）
+    -- 关卡按钮滚动列表（主线约 500 关，必须可滑）
+    local scrollGo = GameObject("LevelScroll", RectTransform)
+    scrollGo.transform:SetParent(panelGo.transform, false)
+    local scrollRt = scrollGo:GetComponent(RectTransform)
+    scrollRt.anchorMin = Vector2(0.5, 0)
+    scrollRt.anchorMax = Vector2(0.5, 1)
+    scrollRt.pivot = Vector2(0.5, 0.5)
+    scrollRt.anchoredPosition = Vector2(0, 20)
+    scrollRt.offsetMin = Vector2(-300, 160)
+    scrollRt.offsetMax = Vector2(300, -160)
+    local scrollImg = scrollGo:AddComponent(Image)
+    scrollImg.color = Color(0, 0, 0, 0.01)
+    scrollImg.raycastTarget = true
+
+    local viewportGo = GameObject("Viewport", RectTransform)
+    viewportGo.transform:SetParent(scrollGo.transform, false)
+    local viewportRt = viewportGo:GetComponent(RectTransform)
+    viewportRt.anchorMin = Vector2(0, 0)
+    viewportRt.anchorMax = Vector2(1, 1)
+    viewportRt.offsetMin = Vector2(0, 0)
+    viewportRt.offsetMax = Vector2(0, 0)
+    local viewportImg = viewportGo:AddComponent(Image)
+    viewportImg.color = Color(1, 1, 1, 1)
+    viewportImg.raycastTarget = true
+    local mask = viewportGo:AddComponent(Mask)
+    mask.showMaskGraphic = false
+
     local listGo = GameObject("LevelList", RectTransform)
-    listGo.transform:SetParent(panelGo.transform, false)
+    listGo.transform:SetParent(viewportGo.transform, false)
     local listRt = listGo:GetComponent(RectTransform)
-    listRt.anchorMin = Vector2(0.5, 0.5)
-    listRt.anchorMax = Vector2(0.5, 0.5)
-    listRt.pivot = Vector2(0.5, 0.5)
-    listRt.anchoredPosition = Vector2(0, 20)
-    listRt.sizeDelta = Vector2(600, 900)
+    listRt.anchorMin = Vector2(0, 1)
+    listRt.anchorMax = Vector2(1, 1)
+    listRt.pivot = Vector2(0.5, 1)
+    listRt.anchoredPosition = Vector2(0, 0)
+    listRt.sizeDelta = Vector2(0, 900)
     self.levelListTf = listGo.transform
+
+    local scroll = scrollGo:AddComponent(ScrollRect)
+    scroll.content = listRt
+    scroll.viewport = viewportRt
+    scroll.horizontal = false
+    scroll.vertical = true
+    scroll.movementType = CS.UnityEngine.UI.ScrollRect.MovementType.Elastic
+    scroll.inertia = true
+    scroll.scrollSensitivity = 40
+    self.levelScrollRect = scroll
 
     -- 关闭按钮
     local closeGo = GameObject("BtnClose", RectTransform)
@@ -1630,23 +1685,28 @@ function UIPlaneBattleView:_RefreshLevelList()
 
     local levels = self.ctrl:GetAllLevels()
     local curLevelId = tonumber(self.ctrl:GetCurLevelId()) or 0
-    local btnW, btnH, gapY = 560, 110, 20
-    local totalH = #levels * btnH + math.max(0, #levels - 1) * gapY
-    local startY = totalH * 0.5 - btnH * 0.5
+    local btnW, btnH, gapY, padTop = 560, 110, 16, 8
+    local totalH = padTop + #levels * btnH + math.max(0, #levels - 1) * gapY + padTop
+    local listRt = self.levelListTf:GetComponent(RectTransform)
+    listRt.sizeDelta = Vector2(0, totalH)
 
+    local currentIndex = 1
     for i, lv in ipairs(levels) do
         -- 配置表 getValue 对 number 列仍可能返回字符串，比较前必须 tonumber
         local lvId = tonumber(lv.id) or 0
         local unlocked = lvId <= curLevelId
         local isCurrent = (lvId == curLevelId)
+        if isCurrent then
+            currentIndex = i
+        end
 
         local btnGo = GameObject("Level_" .. tostring(lvId), RectTransform)
         btnGo.transform:SetParent(self.levelListTf, false)
         local btnRt = btnGo:GetComponent(RectTransform)
-        btnRt.anchorMin = Vector2(0.5, 0.5)
-        btnRt.anchorMax = Vector2(0.5, 0.5)
-        btnRt.pivot = Vector2(0.5, 0.5)
-        btnRt.anchoredPosition = Vector2(0, startY - (i - 1) * (btnH + gapY))
+        btnRt.anchorMin = Vector2(0.5, 1)
+        btnRt.anchorMax = Vector2(0.5, 1)
+        btnRt.pivot = Vector2(0.5, 1)
+        btnRt.anchoredPosition = Vector2(0, -(padTop + (i - 1) * (btnH + gapY)))
         btnRt.sizeDelta = Vector2(btnW, btnH)
 
         local btnImg = btnGo:AddComponent(Image)
@@ -1690,7 +1750,7 @@ function UIPlaneBattleView:_RefreshLevelList()
         tipRt.offsetMin = Vector2(0, 0)
         tipRt.offsetMax = Vector2(-20, 0)
         local tipText = tipGo:AddComponent(TMPText)
-        tipText.text = unlocked and ("僚机 " .. tostring(tonumber(lv.base_wingman) or 0)) or "未解锁"
+        tipText.text = unlocked and ("#" .. tostring(lvId)) or "未解锁"
         tipText.fontSize = 22
         tipText.alignment = TMPAlign.Right
         if isCurrent then
@@ -1708,6 +1768,19 @@ function UIPlaneBattleView:_RefreshLevelList()
             local targetId = lvId
             btn.onClick:AddListener(function() self:_EnterLevel(targetId) end)
         end
+    end
+
+    if self.levelScrollRect ~= nil and not IsNull(self.levelScrollRect) and totalH > 1 then
+        local viewportH = 900
+        if self.levelScrollRect.viewport ~= nil then
+            viewportH = self.levelScrollRect.viewport.rect.height
+        end
+        local maxScroll = math.max(0, totalH - viewportH)
+        local y = (currentIndex - 1) * (btnH + gapY)
+        if y > maxScroll then
+            y = maxScroll
+        end
+        self.levelListTf.anchoredPosition = Vector2(0, y)
     end
 end
 

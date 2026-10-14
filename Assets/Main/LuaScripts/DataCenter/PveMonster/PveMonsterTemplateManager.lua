@@ -12,6 +12,8 @@ local function __init(self)
 end
 
 local function __delete(self)
+    self.templateDict = nil
+    self.baseTemplateDict = nil
 end
 
 local function GetTemplate(self, id)

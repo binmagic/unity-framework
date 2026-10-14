@@ -13,6 +13,8 @@ public class StgLevelEditorModel
     public int seed = 0;
 
     public StgBasicScroll basicScroll = new StgBasicScroll();
+    public float speedZ = 2f; // LastZ speed_z
+    public float speedX = 20f; // LastZ speed_x
     public List<StgBackgroundLayer> backgroundLayers = new List<StgBackgroundLayer>();
     public StgObjectPoolConfig objectPool = new StgObjectPoolConfig();
 
@@ -135,6 +137,9 @@ public class StgWaveTemplate
     public string templateName = "";
     public string enemyType = "";
     public int count = 1;
+    // 配表关：对应 lw_monster_born.id。JSON 关为空。不进 JSON 导出。
+    public int bornId = 0;
+    public string monsterWeights = ""; // "id|weight,id|weight,..." 配表 born.monster 原文
 
     public string formationType = "single";
     public float formationSpacing = 0f;
@@ -202,6 +207,9 @@ public class StgTrapConfig
     public string trapId = "";
     public string trapName = "";
     public string type = "static_obstacle";
+    // 配表关：对应 lw_monster_born.id。JSON 关为 0。不进 JSON 导出。
+    public int bornId = 0;
+    public int bornType = 0;
     public string prefabPath = "";
     public float positionX = 0f;
     public float positionY = 0f;
@@ -247,6 +255,10 @@ public class StgTimelineEvent
 {
     public float time = 0f;
     public string type = "spawn_enemy_wave";
+    // 配表关：对应 lw_monster_born.id。JSON 关为 0。不进 JSON 导出。
+    public int bornId = 0;
+    // type 2/6 触发线：时间轴灰色占位，不进间隔、预览不生成实体
+    public bool skipped = false;
 
     public string templateId = "";
     public float offsetX = 0f;

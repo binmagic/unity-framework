@@ -27,8 +27,10 @@ public class StgLevelEditorWindow : EditorWindow
     void OnEnable()
     {
         m_Context = new StgLevelEditorContext();
+        m_Context.OnStatusChanged += RefreshTitle;
         BuildPanels();
         BuildLayout();
+        RefreshTitle();
     }
 
     // 关闭窗口时必须停止预览：否则 EditorApplication.update 挂接和 __StgPreviewRoot__ 预览对象会常驻，
@@ -39,6 +41,8 @@ public class StgLevelEditorWindow : EditorWindow
         {
             StgPreviewRuntime.Stop();
         }
+        if (m_Context != null)
+            m_Context.OnStatusChanged -= RefreshTitle;
     }
 
     void BuildPanels()
@@ -83,6 +87,15 @@ public class StgLevelEditorWindow : EditorWindow
 
         foreach (var p in m_Panels) p.Rebuild();
         m_Context.NotifyCrossReferencesChanged();
+        RefreshTitle();
+    }
+
+    void RefreshTitle()
+    {
+        if (m_Context.IsTableSource)
+            titleContent = new GUIContent($"STG 关卡编辑器 — {m_Context.TableLevelId}（配表）" + (m_Context.IsDirty || m_Context.IsPreviewDirty ? "*" : ""));
+        else
+            titleContent = new GUIContent("STG 关卡编辑器" + (m_Context.IsDirty ? "*" : ""));
     }
 
     void BuildLayout()

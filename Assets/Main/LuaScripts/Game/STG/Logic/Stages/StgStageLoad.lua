@@ -1,6 +1,6 @@
 ---
 --- STG Stage：Load
---- 读 JSON 配置、重置时间轴、通知表现层创建战斗内容
+--- 读 aps_pve_level_old（选关传入的 id）经 StgLevelFromPve 转成战斗 cfg
 --- 资源异步预载可后续加在本 Stage 的 OnUpdate 里（加载完成再切 Play）
 ---@class StgStageLoad
 local StgStageLoad = {}
@@ -26,7 +26,9 @@ function StgStageLoad:OnEnter()
     local cfg = StgLevelConfig.Load(levelId)
     if cfg == nil then
         Logger.LogError('#STG# Load 失败，配置不存在 levelId=' .. tostring(levelId))
-        owner:Fail(Const.BattleResult.Lose)
+        -- 加载失败不是玩家操作导致的败局，走独立的 LoadError 结果，
+        -- 避免表现层把"配置缺失"误判成"打输了"弹败局结算面板
+        owner:Fail(Const.BattleResult.LoadError)
         return
     end
 

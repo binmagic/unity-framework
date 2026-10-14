@@ -75,7 +75,7 @@ public class WaveTemplatePanel : IStgPanel
             selectionType = SelectionType.Single,
         };
         listView.style.width = 220;
-        listView.showAddRemoveFooter = true;
+        listView.showAddRemoveFooter = !m_Context.IsTableSource;
         listView.itemsAdded += indices =>
         {
             foreach (var idx in indices)
@@ -139,24 +139,43 @@ public class WaveTemplatePanel : IStgPanel
         enemyType.RegisterValueChangedCallback(evt => { t.enemyType = evt.newValue; m_Context.MarkDirty(); });
         box.Add(enemyType);
 
+        if (m_Context.IsTableSource)
+        {
+            var weights = new TextField("怪池 monster（id|weight,...）") { value = t.monsterWeights };
+            weights.RegisterValueChangedCallback(evt =>
+            {
+                t.monsterWeights = evt.newValue;
+                int first = StgTableConvertRules.PeekFirstWeightId(evt.newValue);
+                if (first > 0) t.enemyType = first.ToString();
+                m_Context.MarkDirty();
+            });
+            box.Add(weights);
+            box.Add(StgUiUtil.HintLabel("保存写回 lw_monster_born.monster。预览用权重列表第一只怪选皮。count/阵型/入场表无此字段。"));
+        }
+
         var count = new IntegerField("数量 count") { value = t.count };
         count.RegisterValueChangedCallback(evt => { t.count = evt.newValue; m_Context.MarkDirty(); });
+        count.SetEnabled(!m_Context.IsTableSource);
         box.Add(count);
 
         box.Add(SectionLabel("编队配置 (formation)"));
         var formationType = new PopupField<string>("类型", new List<string>(FormationTypes), System.Array.IndexOf(FormationTypes, t.formationType) is int fi && fi >= 0 ? fi : 0);
         formationType.RegisterValueChangedCallback(evt => { t.formationType = evt.newValue; m_Context.MarkDirty(); });
+        formationType.SetEnabled(!m_Context.IsTableSource);
         box.Add(formationType);
         var spacing = new FloatField("间距 spacing") { value = t.formationSpacing };
         spacing.RegisterValueChangedCallback(evt => { t.formationSpacing = evt.newValue; m_Context.MarkDirty(); });
+        spacing.SetEnabled(!m_Context.IsTableSource);
         box.Add(spacing);
         var rowDelay = new FloatField("行延迟 rowDelay") { value = t.formationRowDelay };
         rowDelay.RegisterValueChangedCallback(evt => { t.formationRowDelay = evt.newValue; m_Context.MarkDirty(); });
+        rowDelay.SetEnabled(!m_Context.IsTableSource);
         box.Add(rowDelay);
 
         box.Add(SectionLabel("入场路径 (entryPath)"));
         var entryPathType = new PopupField<string>("类型", new List<string>(EntryPathTypes), System.Array.IndexOf(EntryPathTypes, t.entryPathType) is int epi && epi >= 0 ? epi : 0);
         entryPathType.RegisterValueChangedCallback(evt => { t.entryPathType = evt.newValue; m_Context.MarkDirty(); });
+        entryPathType.SetEnabled(!m_Context.IsTableSource);
         box.Add(entryPathType);
         var entrySpeed = new FloatField("速度 speed") { value = t.entryPathSpeed };
         entrySpeed.RegisterValueChangedCallback(evt => { t.entryPathSpeed = evt.newValue; m_Context.MarkDirty(); });
@@ -179,6 +198,7 @@ public class WaveTemplatePanel : IStgPanel
         box.Add(SectionLabel("数值"));
         var hp = new IntegerField("血量 hp") { value = t.hp };
         hp.RegisterValueChangedCallback(evt => { t.hp = evt.newValue; m_Context.MarkDirty(); });
+        hp.SetEnabled(!m_Context.IsTableSource);
         box.Add(hp);
         var score = new IntegerField("得分 score") { value = t.score };
         score.RegisterValueChangedCallback(evt => { t.score = evt.newValue; m_Context.MarkDirty(); });

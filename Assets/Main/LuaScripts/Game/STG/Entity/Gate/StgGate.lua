@@ -70,7 +70,7 @@ function StgGate:GetDisplayText()
     if self.effectId == nil then
         return tostring(self.value)
     end
-    local meta = require("Game.STG.Trigger.StgTriggerEnum").EffectTable[self.effectId]
+    local meta = require("Game.STG.Trigger.StgTriggerEnum").Resolve(self.effectId)
     if meta ~= nil and meta.text ~= nil then
         return meta.text
     end

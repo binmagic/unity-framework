@@ -42,13 +42,61 @@ Const.TimelineEventType = {
     TriggerCutscene    = "trigger_cutscene",
 }
 
---- 触发效果类型（门/机关命中后执行，对齐 barrel TriggerEnum 思路）
---- 首期只实现飞机玩法实际用到的，后续按编辑器 effectTableRef 扩展
+--- 触发效果类型（门/机关命中后执行）
+--- 10/20/30/40 是 STG 本地效果表；lw_trigger_item.type 是另一套（见 LwTriggerItemType）
 Const.TriggerType = {
     AddWingman     = 10,  -- para = 数量
     RemoveWingman  = 20,  -- para = 数量
     AddGold        = 30,  -- para = 数量
     MultiplyWingman= 40,  -- para = 倍率
+}
+
+--- lw_trigger_item.type，数值对齐 LastZ TriggerEnum.EventType
+--- STG 只执行其中能映射到僚机/金币的子集，其余打日志跳过
+Const.LwTriggerItemType = {
+    AddBuff        = 10,
+    AddHero        = 40,   -- STG → 加僚机
+    RemoveHero     = 50,   -- STG → 减僚机
+    GetGoods       = 80,   -- STG → 加金币（para 第二段）
+    ThreeChoices   = 90,
+}
+
+--- lw_monster_born.type，数值对齐 LastZ/barrel MonsterBornType
+Const.MonsterBornType = {
+    SingleMonster       = 1,
+    BirthArea           = 2,
+    BirthPoint          = 3,
+    BuffTrigger         = 4,
+    ResTrigger          = 5,
+    BirthRound          = 6,
+    Bucket              = 100,
+    ArcheryTarget       = 101,
+    TargetBuffGate      = 102,
+    UpgradeableGate     = 103,
+    RollerGate          = 104,
+    BucketPercent       = 105,
+    UpgradeableGate2    = 106,
+    ResBarrelQueue      = 107,
+    UpgradeableDuetGate = 112,
+}
+
+--- barrel_monster_base.monster_type，数值对齐 LastZ Const.MonsterType
+--- STG 第一版只表现 Normal/Bucket/门类，其余跳过
+Const.MonsterType = {
+    Normal          = 0,
+    Boss            = 1,
+    Elite           = 2,
+    Junk            = 3,
+    Table           = 6,
+    Bucket          = 100,
+    ArcheryTarget   = 101,
+    TargetBuffGate  = 102,
+    UpgradeableGate = 103,
+    RollerGate      = 104,
+    BucketPercent   = 105,
+    RescueGirl      = 106,
+    ShieldZombie    = 107,
+    Static          = 109,
 }
 
 --- 战斗阶段
@@ -62,9 +110,10 @@ Const.BattleStage = {
 
 --- 战斗结果
 Const.BattleResult = {
-    None  = 0,
-    Win   = 1,
-    Lose  = 2,
+    None      = 0,
+    Win       = 1,
+    Lose      = 2,
+    LoadError = 3,  -- 关卡配置/资源加载失败，非玩家操作导致，UI 侧不能当败局结算
 }
 
 --- 资源路径约定

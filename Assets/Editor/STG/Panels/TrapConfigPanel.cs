@@ -45,7 +45,7 @@ public class TrapConfigPanel : IStgPanel
             selectionType = SelectionType.Single,
         };
         listView.style.width = 200;
-        listView.showAddRemoveFooter = true;
+        listView.showAddRemoveFooter = !m_Context.IsTableSource;
         listView.itemsAdded += indices =>
         {
             foreach (var idx in indices)
@@ -86,8 +86,11 @@ public class TrapConfigPanel : IStgPanel
 
         var trapId = new TextField("机关ID") { value = t.trapId };
         trapId.RegisterValueChangedCallback(evt => { t.trapId = evt.newValue; m_Context.MarkDirty(); m_Context.NotifyCrossReferencesChanged(); });
+        trapId.SetEnabled(!m_Context.IsTableSource);
         box.Add(trapId);
 
+        if (m_Context.IsTableSource)
+            box.Add(StgUiUtil.HintLabel("配表关：type/gateType 由 born.type 推导，第一期不改。para 可编并写回。position 与时间轴 offsetX 是同一件事。"));
         var trapName = new TextField("机关名称") { value = t.trapName };
         trapName.RegisterValueChangedCallback(evt => { t.trapName = evt.newValue; m_Context.MarkDirty(); ownerListView.Rebuild(); });
         box.Add(trapName);
@@ -100,7 +103,22 @@ public class TrapConfigPanel : IStgPanel
         posRow.style.flexDirection = FlexDirection.Row;
         var posX = new FloatField("位置X") { value = t.positionX };
         posX.style.flexGrow = 1;
-        posX.RegisterValueChangedCallback(evt => { t.positionX = evt.newValue; m_Context.MarkDirty(); });
+        posX.RegisterValueChangedCallback(evt =>
+        {
+            t.positionX = evt.newValue;
+            if (m_Context.IsTableSource)
+            {
+                foreach (var ev in m_Context.Model.timeline.events)
+                {
+                    if (ev.bornId == t.bornId)
+                    {
+                        ev.offsetX = evt.newValue;
+                        ev.positionX = evt.newValue;
+                    }
+                }
+            }
+            m_Context.MarkDirty();
+        });
         var posY = new FloatField("位置Y") { value = t.positionY };
         posY.style.flexGrow = 1;
         posY.RegisterValueChangedCallback(evt => { t.positionY = evt.newValue; m_Context.MarkDirty(); });
@@ -126,6 +144,7 @@ public class TrapConfigPanel : IStgPanel
 
         box.Add(StgUiUtil.SectionLabel("类型 (type)"));
         var typeField = new PopupField<string>("机关类型", new List<string>(TrapTypes), StgUiUtil.SafeIndexOf(TrapTypes, t.type));
+        typeField.SetEnabled(!m_Context.IsTableSource);
         box.Add(typeField);
 
         var dynamicHost = new VisualElement();
@@ -206,6 +225,7 @@ public class TrapConfigPanel : IStgPanel
         var box = new VisualElement();
 
         var gateTypeField = new PopupField<string>("门类型 gateType", new List<string>(GateTypes), StgUiUtil.SafeIndexOf(GateTypes, t.gateType));
+        gateTypeField.SetEnabled(!m_Context.IsTableSource);
         box.Add(gateTypeField);
 
         var initialValue = new IntegerField("初始计数值 initialValue") { value = t.initialValue };

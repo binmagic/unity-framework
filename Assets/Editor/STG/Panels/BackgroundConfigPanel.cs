@@ -44,6 +44,8 @@ public class BackgroundConfigPanel : IStgPanel
     {
         m_Scroll.Clear();
         var m = m_Context.Model;
+        if (m_Context.IsTableSource)
+            m_Scroll.Add(StgUiUtil.HintLabel("配表关：滚屏用 LastZ 的 speed_z / speed_x，保存进覆盖表。倍率/加速曲线不编。背景层保存进 background_json。"));
 
         m_Scroll.Add(BuildBasicScrollSection(m.basicScroll));
         m_Scroll.Add(BuildBackgroundLayersSection(m.backgroundLayers));
@@ -51,7 +53,30 @@ public class BackgroundConfigPanel : IStgPanel
 
     VisualElement BuildBasicScrollSection(StgBasicScroll s)
     {
-        var box = NewSectionBox("基础滚动 (basicScroll)");
+        var box = NewSectionBox("滚屏速度（LastZ speed_z / speed_x）");
+        if (m_Context.IsTableSource)
+        {
+            var speedZ = new FloatField("speed_z（纵向）") { value = m_Context.Model.speedZ };
+            speedZ.RegisterValueChangedCallback(evt =>
+            {
+                m_Context.Model.speedZ = evt.newValue;
+                s.baseSpeed = StgTableConvertRules.SpeedZToScroll(evt.newValue);
+                s.speedMultiplier = 1f;
+                s.rampUpTime = 0f;
+                s.rampUpTargetSpeed = s.baseSpeed;
+                m_Context.MarkDirty();
+            });
+            box.Add(speedZ);
+            var speedX = new FloatField("speed_x（横向）") { value = m_Context.Model.speedX };
+            speedX.RegisterValueChangedCallback(evt =>
+            {
+                m_Context.Model.speedX = evt.newValue;
+                m_Context.MarkDirty();
+            });
+            box.Add(speedX);
+            box.Add(StgUiUtil.HintLabel("预览底速 = speed_z × 150。speed_x 写入覆盖表，第一期预览主要吃 speed_z。"));
+            return box;
+        }
 
         var baseSpeed = new FloatField("基础速度 baseSpeed") { value = s.baseSpeed };
         baseSpeed.RegisterValueChangedCallback(evt => { s.baseSpeed = evt.newValue; m_Context.MarkDirty(); });

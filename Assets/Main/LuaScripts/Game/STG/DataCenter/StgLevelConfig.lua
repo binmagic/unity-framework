@@ -1,16 +1,16 @@
 ---
 --- STG 关卡配置加载器
---- 单向适配编辑器导出 JSON（Assets/Editor/STG/Data/StgLevelJsonIO.cs）
---- 字段契约见 Docs/STG/STG导出格式_运行时字段对照表.md
+--- 真机：选关传入的 levelId 查 aps_pve_level_old（TableName.PVELevelOld），
+---       与 LastZ JumpLevel 一致，再经 StgLevelFromPve + stg_level_override 转成战斗 cfg。
+--- 不要用 aps_pve_level（RPG 地图触发器表，没有 farm_monster）。
+--- JSON（Resources/STG/Levels/{id}.json）仅编辑器/调试，正式进关不读。
 ---
 --- 用法：
 ---   local StgLevelConfig = require "Game.STG.DataCenter.StgLevelConfig"
----   local cfg = StgLevelConfig.Load("1001")
+---   local cfg = StgLevelConfig.Load(levelId)   -- 选关按钮传入的 old 表 id
 ---   if cfg == nil then return end
----   local waves = cfg.waveTemplates          -- 按 templateId 索引
----   local timeline = cfg.timeline            -- { duration, events[] 按 time 升序 }
 ---
---- 资源路径：Resources/STG/Levels/{levelId}.json（TextAsset）
+--- 字段契约见 Docs/STG/STG导出格式_运行时字段对照表.md
 ---@class StgLevelConfig
 local StgLevelConfig = {}
 
@@ -402,63 +402,24 @@ end
 --- ---------- 对外接口 ----------
 
 --- 加载并解析关卡配置
---- @param levelId string|number
+--- @param levelId string|number 选关传入的 aps_pve_level_old.id
 --- @return table|nil cfg
 function StgLevelConfig.Load(levelId)
-    levelId = tostring(levelId)
-    if cache[levelId] ~= nil then
-        return cache[levelId]
+    local cacheKey = tostring(levelId)
+    if cache[cacheKey] ~= nil then
+        return cache[cacheKey]
     end
 
-    local path = Const.LEVEL_JSON_DIR .. levelId
-    local asset = CS.UnityEngine.Resources.Load(path, typeof(CS.UnityEngine.TextAsset))
-    if asset == nil then
-        Logger.LogError('#STG# 关卡JSON不存在 Resources/' .. path .. '.json')
+    local StgLevelFromPve = require "Game.STG.DataCenter.StgLevelFromPve"
+    local cfg = StgLevelFromPve.Build(levelId)
+    if cfg == nil then
+        Logger.LogError('#STG# PVE 关卡加载失败 levelId=' .. cacheKey
+            .. '（查 aps_pve_level_old，不是 aps_pve_level / JSON）')
         return nil
     end
 
-    local ok, root = pcall(CommonUtil.JsonDecode, asset.text)
-    if not ok or type(root) ~= "table" then
-        Logger.LogError('#STG# 关卡JSON解析失败 levelId=' .. levelId .. ' err=' .. tostring(root))
-        return nil
-    end
-
-    local itemList, itemById = ParseItemConfigs(Arr(root, "itemConfigs"))
-    local spawnList, spawnById = ParseSpawnAreas(Arr(root, "spawnAreaConfigs"))
-    local waveList, waveById = ParseWaveTemplates(Arr(root, "enemyWaveTemplates"))
-    local bossList, bossById = ParseBossConfigs(Arr(root, "bossConfigs"))
-    local trapList, trapById, gateTemplates = ParseTrapConfigs(Arr(root, "trapConfigs"))
-
-    local cfg = {
-        version        = Str(root, "version", "1.0"),
-        levelId        = Str(root, "levelId", levelId),
-        levelName      = Str(root, "levelName", ""),
-        description    = Str(root, "description", ""),
-        seed           = Num(root, "seed", 0),
-
-        basicScroll    = ParseBasicScroll(root.basicScroll),
-        backgroundLayers = ParseBackgroundLayers(Arr(root, "backgroundLayers")),
-        objectPool     = ParseObjectPool(root.objectPool),
-
-        itemList       = itemList,
-        itemById       = itemById,
-        dropTables     = ParseDropTables(Arr(root, "globalDropTables")),
-
-        spawnAreas     = spawnList,
-        spawnAreaById  = spawnById,
-        waveTemplates  = waveList,
-        waveById       = waveById,
-        bossConfigs    = bossList,
-        bossById       = bossById,
-        trapConfigs    = trapList,
-        trapById       = trapById,
-        gateTemplates  = gateTemplates,  -- isReusableGateTemplate=true 的门，供 drop_digital_gate 引用
-
-        timeline       = ParseTimeline(root.timeline),
-    }
-
-    cache[levelId] = cfg
-    Logger.Log('#STG# 加载关卡 levelId=' .. levelId .. ' name=' .. cfg.levelName
+    cache[cacheKey] = cfg
+    Logger.Log('#STG# 加载关卡(表) levelId=' .. cacheKey .. ' name=' .. cfg.levelName
         .. ' waves=' .. #cfg.waveTemplates .. ' traps=' .. #cfg.trapConfigs
         .. ' events=' .. #cfg.timeline.events .. ' duration=' .. cfg.timeline.duration)
     return cfg
@@ -472,5 +433,7 @@ function StgLevelConfig.ClearCache(levelId)
         cache[tostring(levelId)] = nil
     end
 end
+
+StgLevelConfig.ParseBackgroundLayers = ParseBackgroundLayers
 
 return StgLevelConfig

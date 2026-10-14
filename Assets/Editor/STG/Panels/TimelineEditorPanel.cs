@@ -30,7 +30,7 @@ public class TimelineEditorPanel : IStgPanel
 
     static readonly TrackDef[] Tracks = new[]
     {
-        new TrackDef { Label = "全局事件", Color = new Color(0.55f, 0.55f, 0.55f), EventTypes = new HashSet<string> { "change_scroll_speed", "show_banner", "play_bgm", "pause_enemy_spawn", "resume_enemy_spawn", "level_complete", "game_over", "trigger_cutscene" } },
+        new TrackDef { Label = "全局事件", Color = new Color(0.55f, 0.55f, 0.55f), EventTypes = new HashSet<string> { "change_scroll_speed", "show_banner", "play_bgm", "pause_enemy_spawn", "resume_enemy_spawn", "level_complete", "game_over", "trigger_cutscene", "skipped_born" } },
         new TrackDef { Label = "小怪波次", Color = new Color(0.12f, 0.53f, 0.90f), EventTypes = new HashSet<string> { "spawn_enemy_wave", "spawn_area_start", "spawn_area_stop" } },
         new TrackDef { Label = "Boss", Color = new Color(0.90f, 0.22f, 0.21f), EventTypes = new HashSet<string> { "spawn_boss" } },
         new TrackDef { Label = "机关", Color = new Color(0.98f, 0.55f, 0.0f), EventTypes = new HashSet<string> { "spawn_trap", "drop_digital_gate" } },
@@ -840,6 +840,8 @@ public class TimelineEditorPanel : IStgPanel
 
     void SortEventsByTime()
     {
+        // 配表关列表顺序 = farm_monster，不能按预览秒数重排
+        if (m_Context.IsTableSource) return;
         m_Context.Model.timeline.events.Sort((a, b) => a.time.CompareTo(b.time));
     }
 
@@ -932,8 +934,18 @@ public class TimelineEditorPanel : IStgPanel
             m_Context.MarkDirty();
             RebuildTimeline();
         });
+        if (m_Context.IsTableSource)
+        {
+            evt.menu.AppendAction("上移（改 farm_monster 顺序）", _ => MoveEvent(e, -1));
+            evt.menu.AppendAction("下移（改 farm_monster 顺序）", _ => MoveEvent(e, 1));
+        }
         evt.menu.AppendAction("复制(时间+0.5s)", _ =>
         {
+            if (m_Context.IsTableSource)
+            {
+                EditorUtility.DisplayDialog("配表关", "不能复制出生点：编辑器不发放新 bornId。", "确定");
+                return;
+            }
             var copy = CloneEvent(e);
             copy.time += 0.5f;
             m_Context.Model.timeline.events.Add(copy);
@@ -971,6 +983,7 @@ public class TimelineEditorPanel : IStgPanel
         return new StgTimelineEvent
         {
             time = e.time, type = e.type, templateId = e.templateId, offsetX = e.offsetX, bossId = e.bossId,
+            bornId = e.bornId, skipped = e.skipped,
             trapId = e.trapId, positionX = e.positionX, positionY = e.positionY, spawnAreaId = e.spawnAreaId,
             startTime = e.startTime, endTime = e.endTime, itemId = e.itemId, pattern = e.pattern, count = e.count,
             spacing = e.spacing, speed = e.speed, text = e.text, duration = e.duration, bgmId = e.bgmId,
@@ -978,6 +991,25 @@ public class TimelineEditorPanel : IStgPanel
             dropIntervalSec = e.dropIntervalSec, offsetXMin = e.offsetXMin, offsetXMax = e.offsetXMax,
             offsetYMin = e.offsetYMin, offsetYMax = e.offsetYMax, dropAniDuration = e.dropAniDuration,
         };
+    }
+
+    void MoveEvent(StgTimelineEvent e, int delta)
+    {
+        var list = m_Context.Model.timeline.events;
+        int i = list.IndexOf(e);
+        int j = i + delta;
+        if (i < 0 || j < 0 || j >= list.Count) return;
+        list[i] = list[j];
+        list[j] = e;
+        float t = StgTableConvertRules.FirstEventTime;
+        foreach (var ev in list)
+        {
+            if (ev.skipped) continue;
+            ev.time = t;
+            t += StgTableConvertRules.SpawnInterval;
+        }
+        m_Context.MarkDirty();
+        RebuildTimeline();
     }
 
     void BuildEmptyAreaContextMenu(ContextualMenuPopulateEvent evt)
@@ -989,6 +1021,11 @@ public class TimelineEditorPanel : IStgPanel
         {
             evt.menu.AppendAction($"新增事件/{label}", _ =>
             {
+                if (m_Context.IsTableSource)
+                {
+                    EditorUtility.DisplayDialog("配表关", "不能新增时间轴事件：编辑器不发放新 bornId。改顺序用右键上移/下移。", "确定");
+                    return;
+                }
                 var newEvent = new StgTimelineEvent { time = clickTime, type = type };
                 m_Context.Model.timeline.events.Add(newEvent);
                 m_Context.MarkDirty();
@@ -1057,6 +1094,12 @@ public class TimelineEditorPanel : IStgPanel
             RebuildTimeline();
         });
         left.Add(timeField);
+        if (m_Context.IsTableSource)
+        {
+            left.Add(StgUiUtil.HintLabel("秒数保存进覆盖表 event_times，与 farm_monster 等长。改出场顺序请用右键「上移/下移」。"));
+            if (e.bornId > 0)
+                left.Add(StgUiUtil.HintLabel("bornId=" + e.bornId + (e.skipped ? "（触发线，预览不生成）" : "")));
+        }
 
         left.Add(BuildEventTypeFields(e));
 
@@ -1078,8 +1121,22 @@ public class TimelineEditorPanel : IStgPanel
                 popup.RegisterValueChangedCallback(evt => { e.templateId = evt.newValue == "(未选)" ? "" : evt.newValue; m_Context.MarkDirty(); RebuildTimeline(); });
                 box.Add(popup);
                 var offsetX = new FloatField("横向偏移 offsetX") { value = e.offsetX };
-                offsetX.RegisterValueChangedCallback(evt => { e.offsetX = evt.newValue; m_Context.MarkDirty(); });
+                offsetX.RegisterValueChangedCallback(evt =>
+                {
+                    e.offsetX = evt.newValue;
+                    if (m_Context.IsTableSource)
+                    {
+                        e.positionX = evt.newValue;
+                        foreach (var trap in m_Context.Model.trapConfigs)
+                        {
+                            if (trap.bornId == e.bornId) trap.positionX = evt.newValue;
+                        }
+                    }
+                    m_Context.MarkDirty();
+                });
                 box.Add(offsetX);
+                if (m_Context.IsTableSource)
+                    box.Add(StgUiUtil.HintLabel("offsetX 写回 lw_monster_born.coord.x（中线 36 / 半宽 10）。"));
                 break;
             }
             case "spawn_boss":
@@ -1197,6 +1254,9 @@ public class TimelineEditorPanel : IStgPanel
             case "game_over":
                 box.Add(StgUiUtil.HintLabel("此事件无额外参数。"));
                 break;
+            case "skipped_born":
+                box.Add(StgUiUtil.HintLabel(string.IsNullOrEmpty(e.text) ? "未适配出生点，预览不生成实体。" : e.text));
+                break;
         }
 
         return box;
@@ -1208,7 +1268,19 @@ public class TimelineEditorPanel : IStgPanel
         row.style.flexDirection = FlexDirection.Row;
         var x = new FloatField("位置X") { value = e.positionX };
         x.style.flexGrow = 1;
-        x.RegisterValueChangedCallback(evt => { e.positionX = evt.newValue; m_Context.MarkDirty(); });
+        x.RegisterValueChangedCallback(evt =>
+        {
+            e.positionX = evt.newValue;
+            if (m_Context.IsTableSource)
+            {
+                e.offsetX = evt.newValue;
+                foreach (var trap in m_Context.Model.trapConfigs)
+                {
+                    if (trap.bornId == e.bornId) trap.positionX = evt.newValue;
+                }
+            }
+            m_Context.MarkDirty();
+        });
         var y = new FloatField("位置Y") { value = e.positionY };
         y.style.flexGrow = 1;
         y.RegisterValueChangedCallback(evt => { e.positionY = evt.newValue; m_Context.MarkDirty(); });

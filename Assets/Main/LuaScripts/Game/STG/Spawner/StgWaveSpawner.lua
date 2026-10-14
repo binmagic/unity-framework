@@ -203,13 +203,31 @@ end
 ---   score         number
 ---   templateId    string
 function StgWaveSpawner:BuildRequest(template, pos, index)
+    local metaId = tonumber(template.enemyType) or 8001
+    local hp = tonumber(template.hp) or 100
+    local speed = tonumber(template.entryPath.speed) or 200
+    local mgr = DataCenter.PveMonsterTemplateManager
+    if mgr ~= nil then
+        local monster = mgr:GetTemplate(metaId)
+        if monster ~= nil then
+            local prop = monster.property
+            if type(prop) == "table" and tonumber(prop[50006]) ~= nil then
+                hp = tonumber(prop[50006])
+            elseif tonumber(monster.hp) ~= nil and tonumber(monster.hp) > 0 then
+                hp = tonumber(monster.hp)
+            end
+            if tonumber(monster.move_speed) ~= nil and tonumber(monster.move_speed) > 0 then
+                speed = math.max(80, tonumber(monster.move_speed) * 40)
+            end
+        end
+    end
     return {
         kind          = "enemy",
-        metaId        = tonumber(template.enemyType) or 8001,
+        metaId        = metaId,
         x             = pos.x,
         y             = pos.y,
-        hp            = tonumber(template.hp) or 100,
-        speed         = tonumber(template.entryPath.speed) or 200,
+        hp            = hp,
+        speed         = speed,
         entryPathType = template.entryPath.type or EntryPath.FromTopStraight,
         amplitude     = tonumber(template.entryPath.amplitude) or 0,
         behaviorType  = template.behavior.type or "straight_down",

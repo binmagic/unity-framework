@@ -20,6 +20,12 @@ local Managers =
 	-- STG 关卡系统
 	StgLevelManager = "Game.STG.DataCenter.StgLevelManager",
 
+	-- PVE 配置表读表层（barrel / LastZ 迁入）
+	PveMonsterTemplateManager = "DataCenter.PveMonster.PveMonsterTemplateManager",
+	LWTriggerItemTemplateManager = "DataCenter.LWTriggerItem.LWTriggerItemTemplateManager",
+	PveLevelOldTemplateManager = "DataCenter.PveLevel.PveLevelOldTemplateManager",
+	StgLevelOverrideTemplateManager = "DataCenter.PveLevel.StgLevelOverrideTemplateManager",
+
 }
 
 -- 已经加载的manager
@@ -117,6 +123,10 @@ local Managers =
 ---@field CrossWonderTemplateManager CrossWonderTemplateManager
 ---@field TaskManager TaskManager
 ---@field GuideManager GuideManager
+---@field PveMonsterTemplateManager PveMonsterTemplateManager
+---@field LWTriggerItemTemplateManager LWTriggerItemTemplateManager
+---@field PveLevelOldTemplateManager PveLevelOldTemplateManager
+	---@field StgLevelOverrideTemplateManager StgLevelOverrideTemplateManager
 ---@field WorldGotoManager WorldGotoManager
 ---@field ResourceManager ResourceManager
 ---@field BuildQueueManager BuildQueueManager

@@ -1513,6 +1513,7 @@ TableName =
 	
     LW_Stage_Feature = "lw_stage_feature",
     LW_Monster_Born = "lw_monster_born",
+    STGLevelOverride = "stg_level_override",
 
     MailShow = "mail_show",
     MailShowId = "mail_show_id",

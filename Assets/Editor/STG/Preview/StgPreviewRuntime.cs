@@ -403,6 +403,11 @@ public static class StgPreviewRuntime
                 s_TriggeredEvents.Add(e);
                 continue;
             }
+            if (e.skipped || e.type == "skipped_born")
+            {
+                s_TriggeredEvents.Add(e);
+                continue;
+            }
             if (e.type == "spawn_area_stop")
             {
                 s_ActiveSpawnAreas.RemoveAll(a => a.Area.spawnAreaId == e.spawnAreaId);

@@ -4,38 +4,60 @@
 ---@class UIPlaneBattleCtrl : UIBaseCtrl
 local UIPlaneBattleCtrl = BaseClass("UIPlaneBattleCtrl", UIBaseCtrl)
 
---- 默认关卡（新玩家/参数缺失兜底）
-local DEFAULT_LEVEL_ID = 1001
+local function DefaultLevelId()
+    local mgr = DataCenter.PveLevelOldTemplateManager
+    if mgr ~= nil then
+        return mgr:GetDefaultLevelId()
+    end
+    return 1001
+end
 
---- 读取关卡元数据（PlaneLevel_Config）
---- 返回 { id, name, duration, boss_id, win_condition, bg_asset, base_wingman } 或 nil
+local function LocalizeName(nameId, fallbackId)
+    local fallback = "第" .. tostring(fallbackId) .. "关"
+    if nameId == nil or nameId == "" then
+        return fallback
+    end
+    local ok, text = pcall(function()
+        return Localization:GetString(tostring(nameId))
+    end)
+    if not ok or text == nil or text == "" or text == tostring(nameId) then
+        return fallback
+    end
+    return text
+end
+
+--- 读取关卡元数据（aps_pve_level_old）
+--- duration / base_wingman 在 old 表不存在，分别留空和 0（僚机数走英雄/存档）
 function UIPlaneBattleCtrl:GetLevelMeta(levelId)
-    levelId = levelId or DEFAULT_LEVEL_ID
-    local line = LocalController:instance():getLine(TableName.PlaneLevel_Config, levelId)
-    if line == nil then
+    levelId = tonumber(levelId) or DefaultLevelId()
+    local template = DataCenter.PveLevelOldTemplateManager:GetTemplate(levelId)
+    if template == nil then
         Logger.LogError('#PlaneBattle# 策划配置错误！关卡不存在！levelId:' .. tostring(levelId))
         return nil
     end
 
     return {
-        id            = line:getValue("id"),
-        name          = line:getValue("name"),
-        duration      = line:getValue("duration"),
-        boss_id       = line:getValue("boss_id"),
-        win_condition = line:getValue("win_condition"),
-        bg_asset      = line:getValue("bg_asset"),
-        base_wingman  = line:getValue("base_wingman"),
+        id            = template.id,
+        name          = LocalizeName(template.name, template.id),
+        duration      = nil,
+        boss_id       = nil,
+        win_condition = template.win_condition,
+        bg_asset      = nil,
+        base_wingman  = 0,
+        stage_icon    = template.stage_icon,
+        bgm           = template.bgm,
+        order         = template.order,
     }
 end
 
 --- 读取该关卡的出生点时间轴（PlaneSpawn_Config），按 time 升序排列
 --- 返回 { { id, time, type, x, para, trigger_id }, ... }
 function UIPlaneBattleCtrl:GetSpawnTimeline(levelId)
-    levelId = levelId or DEFAULT_LEVEL_ID
+    levelId = tonumber(levelId) or DefaultLevelId()
     local result = {}
 
     LocalController:instance():visitTable(TableName.PlaneSpawn_Config, function(id, lineData)
-        if lineData:getValue("level_id") == levelId then
+        if tonumber(lineData:getValue("level_id")) == levelId then
             table.insert(result, {
                 id         = lineData:getValue("id"),
                 time       = lineData:getValue("time"),
@@ -72,44 +94,44 @@ function UIPlaneBattleCtrl:GetTriggerMeta(triggerId)
     }
 end
 
---- 读取全部关卡配置，按 id 升序。选关界面用。
---- 返回 { { id, name, base_wingman, duration }, ... }
+--- 主线关卡列表（play_type=1000），按 id 升序
 function UIPlaneBattleCtrl:GetAllLevels()
     local result = {}
-    LocalController:instance():visitTable(TableName.PlaneLevel_Config, function(id, lineData)
+    local list = DataCenter.PveLevelOldTemplateManager:GetMainLevels()
+    for _, template in ipairs(list) do
         table.insert(result, {
-            id           = lineData:getValue("id"),
-            name         = lineData:getValue("name"),
-            base_wingman = lineData:getValue("base_wingman"),
-            duration     = lineData:getValue("duration"),
+            id           = template.id,
+            name         = LocalizeName(template.name, template.id),
+            base_wingman = 0,
+            duration     = nil,
+            order        = template.order,
         })
-    end)
-    table.sort(result, function(a, b) return a.id < b.id end)
+    end
     return result
 end
 
---- 某关是否已解锁：id <= 当前进度关卡 即可打（含已通关的和当前待挑战的）
+--- 某关是否已解锁：id <= 当前进度关卡
 function UIPlaneBattleCtrl:IsLevelUnlocked(levelId)
+    levelId = tonumber(levelId) or 0
     local mgr = DataCenter.PlaneBattleDataManager
     if mgr == nil then
-        return levelId == DEFAULT_LEVEL_ID
+        return levelId == DefaultLevelId()
     end
     return levelId <= mgr:GetCurLevelId()
 end
 
---- 当前应该进入的关卡ID（存档进度 + 1，新玩家给默认值）
---- 存档进度可能超前于配置表（比如测试环境只填了1001一条数据就把关卡打穿存了1002），
---- 这里做兜底：进度指向的关卡在配置表里不存在时退回默认关卡，避免整局没有任何内容可打。
+--- 当前应该进入的关卡ID。存档关卡不在 old 表时退回默认关。
 function UIPlaneBattleCtrl:GetCurLevelId()
+    local defaultId = DefaultLevelId()
     local mgr = DataCenter.PlaneBattleDataManager
     if mgr == nil then
-        return DEFAULT_LEVEL_ID
+        return defaultId
     end
 
-    local levelId = mgr:GetCurLevelId()
-    if LocalController:instance():getLine(TableName.PlaneLevel_Config, levelId) == nil then
-        Logger.Log('#PlaneBattle# 存档关卡levelId=' .. tostring(levelId) .. '在配置表里不存在，退回默认关卡' .. DEFAULT_LEVEL_ID)
-        return DEFAULT_LEVEL_ID
+    local levelId = tonumber(mgr:GetCurLevelId()) or defaultId
+    if DataCenter.PveLevelOldTemplateManager:GetTemplate(levelId) == nil then
+        Logger.Log('#PlaneBattle# 存档关卡levelId=' .. tostring(levelId) .. '在配置表里不存在，退回默认关卡' .. tostring(defaultId))
+        return defaultId
     end
 
     return levelId

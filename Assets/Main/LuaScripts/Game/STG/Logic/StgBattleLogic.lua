@@ -47,7 +47,7 @@ end
 --- 流程：
 ---   OnLevelLoaded(cfg) / OnBattleStart()
 ---   OnPlayUpdate(elapsed, duration)
----   OnBattleWin() / OnBattleLose()
+---   OnBattleWin() / OnBattleLose() / OnLoadError(levelId)
 ---   OnStageChanged(stage)
 --- 数值：
 ---   OnWingmanCountChanged(count) / OnGoldChanged(total)
@@ -176,7 +176,16 @@ function StgBattleLogic:Lose()
 end
 
 function StgBattleLogic:Fail(result)
-    self:_Finish(result or Const.BattleResult.Lose, self.callbacks.OnBattleLose)
+    result = result or Const.BattleResult.Lose
+    if result == Const.BattleResult.LoadError then
+        self:_Finish(result, function()
+            if self.callbacks.OnLoadError then
+                self.callbacks.OnLoadError(self.levelId or self.pendingLevelId)
+            end
+        end)
+        return
+    end
+    self:_Finish(result, self.callbacks.OnBattleLose)
 end
 
 function StgBattleLogic:_Finish(result, cb)

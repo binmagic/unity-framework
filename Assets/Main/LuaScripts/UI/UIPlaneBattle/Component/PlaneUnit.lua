@@ -11,6 +11,7 @@ local GameObject    = CS.UnityEngine.GameObject
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
 local Image         = typeof(CS.UnityEngine.UI.Image)
 local Vector2       = CS.UnityEngine.Vector2
+local StgMonsterSpriteMap = require "Game.STG.DataCenter.StgMonsterSpriteMap"
 
 --- 美术资源目录（从 D:\UnityProject\UiSource\雷霆战机 迁入，命名前缀 PlaneBattle_）
 local RES_DIR = "Assets/Main/Sprites/PlaneBattle/"
@@ -52,8 +53,9 @@ function PlaneUnit.New(parentTransform, kind, metaId)
         self.fireCd = 0
         self.fireInterval = 0.5 -- 每 0.5 秒开一次火
     else
-        rt.sizeDelta = meta and meta.size or Vector2(70, 70)
-        img:LoadSprite(RES_DIR .. (meta and meta.sprite or "PlaneBattle_enemy1") .. ".png")
+        local sw, sh = StgMonsterSpriteMap.GetSize(metaId)
+        rt.sizeDelta = meta and meta.size or Vector2(sw, sh)
+        img:LoadSprite(StgMonsterSpriteMap.GetSpritePath(metaId))
         self.hp = meta and meta.hp or 30
         self.maxHp = self.hp
         self.collideRadius = meta and meta.collideRadius or 35

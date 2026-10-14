@@ -23,6 +23,7 @@ public class ImportExportPanel : IStgPanel
         Root.style.paddingRight = 8;
         Root.style.paddingTop = 8;
 
+        m_Context.OnStatusChanged += RefreshStatus;
         BuildUI();
     }
 
@@ -36,11 +37,13 @@ public class ImportExportPanel : IStgPanel
 
         var newButton = new Button(OnNewLevel) { text = "新建关卡" };
         var openButton = new Button(OnOpen) { text = "打开关卡 JSON..." };
+        var openTableButton = new Button(OnOpenTable) { text = "打开配表关卡..." };
         var saveButton = new Button(OnSave) { text = "保存" };
-        var saveAsButton = new Button(OnSaveAs) { text = "另存为..." };
+        var saveAsButton = new Button(OnSaveAs) { text = "另存为 JSON..." };
 
         fileRow.Add(newButton);
         fileRow.Add(openButton);
+        fileRow.Add(openTableButton);
         fileRow.Add(saveButton);
         fileRow.Add(saveAsButton);
         Root.Add(fileRow);
@@ -248,12 +251,20 @@ public class ImportExportPanel : IStgPanel
         return 0;
     }
 
+    bool ConfirmDiscardUnsaved()
+    {
+        if (!m_Context.IsDirty && !m_Context.IsPreviewDirty) return true;
+        return EditorUtility.DisplayDialog("未保存的修改", "当前关卡有未保存的修改，确定要丢弃吗？", "丢弃", "取消");
+    }
+
     void OnNewLevel()
     {
-        if (m_Context.IsDirty && !EditorUtility.DisplayDialog("新建关卡", "当前关卡有未保存的修改，确定要新建吗？", "新建", "取消"))
+        if (m_Context.IsTableSource)
         {
+            EditorUtility.DisplayDialog("新建关卡", "配表模式不能在编辑器里发新 id，请在 Excel 新增 old 表行 + born 行。", "确定");
             return;
         }
+        if (!ConfirmDiscardUnsaved()) return;
         m_Context.NewLevel();
         m_OnModelReloaded?.Invoke();
         RefreshStatus();
@@ -261,6 +272,7 @@ public class ImportExportPanel : IStgPanel
 
     void OnOpen()
     {
+        if (!ConfirmDiscardUnsaved()) return;
         string path = EditorUtility.OpenFilePanel("打开关卡 JSON", Application.dataPath, "json");
         if (string.IsNullOrEmpty(path)) return;
 
@@ -276,8 +288,30 @@ public class ImportExportPanel : IStgPanel
         }
     }
 
+    void OnOpenTable()
+    {
+        if (!ConfirmDiscardUnsaved()) return;
+        int picked = StgTableLevelPickerWindow.Pick();
+        if (picked <= 0) return;
+        try
+        {
+            m_Context.LoadFromTables(picked);
+            m_OnModelReloaded?.Invoke();
+            RefreshStatus();
+        }
+        catch (System.Exception e)
+        {
+            EditorUtility.DisplayDialog("打开配表关失败", e.Message, "确定");
+        }
+    }
+
     void OnSave()
     {
+        if (m_Context.IsTableSource)
+        {
+            SaveTable();
+            return;
+        }
         if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
         {
             OnSaveAs();
@@ -288,12 +322,32 @@ public class ImportExportPanel : IStgPanel
         RefreshStatus();
     }
 
+    void SaveTable()
+    {
+        if (!ConfirmSaveAfterValidation()) return;
+        try
+        {
+            var result = m_Context.SaveToTables();
+            if (!result.Ok)
+            {
+                EditorUtility.DisplayDialog("保存配表失败", result.Message, "确定");
+                return;
+            }
+            EditorUtility.DisplayDialog("已写回配表", result.Message, "确定");
+            RefreshStatus();
+        }
+        catch (System.Exception e)
+        {
+            EditorUtility.DisplayDialog("保存配表失败", e.Message, "确定");
+        }
+    }
+
     void OnSaveAs()
     {
         if (!ConfirmSaveAfterValidation()) return;
 
         string defaultName = string.IsNullOrEmpty(m_Context.Model.levelId) ? "level_new" : m_Context.Model.levelId;
-        string path = EditorUtility.SaveFilePanel("另存为关卡 JSON", Application.dataPath, defaultName, "json");
+        string path = EditorUtility.SaveFilePanel("另存为关卡 JSON（仅备份，正式包不读）", Application.dataPath, defaultName, "json");
         if (string.IsNullOrEmpty(path)) return;
 
         m_Context.SaveToFile(path);
@@ -319,11 +373,30 @@ public class ImportExportPanel : IStgPanel
 
     void RefreshStatus()
     {
-        m_PathLabel.text = string.IsNullOrEmpty(m_Context.CurrentFilePath)
-            ? "当前未关联文件（新关卡）"
-            : $"当前文件：{m_Context.CurrentFilePath}";
-        m_DirtyLabel.text = m_Context.IsDirty ? "有未保存的修改" : "已保存";
-        m_DirtyLabel.style.color = m_Context.IsDirty ? new Color(0.9f, 0.6f, 0.1f) : new Color(0.5f, 0.8f, 0.5f);
+        if (m_Context.IsTableSource)
+            m_PathLabel.text = $"当前：table:{m_Context.TableLevelId}（配表关）";
+        else if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
+            m_PathLabel.text = "当前未关联文件（新关卡 / JSON）";
+        else
+            m_PathLabel.text = $"当前文件：{m_Context.CurrentFilePath}（JSON 关）";
+
+        if (m_Context.IsDirty)
+        {
+            m_DirtyLabel.text = m_Context.IsTableSource
+                ? "有未保存的配表改动（顺序/横坐标/怪池/门/时长/秒数/滚屏/背景）"
+                : "有未保存的修改";
+            m_DirtyLabel.style.color = new Color(0.9f, 0.6f, 0.1f);
+        }
+        else if (m_Context.IsPreviewDirty)
+        {
+            m_DirtyLabel.text = "仅预览改动（秒数/背景/滚屏），保存不会写入配表";
+            m_DirtyLabel.style.color = new Color(0.7f, 0.7f, 0.3f);
+        }
+        else
+        {
+            m_DirtyLabel.text = "已保存";
+            m_DirtyLabel.style.color = new Color(0.5f, 0.8f, 0.5f);
+        }
     }
 
     public void Rebuild()
