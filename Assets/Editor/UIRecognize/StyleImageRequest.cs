@@ -77,6 +77,11 @@ public static class StyleImageRequest
         {
             WriteField(stream, "model", model);
             WriteField(stream, "prompt", prompt);
+            if (snapshot.imageWidth > 0 && snapshot.imageHeight > 0)
+            {
+                WriteField(stream, "size", snapshot.imageWidth + "x" + snapshot.imageHeight);
+            }
+
             WriteFile(stream, name + ".png", snapshot.imagePng);
             WriteFile(stream, "style.png", stylePng);
             Write(stream, "--" + Boundary + "--\r\n");

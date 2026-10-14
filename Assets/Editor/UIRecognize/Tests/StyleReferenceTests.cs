@@ -66,7 +66,8 @@ public sealed class StyleReferenceTests
         var snapshot = Snapshot("开始");
         var text = StylePrompt.Build(snapshot, "  偏冷色  ");
         Assert.That(text, Does.Contain("不要抄它上面的文字"));
-        Assert.That(text, Does.Contain("「开始」"));
+        Assert.That(text, Does.Contain("「开始」必须原样绘制"));
+        Assert.That(text, Does.Contain("100×200"));
         Assert.That(text.IndexOf("补充说明：偏冷色"), Is.GreaterThan(text.IndexOf("不要抄它上面的文字")));
 
         var empty = StylePrompt.Build(Snapshot(string.Empty), "  ");
@@ -85,6 +86,8 @@ public sealed class StyleReferenceTests
 
         Assert.That(Count(text, "name=\"image\""), Is.EqualTo(2));
         Assert.That(text, Does.Contain("name=\"model\""));
+        Assert.That(text, Does.Contain("name=\"size\""));
+        Assert.That(text, Does.Contain("100x200"));
         Assert.That(text, Does.Contain("gpt-image-1"));
         Assert.That(text, Does.Contain("提示"));
         Assert.That(IndexOf(body, snapshot.imagePng), Is.GreaterThanOrEqualTo(0));
@@ -132,6 +135,8 @@ public sealed class StyleReferenceTests
         var snapshot = new StyleSnapshot();
         snapshot.imagePng = new byte[] { 1, 2, 3 };
         snapshot.imageName = "Shop";
+        snapshot.imageWidth = 100;
+        snapshot.imageHeight = 200;
         snapshot.nodes.Add(new StyleNode
         {
             name = "Button1",

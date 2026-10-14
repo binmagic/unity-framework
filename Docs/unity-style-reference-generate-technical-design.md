@@ -180,16 +180,17 @@ Authorization: Bearer {apiKey}
 Content-Type: multipart/form-data; boundary=...
 ```
 
-`endpoint` 先 `TrimEnd('/')`。multipart 四个 part：
+`endpoint` 先 `TrimEnd('/')`。multipart 五个 part：
 
 | name | 内容 |
 |---|---|
 | `model` | 配置里的 model |
 | `prompt` | 第 6 节的文本 |
+| `size` | `{imageWidth}x{imageHeight}`，锁死输出尺寸与布局原图一致。宽或高为 0 时不传 |
 | `image` | 布局原图 png，文件名 `{imageName}.png` |
 | `image` | 风格参考图 png，文件名 `style.png` |
 
-两个 part 都叫 `image`，这是 OpenAI edits 接口接受多图的形式。不传 `size`，不传 `response_format`——默认就是 `b64_json`。不使用 `/v1/images/generations`：那个接口没有 image 字段，两张参考图塞不进去。
+两个 part 都叫 `image`，这是 OpenAI edits 接口接受多图的形式。不传 `response_format`——默认就是 `b64_json`。不使用 `/v1/images/generations`：那个接口没有 image 字段，两张参考图塞不进去。
 
 超时 120 秒，与 `ImageGenerateWindow.cs:85` 一致。
 
@@ -225,7 +226,8 @@ Content-Type: multipart/form-data; boundary=...
 ```
 按三张输入重绘这张 UI，输出一张图。
 
-布局原图（第一张图）决定组件的位置、大小和大致外形。
+布局原图（第一张图）决定每个组件的位置、大小和外形。
+每个组件都画在清单给出的像素框内。
 不要增删组件，不要对调左右，不要改行列。
 
 风格参考图（第二张图）只提供配色、材质、描边和光影。
@@ -236,6 +238,7 @@ Content-Type: multipart/form-data; boundary=...
 
 组件清单：
 - {name}｜{displayNameZh}｜「{text}」｜x,y,w,h
+  「{text}」必须原样绘制，不得翻译、不得改写。
 - ...
 
 补充说明：{note}
