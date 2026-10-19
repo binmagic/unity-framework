@@ -35,17 +35,11 @@ public class ImportExportPanel : IStgPanel
         fileRow.style.flexDirection = FlexDirection.Row;
         fileRow.style.marginBottom = 4;
 
-        var newButton = new Button(OnNewLevel) { text = "新建关卡" };
-        var openButton = new Button(OnOpen) { text = "打开关卡 JSON..." };
         var openTableButton = new Button(OnOpenTable) { text = "打开配表关卡..." };
         var saveButton = new Button(OnSave) { text = "保存" };
-        var saveAsButton = new Button(OnSaveAs) { text = "另存为 JSON..." };
 
-        fileRow.Add(newButton);
-        fileRow.Add(openButton);
         fileRow.Add(openTableButton);
         fileRow.Add(saveButton);
-        fileRow.Add(saveAsButton);
         Root.Add(fileRow);
 
         m_PathLabel = new Label();
@@ -116,17 +110,22 @@ public class ImportExportPanel : IStgPanel
 
         var importButton = new Button(() =>
         {
-            string path = EditorUtility.OpenFilePanel("选择要导入模板的关卡 JSON", Application.dataPath, "json");
-            if (string.IsNullOrEmpty(path)) return;
+            int picked = StgTableLevelPickerWindow.Pick();
+            if (picked <= 0) return;
+            if (m_Context.IsTableSource && picked == m_Context.TableLevelId)
+            {
+                resultLabel.text = "不能从当前正在编辑的关卡导入。";
+                return;
+            }
 
             StgLevelEditorModel source;
             try
             {
-                source = StgLevelJsonIO.LoadFromFile(path);
+                source = StgLevelTableIO.LoadFromTables(picked);
             }
             catch (System.Exception e)
             {
-                EditorUtility.DisplayDialog("导入失败", $"解析 JSON 失败：{e.Message}", "确定");
+                EditorUtility.DisplayDialog("导入失败", e.Message, "确定");
                 return;
             }
 
@@ -154,7 +153,7 @@ public class ImportExportPanel : IStgPanel
                 m_OnModelReloaded?.Invoke();
             }
         })
-        { text = "选择关卡 JSON 并导入..." };
+        { text = "选择配表关卡并导入..." };
         box.Add(importButton);
 
         return box;
@@ -257,37 +256,6 @@ public class ImportExportPanel : IStgPanel
         return EditorUtility.DisplayDialog("未保存的修改", "当前关卡有未保存的修改，确定要丢弃吗？", "丢弃", "取消");
     }
 
-    void OnNewLevel()
-    {
-        if (m_Context.IsTableSource)
-        {
-            EditorUtility.DisplayDialog("新建关卡", "配表模式不能在编辑器里发新 id，请在 Excel 新增 old 表行 + born 行。", "确定");
-            return;
-        }
-        if (!ConfirmDiscardUnsaved()) return;
-        m_Context.NewLevel();
-        m_OnModelReloaded?.Invoke();
-        RefreshStatus();
-    }
-
-    void OnOpen()
-    {
-        if (!ConfirmDiscardUnsaved()) return;
-        string path = EditorUtility.OpenFilePanel("打开关卡 JSON", Application.dataPath, "json");
-        if (string.IsNullOrEmpty(path)) return;
-
-        try
-        {
-            m_Context.LoadFromFile(path);
-            m_OnModelReloaded?.Invoke();
-            RefreshStatus();
-        }
-        catch (System.Exception e)
-        {
-            EditorUtility.DisplayDialog("打开失败", $"解析 JSON 失败：{e.Message}", "确定");
-        }
-    }
-
     void OnOpenTable()
     {
         if (!ConfirmDiscardUnsaved()) return;
@@ -307,19 +275,12 @@ public class ImportExportPanel : IStgPanel
 
     void OnSave()
     {
-        if (m_Context.IsTableSource)
+        if (!m_Context.IsTableSource)
         {
-            SaveTable();
+            EditorUtility.DisplayDialog("保存", "请先用「打开配表关卡」载入关卡，再保存到 xlsx。", "确定");
             return;
         }
-        if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
-        {
-            OnSaveAs();
-            return;
-        }
-        if (!ConfirmSaveAfterValidation()) return;
-        m_Context.SaveToFile(m_Context.CurrentFilePath);
-        RefreshStatus();
+        SaveTable();
     }
 
     void SaveTable()
@@ -342,18 +303,6 @@ public class ImportExportPanel : IStgPanel
         }
     }
 
-    void OnSaveAs()
-    {
-        if (!ConfirmSaveAfterValidation()) return;
-
-        string defaultName = string.IsNullOrEmpty(m_Context.Model.levelId) ? "level_new" : m_Context.Model.levelId;
-        string path = EditorUtility.SaveFilePanel("另存为关卡 JSON（仅备份，正式包不读）", Application.dataPath, defaultName, "json");
-        if (string.IsNullOrEmpty(path)) return;
-
-        m_Context.SaveToFile(path);
-        RefreshStatus();
-    }
-
     // 保存前自动校验（详见关卡编辑器设计文档 5.2 节）：存在错误级别问题时弹窗提示，可选择强制忽略继续保存
     bool ConfirmSaveAfterValidation()
     {
@@ -374,11 +323,9 @@ public class ImportExportPanel : IStgPanel
     void RefreshStatus()
     {
         if (m_Context.IsTableSource)
-            m_PathLabel.text = $"当前：table:{m_Context.TableLevelId}（配表关）";
-        else if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
-            m_PathLabel.text = "当前未关联文件（新关卡 / JSON）";
+            m_PathLabel.text = $"当前：xlsx / table:{m_Context.TableLevelId}";
         else
-            m_PathLabel.text = $"当前文件：{m_Context.CurrentFilePath}（JSON 关）";
+            m_PathLabel.text = "尚未打开配表关卡（Assets/Resources/STG/Levels/*.xlsx）";
 
         if (m_Context.IsDirty)
         {

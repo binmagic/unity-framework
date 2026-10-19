@@ -5,15 +5,15 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-// 配表 ↔ StgLevelEditorModel。与 StgLevelJsonIO 并列。
-// Load 规则抄 StgLevelFromPve.lua；Save 只写现有列。
+// 配表 ↔ StgLevelEditorModel。Editor 只读写 Assets/Resources/STG/Levels/*.xlsx。
+// 真机不走本类：StgLevelFromPve / LocalController 读 LuaDatatable/*.lua。
 public static class StgLevelTableIO
 {
-    const string LevelTableFile = "aps_pve_level_old.lua";
-    const string BornTableFile = "lw_monster_born.lua";
-    const string MonsterTableFile = "barrel_monster.lua";
-    const string MonsterBaseTableFile = "barrel_monster_base.lua";
-    const string OverrideTableFile = "stg_level_override.lua";
+    const string LevelTableFile = "aps_pve_level_old.xlsx";
+    const string BornTableFile = "lw_monster_born.xlsx";
+    const string MonsterTableFile = "barrel_monster.xlsx";
+    const string MonsterBaseTableFile = "barrel_monster_base.xlsx";
+    const string OverrideTableFile = "stg_level_override.xlsx";
 
     public struct SaveResult
     {
@@ -270,16 +270,14 @@ public static class StgLevelTableIO
         if (farmIds.Count == 0)
             return Fail("时间轴上没有 bornId，拒绝写回空 farm_monster。");
 
-        string levelPath = Path.Combine(StgLuaDatatableReader.DatatableDir, LevelTableFile);
-        string bornPath = Path.Combine(StgLuaDatatableReader.DatatableDir, BornTableFile);
+        string levelPath = StgLuaDatatableReader.ResolveTablePath(LevelTableFile);
+        string bornPath = StgLuaDatatableReader.ResolveTablePath(BornTableFile);
         var borns = BornTable;
         var levels = LevelTable;
         if (!levels.Columns.TryGetValue("farm_monster", out int farmCol))
             return Fail("aps_pve_level_old 没有 farm_monster 列");
 
-        string bornText = File.ReadAllText(bornPath, Encoding.UTF8);
         int patched = 0;
-
         foreach (var ev in model.timeline.events)
         {
             if (ev.bornId <= 0) continue;
@@ -294,14 +292,16 @@ public static class StgLevelTableIO
             string newCoord = StgTableConvertRules.FormatCoord(newX, born.Y);
             if (newCoord != born.Coord)
             {
-                bornText = PatchBorn(bornText, ev.bornId, borns, "coord", newCoord, ref patched);
+                StgLuaDatatableReader.PatchRowField(bornPath, ev.bornId, borns.Columns["coord"], StgLuaDatatableReader.QuoteLuaString(newCoord));
+                patched++;
                 born.Coord = newCoord;
             }
 
             var wave = FindWave(model, ev.bornId);
             if (wave != null && !string.IsNullOrEmpty(wave.monsterWeights) && wave.monsterWeights != born.Monster)
             {
-                bornText = PatchBorn(bornText, ev.bornId, borns, "monster", wave.monsterWeights, ref patched);
+                StgLuaDatatableReader.PatchRowField(bornPath, ev.bornId, borns.Columns["monster"], StgLuaDatatableReader.QuoteLuaString(wave.monsterWeights));
+                patched++;
                 born.Monster = wave.monsterWeights;
             }
 
@@ -312,36 +312,39 @@ public static class StgLevelTableIO
                 {
                     if ((trap.paraTable ?? "") != born.Para)
                     {
-                        bornText = PatchBorn(bornText, ev.bornId, borns, "para", trap.paraTable ?? "", ref patched);
-                        born.Para = trap.paraTable ?? "";
+                        StgLuaDatatableReader.PatchRowField(bornPath, ev.bornId, borns.Columns["para"], StgLuaDatatableReader.QuoteLuaString(trap.paraTable ?? ""));
+                        patched++;
                     }
                     if (!string.IsNullOrEmpty(trap.paraTableRight) && trap.paraTableRight != born.Para2 && borns.Columns.ContainsKey("para2"))
-                        bornText = PatchBorn(bornText, ev.bornId, borns, "para2", trap.paraTableRight, ref patched);
+                    {
+                        StgLuaDatatableReader.PatchRowField(bornPath, ev.bornId, borns.Columns["para2"], StgLuaDatatableReader.QuoteLuaString(trap.paraTableRight));
+                        patched++;
+                    }
                     if (!string.IsNullOrEmpty(trap.effectTableRef))
                     {
                         string buff = trap.effectTableRef.Contains("|")
                             ? trap.effectTableRef
                             : trap.effectTableRef + "|10000";
                         if (buff != born.BuffItem)
-                            bornText = PatchBorn(bornText, ev.bornId, borns, "buff_item", buff, ref patched);
+                        {
+                            StgLuaDatatableReader.PatchRowField(bornPath, ev.bornId, borns.Columns["buff_item"], StgLuaDatatableReader.QuoteLuaString(buff));
+                            patched++;
+                        }
                     }
                 }
                 else if (trap.type == StgTableConvertRules.TrapDestructible)
                 {
                     if (!string.IsNullOrEmpty(trap.paraTable) && trap.paraTable != born.Para)
-                        bornText = PatchBorn(bornText, ev.bornId, borns, "para", trap.paraTable, ref patched);
+                    {
+                        StgLuaDatatableReader.PatchRowField(bornPath, ev.bornId, borns.Columns["para"], StgLuaDatatableReader.QuoteLuaString(trap.paraTable));
+                        patched++;
+                    }
                 }
             }
         }
 
-        File.WriteAllText(bornPath, bornText, new UTF8Encoding(false));
-
         string farmLiteral = string.Join("|", farmIds);
-        string levelText = File.ReadAllText(levelPath, Encoding.UTF8);
-        string patchedLevel = StgLuaDatatableReader.PatchRowFieldInText(levelText, levelId, farmCol, StgLuaDatatableReader.QuoteLuaString(farmLiteral));
-        if (patchedLevel == null)
-            return Fail("写回 farm_monster 失败：找不到关卡行 " + levelId);
-        File.WriteAllText(levelPath, patchedLevel, new UTF8Encoding(false));
+        StgLuaDatatableReader.PatchRowField(levelPath, levelId, farmCol, StgLuaDatatableReader.QuoteLuaString(farmLiteral));
         WriteOverride(model, levelId);
         StgLuaDatatableReader.ClearCache();
 
@@ -357,7 +360,7 @@ public static class StgLevelTableIO
 
     static void ApplyOverride(StgLevelEditorModel model, int levelId)
     {
-        string path = Path.Combine(StgLuaDatatableReader.DatatableDir, OverrideTableFile);
+        string path = StgLuaDatatableReader.ResolveTablePath(OverrideTableFile);
         if (!File.Exists(path)) return;
         var table = StgLuaDatatableReader.TryLoad(OverrideTableFile);
         if (table == null || !table.TryGetRow(levelId, out _)) return;
@@ -404,7 +407,7 @@ public static class StgLevelTableIO
 
     static void WriteOverride(StgLevelEditorModel model, int levelId)
     {
-        string path = Path.Combine(StgLuaDatatableReader.DatatableDir, OverrideTableFile);
+        string path = StgLuaDatatableReader.ResolveTablePath(OverrideTableFile);
         var columns = new Dictionary<string, int>
         {
             { "id", 1 },
@@ -452,17 +455,6 @@ public static class StgLevelTableIO
             StgLevelJsonIO.BackgroundLayersToJsonString(model.backgroundLayers),
         };
         StgLuaDatatableReader.WriteTable(path, columns, rows);
-    }
-
-    static string PatchBorn(string text, int bornId, StgLuaDatatable borns, string column, string rawValue, ref int patched)
-    {
-        if (!borns.Columns.TryGetValue(column, out int col))
-            throw new InvalidDataException("lw_monster_born 没有列 " + column);
-        string next = StgLuaDatatableReader.PatchRowFieldInText(text, bornId, col, StgLuaDatatableReader.QuoteLuaString(rawValue));
-        if (next == null)
-            throw new InvalidDataException("写回失败：找不到 born 行 " + bornId + " 列 " + column);
-        patched++;
-        return next;
     }
 
     static SaveResult Fail(string message)
