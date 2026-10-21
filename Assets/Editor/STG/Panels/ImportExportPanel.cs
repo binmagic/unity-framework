@@ -36,9 +36,11 @@ public class ImportExportPanel : IStgPanel
         fileRow.style.marginBottom = 4;
 
         var openTableButton = new Button(OnOpenTable) { text = "打开配表关卡..." };
+        var newTableButton = new Button(OnNewTable) { text = "新增配表关卡..." };
         var saveButton = new Button(OnSave) { text = "保存" };
 
         fileRow.Add(openTableButton);
+        fileRow.Add(newTableButton);
         fileRow.Add(saveButton);
         Root.Add(fileRow);
 
@@ -273,6 +275,26 @@ public class ImportExportPanel : IStgPanel
         }
     }
 
+    void OnNewTable()
+    {
+        if (!ConfirmDiscardUnsaved()) return;
+        if (!StgNewTableLevelWindow.TryCreate(out int newId, out int cloneFrom)) return;
+        try
+        {
+            m_Context.CreateTableLevel(newId, cloneFrom);
+            m_OnModelReloaded?.Invoke();
+            RefreshStatus();
+            EditorUtility.DisplayDialog("已新增配表关卡",
+                "已写入 xlsx：关卡 id=" + newId + (cloneFrom > 0 ? "（复制自 #" + cloneFrom + "）" : "（空白关）")
+                + "\n真机仍读 LuaDatatable，导表后才会进游戏。",
+                "确定");
+        }
+        catch (System.Exception e)
+        {
+            EditorUtility.DisplayDialog("新增配表关失败", e.Message, "确定");
+        }
+    }
+
     void OnSave()
     {
         if (!m_Context.IsTableSource)
@@ -330,7 +352,7 @@ public class ImportExportPanel : IStgPanel
         if (m_Context.IsDirty)
         {
             m_DirtyLabel.text = m_Context.IsTableSource
-                ? "有未保存的配表改动（顺序/横坐标/怪池/门/时长/秒数/滚屏/背景）"
+                ? "有未保存的关卡改动。小怪 / Boss / 机关请到各自页签点「保存本表」。"
                 : "有未保存的修改";
             m_DirtyLabel.style.color = new Color(0.9f, 0.6f, 0.1f);
         }

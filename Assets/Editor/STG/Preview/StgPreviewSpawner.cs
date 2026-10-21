@@ -80,8 +80,7 @@ public static class StgPreviewSpawner
     // 供 TickScroll 读取该层真实的 speedCoefficient（之前 island/cloud 都硬编码成系数1，这里一并修正）
     public static StgPreviewObjectHandle SpawnBackgroundElement(StgBackgroundLayer layer, StgSpawnRule rule, float x, float y, float scale, Transform parent, float previewTime)
     {
-        var go = LoadPrefabOrPlaceholder(rule.prefabPath, StgPreviewPlaceholder.Kind.Background,
-            null, StgPreviewPlaceholder.BackgroundColor, scale, parent);
+        var go = LoadScatterSpriteOrPlaceholder(layer, rule.prefabPath, scale, parent);
         go.transform.localPosition = new Vector3(x, y, 0f);
 
         return new StgPreviewObjectHandle
@@ -397,7 +396,47 @@ public static class StgPreviewSpawner
         return Mathf.Lerp(min, max, Mathf.Clamp01(t));
     }
 
-    // ---------- 预制件加载/占位图形降级 ----------
+    // 散布装饰物：与真机 StgBackgroundLayer._SpawnScatter 一样按 Sprite 路径加载，
+    // 尺寸 = 贴图原生 bounds × 规则缩放。路径是 Prefab 时仍实例化，都失败才降级色块。
+    static GameObject LoadScatterSpriteOrPlaceholder(StgBackgroundLayer layer, string path, float scale, Transform parent)
+    {
+        // 层与层之间按 orderInLayer。同一层里散布物只比本层贴图带高 1，盖住自己的底图，但不越过更高的层。
+        int order = (layer != null ? layer.orderInLayer : 0) + 1;
+        if (!string.IsNullOrEmpty(path))
+        {
+            var sprite = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>(path);
+            if (sprite != null)
+            {
+                var go = new GameObject("Scatter");
+                go.hideFlags = HideFlags.DontSave;
+                go.transform.SetParent(parent, false);
+                var sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = sprite;
+                sr.sortingOrder = order;
+                float h = sprite.bounds.size.y;
+                float fit = h > 0.01f ? Mathf.Min(1f, 2.4f / h) : 1f;
+                go.transform.localScale = Vector3.one * (scale * fit);
+                return go;
+            }
+
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (prefab != null)
+            {
+                var instance = Object.Instantiate(prefab, parent);
+                instance.hideFlags = HideFlags.DontSave;
+                instance.transform.localScale = Vector3.one * scale;
+                foreach (var sr in instance.GetComponentsInChildren<SpriteRenderer>(true))
+                    sr.sortingOrder = order;
+                return instance;
+            }
+
+            StgPreviewRuntime.ReportPlaceholderFallback();
+        }
+        var placeholder = StgPreviewPlaceholder.CreatePlaceholder(StgPreviewPlaceholder.Kind.Background, null, StgPreviewPlaceholder.BackgroundColor, scale, parent);
+        var ph = placeholder.GetComponent<SpriteRenderer>();
+        if (ph != null) ph.sortingOrder = order;
+        return placeholder;
+    }
 
     static GameObject LoadPrefabOrPlaceholder(string prefabPath, StgPreviewPlaceholder.Kind kind, string label, Color placeholderColor, float scale, Transform parent)
     {

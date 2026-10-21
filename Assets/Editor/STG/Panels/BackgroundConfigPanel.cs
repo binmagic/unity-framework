@@ -350,23 +350,28 @@ public class BackgroundConfigPanel : IStgPanel
         intervalRow.style.flexDirection = FlexDirection.Row;
         var intervalMin = new FloatField("生成间隔最小") { value = layer.scatterIntervalMin };
         intervalMin.style.flexGrow = 1;
+        intervalMin.tooltip = "两次生成之间的随机等待秒数下限。每次倒计时走完才撒一个，数值越大装饰物越稀。";
         intervalMin.RegisterValueChangedCallback(evt => { layer.scatterIntervalMin = evt.newValue; m_Context.MarkDirty(); });
         var intervalMax = new FloatField("最大") { value = layer.scatterIntervalMax };
         intervalMax.style.flexGrow = 1;
+        intervalMax.tooltip = "两次生成之间的随机等待秒数上限。";
         intervalMax.RegisterValueChangedCallback(evt => { layer.scatterIntervalMax = evt.newValue; m_Context.MarkDirty(); });
         intervalRow.Add(intervalMin);
         intervalRow.Add(intervalMax);
         host.Add(intervalRow);
 
         var maxActive = new IntegerField("同屏上限 scatterMaxActive") { value = layer.scatterMaxActive };
+        maxActive.tooltip = "同时存在于画面中的装饰物数量上限。到顶后暂停生成，滚出屏底回收后才会再撒。";
         maxActive.RegisterValueChangedCallback(evt => { layer.scatterMaxActive = evt.newValue; m_Context.MarkDirty(); });
         host.Add(maxActive);
 
         var overlapRadius = new FloatField("重叠检测半径") { value = layer.scatterOverlapCheckRadius };
+        overlapRadius.tooltip = "与已有装饰物的最小间距。新生成点落在该半径内则放弃本轮。填 0 关闭检测。";
         overlapRadius.RegisterValueChangedCallback(evt => { layer.scatterOverlapCheckRadius = evt.newValue; m_Context.MarkDirty(); });
         host.Add(overlapRadius);
 
         var spawnYOffset = new FloatField("生成Y偏移") { value = layer.scatterSpawnYOffset };
+        spawnYOffset.tooltip = "生成点相对屏顶再往上偏多少，让装饰物从画面外滚进来，而不是突然出现在顶边。";
         spawnYOffset.RegisterValueChangedCallback(evt => { layer.scatterSpawnYOffset = evt.newValue; m_Context.MarkDirty(); });
         host.Add(spawnYOffset);
 
@@ -378,6 +383,7 @@ public class BackgroundConfigPanel : IStgPanel
         var container = new VisualElement();
         var label = new Label("生成规则 (scatterRules)");
         label.style.marginTop = 6;
+        label.tooltip = "每次到点从下列规则里按权重抽一条，决定这次撒什么。多条规则用来混撒不同装饰物。鼠标悬停各列可看说明。";
         container.Add(label);
 
         var hintContainer = new VisualElement { name = "weightHints" };
@@ -415,15 +421,21 @@ public class BackgroundConfigPanel : IStgPanel
 
         var ruleName = new TextField { name = "ruleName" };
         ruleName.style.width = 90;
-        var prefabPath = new TextField { name = "prefabPath" };
+        ruleName.tooltip = "规则名字，只给人看，不影响生成。下方概率提示也用它。";
+        var prefabPath = new ObjectField { name = "prefabPath", objectType = typeof(Sprite), allowSceneObjects = false };
         prefabPath.style.width = 150;
+        prefabPath.tooltip = "装饰物贴图。可从 Project 拖入 Sprite，或点圆点选择。空则跳过本次生成。";
         var weight = new FloatField { name = "weight" };
         weight.style.width = 60;
+        weight.tooltip = "抽中这条规则的相对权重。实际概率 = 本条 / 全部权重之和。≤0 抽不到；全为 0 时退化用第一条。";
         var sizeMin = new FloatField { name = "sizeMin" };
         sizeMin.style.width = 50;
+        sizeMin.tooltip = "随机缩放倍率下限，作用在贴图原生尺寸上。运行时还会夹到至少 0.2。";
         var sizeMax = new FloatField { name = "sizeMax" };
         sizeMax.style.width = 50;
+        sizeMax.tooltip = "随机缩放倍率上限。与最小值组成区间，每次生成抽一个倍率。";
         var allowOffscreen = new Toggle { name = "allowOffscreen" };
+        allowOffscreen.tooltip = "是否允许横向部分出屏。勾选：X 在整屏宽内随机，图可能贴边被裁。不勾：按图宽收缩范围，保证整张都在屏内。";
 
         row.Add(ruleName);
         row.Add(prefabPath);
@@ -438,7 +450,11 @@ public class BackgroundConfigPanel : IStgPanel
         });
         prefabPath.RegisterValueChangedCallback(evt =>
         {
-            if (row.userData is StgSpawnRule rule) { rule.prefabPath = evt.newValue; m_Context.MarkDirty(); }
+            if (row.userData is StgSpawnRule rule)
+            {
+                rule.prefabPath = evt.newValue != null ? AssetDatabase.GetAssetPath(evt.newValue) : "";
+                m_Context.MarkDirty();
+            }
         });
         weight.RegisterValueChangedCallback(evt =>
         {
@@ -470,7 +486,7 @@ public class BackgroundConfigPanel : IStgPanel
         row.userData = rule;
 
         row.Q<TextField>("ruleName").SetValueWithoutNotify(rule.ruleName);
-        row.Q<TextField>("prefabPath").SetValueWithoutNotify(rule.prefabPath);
+        row.Q<ObjectField>("prefabPath").SetValueWithoutNotify(AssetDatabase.LoadAssetAtPath<Sprite>(rule.prefabPath));
         row.Q<FloatField>("weight").SetValueWithoutNotify(rule.weight);
         row.Q<FloatField>("sizeMin").SetValueWithoutNotify(rule.sizeRangeMin);
         row.Q<FloatField>("sizeMax").SetValueWithoutNotify(rule.sizeRangeMax);

@@ -26,6 +26,7 @@ public static class StgPreviewTileStrip
         public StgBackgroundLayer Layer;
         public readonly List<Tile> Tiles = new List<Tile>();
         public int NextPathIndex; // 下一次接到带尾时该取的 path 索引（顺序循环）
+        public float Scrolled;    // 本层累计下移距离，供时间轴面板跟播放头同步显示
     }
 
     static readonly Dictionary<string, Strip> s_Strips = new Dictionary<string, Strip>();
@@ -41,6 +42,49 @@ public static class StgPreviewTileStrip
             }
         }
         s_Strips.Clear();
+    }
+
+    public struct LayerScrollState
+    {
+        public bool Active;
+        public float Scrolled;
+        public int PathIndex;
+        public string Path;
+    }
+
+    // 当前播放头下这一层滚到哪了、画面里是哪张贴图。未开循环贴图或预览没起时 Active=false。
+    public static LayerScrollState GetLayerState(string layerId)
+    {
+        if (string.IsNullOrEmpty(layerId) || !s_Strips.TryGetValue(layerId, out var strip))
+            return new LayerScrollState { Active = false, PathIndex = -1 };
+
+        int pathIndex = -1;
+        string path = null;
+        float bestOverlap = 0f;
+        float viewBottom = StgPreviewRuntime.ScreenBottomY;
+        float viewTop = StgPreviewRuntime.ScreenTopY;
+        foreach (var tile in strip.Tiles)
+        {
+            if (tile.GameObject == null) continue;
+            float bottom = TileBottomY(tile);
+            float top = TileTopY(tile);
+            float overlap = Mathf.Min(top, viewTop) - Mathf.Max(bottom, viewBottom);
+            if (overlap > bestOverlap)
+            {
+                bestOverlap = overlap;
+                pathIndex = tile.PathIndex;
+                var paths = strip.Layer.tileSpritePaths;
+                if (paths != null && pathIndex >= 0 && pathIndex < paths.Count)
+                    path = paths[pathIndex];
+            }
+        }
+        return new LayerScrollState
+        {
+            Active = true,
+            Scrolled = strip.Scrolled,
+            PathIndex = pathIndex,
+            Path = path,
+        };
     }
 
     // 预览开始时为每个 useTileLoop 的层铺满画幅（从底部往上铺到超出顶部一张的高度）
@@ -81,6 +125,7 @@ public static class StgPreviewTileStrip
         {
             float coeff = strip.Layer.speedCoefficient;
             float delta = scrollDelta * coeff;
+            strip.Scrolled += delta;
 
             foreach (var tile in strip.Tiles)
             {

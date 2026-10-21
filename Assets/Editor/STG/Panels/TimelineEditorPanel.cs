@@ -339,7 +339,204 @@ public class TimelineEditorPanel : IStgPanel
 
         column.Add(StgUiUtil.HintLabel("画幅锁定为竖版取景，与 Scene 视图预览共用同一批对象；点击刻度尺跳转时画面同步刷新。"));
 
+        column.Add(BuildBackgroundLayersBox());
+
         return column;
+    }
+
+    // 只读展示当前关卡配置的背景层，让时间轴页能对照预览里滚的是哪几层、哪些开了散布
+    VisualElement BuildBackgroundLayersBox()
+    {
+        var box = new VisualElement();
+        box.style.marginTop = 8;
+        box.style.flexGrow = 1;
+
+        var title = new Label("背景层");
+        title.style.unityFontStyleAndWeight = FontStyle.Bold;
+        title.style.marginBottom = 2;
+        box.Add(title);
+
+        var scroll = new UiScrollView(ScrollViewMode.Vertical);
+        scroll.name = "bgLayerScroll";
+        scroll.style.flexGrow = 1;
+        box.Add(scroll);
+
+        RefreshBackgroundLayers(scroll);
+        return box;
+    }
+
+    void RefreshBackgroundLayers(UiScrollView scroll)
+    {
+        scroll.Clear();
+        var layers = m_Context.Model.backgroundLayers;
+        if (layers == null || layers.Count == 0)
+        {
+            scroll.Add(StgUiUtil.HintLabel("未配置背景层。到「② 背景生成配置」添加。"));
+            return;
+        }
+
+        var sorted = layers.OrderBy(l => l.orderInLayer).ToList();
+        foreach (var layer in sorted)
+        {
+            var card = new VisualElement();
+            card.style.marginBottom = 4;
+            card.style.paddingLeft = 4;
+            card.style.paddingRight = 4;
+            card.style.paddingTop = 2;
+            card.style.paddingBottom = 2;
+            card.style.backgroundColor = new Color(0.16f, 0.16f, 0.16f);
+
+            string typeLabel = layer.layerType == "player" ? "玩家" : "视差";
+            var head = new Label($"{layer.layerName}  [{typeLabel}]  序{layer.orderInLayer}  ×{layer.speedCoefficient:0.##}");
+            head.style.fontSize = 11;
+            head.style.unityFontStyleAndWeight = FontStyle.Bold;
+            head.style.whiteSpace = WhiteSpace.Normal;
+            card.Add(head);
+
+            int tileCount = 0;
+            if (layer.tileSpritePaths != null)
+            {
+                foreach (var p in layer.tileSpritePaths)
+                    if (!string.IsNullOrEmpty(p)) tileCount++;
+            }
+
+            var play = new Label { name = "play" };
+            play.style.fontSize = 10;
+            play.style.color = new Color(0.85f, 0.75f, 0.4f);
+            play.style.whiteSpace = WhiteSpace.Normal;
+            card.Add(play);
+
+            var bar = new VisualElement { name = "bar" };
+            bar.style.height = 4;
+            bar.style.marginTop = 2;
+            bar.style.marginBottom = 2;
+            bar.style.backgroundColor = new Color(0.25f, 0.25f, 0.25f);
+            bar.style.display = DisplayStyle.None;
+            var fill = new VisualElement { name = "fill" };
+            fill.style.height = 4;
+            fill.style.backgroundColor = new Color(0.45f, 0.7f, 0.95f);
+            fill.style.width = Length.Percent(0);
+            bar.Add(fill);
+            card.Add(bar);
+
+            string loop = layer.useTileLoop ? $"循环贴图 {tileCount} 张" : "未开循环贴图";
+            var loopLabel = new Label(loop);
+            loopLabel.style.fontSize = 10;
+            loopLabel.style.color = new Color(0.7f, 0.7f, 0.7f);
+            loopLabel.style.whiteSpace = WhiteSpace.Normal;
+            card.Add(loopLabel);
+
+            if (layer.enableScatterSpawn)
+            {
+                var scatter = new Label { name = "scatter" };
+                scatter.style.fontSize = 10;
+                scatter.style.color = new Color(0.75f, 0.85f, 0.6f);
+                scatter.style.whiteSpace = WhiteSpace.Normal;
+                card.Add(scatter);
+
+                if (layer.scatterRules != null)
+                {
+                    float weightSum = 0f;
+                    foreach (var r in layer.scatterRules) weightSum += Mathf.Max(0f, r.weight);
+                    foreach (var rule in layer.scatterRules)
+                    {
+                        string name = string.IsNullOrEmpty(rule.ruleName) ? "(未命名)" : rule.ruleName;
+                        string asset = string.IsNullOrEmpty(rule.prefabPath) ? "未选资源，不会生成" : System.IO.Path.GetFileName(rule.prefabPath);
+                        float chance = weightSum > 0f ? Mathf.Max(0f, rule.weight) / weightSum : 0f;
+                        float yOff = Mathf.Clamp(layer.scatterSpawnYOffset * (StgPreviewRuntime.ScreenTopY - StgPreviewRuntime.ScreenBottomY) / 1625f, 0.3f, (StgPreviewRuntime.ScreenTopY - StgPreviewRuntime.ScreenBottomY) * 0.5f);
+                        var line = new Label($"· {name}  {asset}\n  抽中 {chance:P0}  缩放 {rule.sizeRangeMin:0.##}~{rule.sizeRangeMax:0.##}  从屏顶往下 {yOff:0.##} 处滚入");
+                        line.style.fontSize = 10;
+                        line.style.color = string.IsNullOrEmpty(rule.prefabPath) ? new Color(0.85f, 0.45f, 0.4f) : new Color(0.65f, 0.65f, 0.65f);
+                        line.style.whiteSpace = WhiteSpace.Normal;
+                        line.tooltip = string.IsNullOrEmpty(rule.prefabPath) ? "未选资源" : rule.prefabPath;
+                        card.Add(line);
+                    }
+                }
+
+                var resultHost = new VisualElement { name = "results" };
+                resultHost.style.marginTop = 2;
+                card.Add(resultHost);
+            }
+
+            card.userData = layer;
+            scroll.Add(card);
+        }
+        SyncBackgroundPlayback(scroll);
+    }
+
+    // 按当前播放头刷新每层已滚距离、正在显示的贴图和同屏散布数。未播放时显示静态配置。
+    void SyncBackgroundPlayback(UiScrollView scroll)
+    {
+        if (scroll == null) return;
+        bool playing = StgPreviewRuntime.IsPlaying;
+        float time = playing ? StgPreviewRuntime.PreviewTime : 0f;
+        foreach (var card in scroll.Children())
+        {
+            if (!(card.userData is StgBackgroundLayer layer)) continue;
+
+            var play = card.Q<Label>("play");
+            var bar = card.Q("bar");
+            var fill = card.Q("fill");
+            var state = StgPreviewTileStrip.GetLayerState(layer.layerId);
+            if (play != null)
+            {
+                if (playing && state.Active)
+                {
+                    string file = string.IsNullOrEmpty(state.Path) ? "?" : System.IO.Path.GetFileName(state.Path);
+                    play.text = $"{time:0.0}s  已滚 {state.Scrolled:0.0}  当前 {state.PathIndex + 1} {file}";
+                    play.style.display = DisplayStyle.Flex;
+                }
+                else if (playing)
+                {
+                    play.text = $"{time:0.0}s  本层未铺贴图带";
+                    play.style.display = DisplayStyle.Flex;
+                }
+                else
+                {
+                    play.style.display = DisplayStyle.None;
+                }
+            }
+            if (bar != null && fill != null)
+            {
+                int n = layer.tileSpritePaths != null ? layer.tileSpritePaths.Count : 0;
+                if (playing && state.Active && n > 0 && state.PathIndex >= 0)
+                {
+                    bar.style.display = DisplayStyle.Flex;
+                    fill.style.width = Length.Percent(100f * (state.PathIndex + 1) / n);
+                }
+                else
+                {
+                    bar.style.display = DisplayStyle.None;
+                }
+            }
+
+            var scatter = card.Q<Label>("scatter");
+            if (scatter != null)
+            {
+                int ruleCount = layer.scatterRules != null ? layer.scatterRules.Count : 0;
+                string live = playing ? $"  当前同屏 {StgPreviewRuntime.CountScatterActive(layer)}" : "";
+                scatter.text = $"随机散布  {ruleCount} 条规则  间隔 {layer.scatterIntervalMin:0.#}~{layer.scatterIntervalMax:0.#}s  上限 {layer.scatterMaxActive}{live}";
+            }
+
+            var results = card.Q("results");
+            if (results != null)
+            {
+                results.Clear();
+                if (!playing) continue;
+                int shown = 0;
+                for (int i = StgPreviewRuntime.ScatterLog.Count - 1; i >= 0 && shown < 6; i--)
+                {
+                    var r = StgPreviewRuntime.ScatterLog[i];
+                    if (!ReferenceEquals(r.Layer, layer)) continue;
+                    var line = new Label($"{r.Time:0.0}s  {r.Name}  ×{r.Scale:0.##}  位置({r.X:0.0},{r.Y:0.0})  {r.Probability:P0}");
+                    line.style.fontSize = 10;
+                    line.style.color = new Color(0.55f, 0.8f, 0.55f);
+                    line.style.whiteSpace = WhiteSpace.Normal;
+                    results.Add(line);
+                    shown++;
+                }
+            }
+        }
     }
 
     // 每帧由 StgPreviewRuntime.OnFrameRendered 调用：把 RT 绑上去、强制重绘、刷新状态文字
@@ -366,6 +563,9 @@ public class TimelineEditorPanel : IStgPanel
         // 贴图带几何缝隙自检：黑块反馈排查用，报出具体间隙数值和涉及的贴图，避免只能靠肉眼估算
         hud += StgPreviewTileStrip.GetGapReport();
         m_ViewportHud.text = hud;
+
+        var bgScroll = Root.Q<UiScrollView>("bgLayerScroll");
+        if (bgScroll != null) SyncBackgroundPlayback(bgScroll);
     }
 
     void SetViewportPlaying(bool playing)
@@ -376,6 +576,8 @@ public class TimelineEditorPanel : IStgPanel
         {
             m_ViewportImage.image = null;
             m_ViewportHud.text = "";
+            var bgScroll = Root.Q<UiScrollView>("bgLayerScroll");
+            if (bgScroll != null) SyncBackgroundPlayback(bgScroll);
         }
     }
 
@@ -397,7 +599,12 @@ public class TimelineEditorPanel : IStgPanel
     void OnWheel(WheelEvent evt)
     {
         if (!m_TimelineContent.worldBound.Contains(evt.mousePosition)) return;
-        SetZoom(m_PixelsPerSecond - evt.delta.y * 0.6f);
+        // 以鼠标所在的秒为锚点缩放，避免滚轮放大后时间轴从鼠标下溜走
+        float anchorTime = Mathf.Max(0f, m_TimelineContent.WorldToLocal(evt.mousePosition).x / m_PixelsPerSecond);
+        float scrollBefore = m_ScrollView.scrollOffset.x;
+        SetZoom(m_PixelsPerSecond * (evt.delta.y > 0f ? 0.9f : 1.1f));
+        m_ScrollView.scrollOffset = new Vector2(anchorTime * m_PixelsPerSecond - (evt.mousePosition.x - m_ScrollView.worldBound.x), m_ScrollView.scrollOffset.y);
+        if (float.IsNaN(scrollBefore)) m_ScrollView.scrollOffset = new Vector2(0f, 0f);
         evt.StopPropagation();
     }
 
@@ -587,6 +794,8 @@ public class TimelineEditorPanel : IStgPanel
         BuildLabelColumn();
         BuildTracksAndRuler();
         RebuildInspector();
+        var bgScroll = Root.Q<UiScrollView>("bgLayerScroll");
+        if (bgScroll != null) RefreshBackgroundLayers(bgScroll);
     }
 
     void BuildLabelColumn()
@@ -604,7 +813,7 @@ public class TimelineEditorPanel : IStgPanel
             row.style.marginBottom = TrackGap;
             row.style.justifyContent = Justify.Center;
             row.style.paddingLeft = 4;
-            row.style.backgroundColor = new Color(Tracks[i].Color.r, Tracks[i].Color.g, Tracks[i].Color.b, 0.15f);
+            row.style.backgroundColor = new Color(0.11f, 0.12f, 0.13f);
 
             var label = new Label(Tracks[i].Label);
             label.style.fontSize = 11;
@@ -633,7 +842,7 @@ public class TimelineEditorPanel : IStgPanel
         m_BlockElements.Clear();
 
         BuildRuler(contentWidth, duration);
-        BuildTrackBackgrounds(contentWidth);
+        BuildTrackBackgrounds(contentWidth, duration);
         BuildEventBlocks(events);
 
         // 容器与竖线都要撑满内容高度：容器负责定位，竖线负责贯穿所有轨道
@@ -654,7 +863,7 @@ public class TimelineEditorPanel : IStgPanel
         ruler.style.height = RulerHeight;
         ruler.style.backgroundColor = new Color(0.12f, 0.12f, 0.12f);
         ruler.pickingMode = PickingMode.Position;
-        ruler.tooltip = "点击定位、按住拖动可擦洗预览时间";
+        ruler.tooltip = "点击定位、按住拖动可擦洗。滚轮以鼠标位置为中心放大缩小，刻度单位为秒。";
         // 刻度尺整条都可按下即拖：比 13px 的抓手好命中得多，是"更容易拖动时间轴"的主要入口。
         // 按下先跳到点击位置，再以该位置为基准进入擦洗，手感与 Unity 原生 Timeline 一致。
         ruler.RegisterCallback<PointerDownEvent>(evt =>
@@ -668,24 +877,43 @@ public class TimelineEditorPanel : IStgPanel
             BeginScrub(ruler, evt.pointerId, evt.position.x, m_PreviewTime);
         });
 
-        float tickInterval = m_PixelsPerSecond >= 20f ? 1f : (m_PixelsPerSecond >= 8f ? 5f : 10f);
-        for (float t = 0; t <= duration; t += tickInterval)
+        // 刻度单位固定是秒。格子太密时只给整数秒写数字，半秒/整秒的刻度线始终按当前缩放画。
+        float minorStep = m_PixelsPerSecond >= 24f ? 0.5f : 1f;
+        float labelStep = m_PixelsPerSecond >= 40f ? 1f : (m_PixelsPerSecond >= 16f ? 2f : 5f);
+        for (float t = 0f; t <= duration + 0.001f; t += minorStep)
         {
-            var tick = new Label($"{t:F0}s");
+            float seconds = Mathf.Round(t * 2f) / 2f;
+            bool labeled = Mathf.Abs(Mathf.Repeat(seconds, labelStep)) < 0.01f || Mathf.Abs(Mathf.Repeat(seconds, labelStep) - labelStep) < 0.01f;
+            var tick = new VisualElement();
             tick.style.position = Position.Absolute;
-            tick.style.left = t * m_PixelsPerSecond;
-            tick.style.top = 2;
-            tick.style.fontSize = 9;
-            tick.style.color = new Color(0.7f, 0.7f, 0.7f);
+            tick.style.left = seconds * m_PixelsPerSecond;
+            tick.style.top = labeled ? 0 : 12;
+            tick.style.width = 1;
+            tick.style.height = labeled ? RulerHeight : 8;
+            tick.style.backgroundColor = new Color(0.45f, 0.45f, 0.45f);
             tick.pickingMode = PickingMode.Ignore;
             ruler.Add(tick);
+
+            if (!labeled) continue;
+            var label = new Label(seconds.ToString("0.#") + "s");
+            label.style.position = Position.Absolute;
+            label.style.left = seconds * m_PixelsPerSecond + 3;
+            label.style.top = 1;
+            label.style.fontSize = 9;
+            label.style.color = new Color(0.75f, 0.75f, 0.75f);
+            label.pickingMode = PickingMode.Ignore;
+            ruler.Add(label);
         }
 
         m_TimelineContent.Insert(0, ruler);
     }
 
-    void BuildTrackBackgrounds(float contentWidth)
+    void BuildTrackBackgrounds(float contentWidth, float duration)
     {
+        float minorStep = m_PixelsPerSecond >= 24f ? 0.5f : 1f;
+        float labelStep = m_PixelsPerSecond >= 40f ? 1f : (m_PixelsPerSecond >= 16f ? 2f : 5f);
+        float tracksHeight = Tracks.Length * (TrackHeight + TrackGap);
+
         for (int i = 0; i < Tracks.Length; i++)
         {
             var row = new VisualElement();
@@ -694,9 +922,30 @@ public class TimelineEditorPanel : IStgPanel
             row.style.top = RulerHeight + i * (TrackHeight + TrackGap);
             row.style.width = contentWidth;
             row.style.height = TrackHeight;
-            row.style.backgroundColor = new Color(Tracks[i].Color.r, Tracks[i].Color.g, Tracks[i].Color.b, 0.06f);
+            // 深色底，接近参考图里每条轨道的格子
+            row.style.backgroundColor = i % 2 == 0
+                ? new Color(0.16f, 0.17f, 0.19f)
+                : new Color(0.13f, 0.14f, 0.16f);
+            row.style.borderBottomWidth = 1;
+            row.style.borderBottomColor = new Color(0.08f, 0.08f, 0.08f);
             row.pickingMode = PickingMode.Ignore;
             m_TimelineContent.Add(row);
+        }
+
+        // 秒刻度从标尺一直画穿所有轨道，和顶部数字对齐
+        for (float t = 0f; t <= duration + 0.001f; t += minorStep)
+        {
+            float seconds = Mathf.Round(t * 2f) / 2f;
+            bool major = Mathf.Abs(Mathf.Repeat(seconds, labelStep)) < 0.01f || Mathf.Abs(Mathf.Repeat(seconds, labelStep) - labelStep) < 0.01f;
+            var line = new VisualElement();
+            line.style.position = Position.Absolute;
+            line.style.left = seconds * m_PixelsPerSecond;
+            line.style.top = 0;
+            line.style.width = 1;
+            line.style.height = RulerHeight + tracksHeight;
+            line.style.backgroundColor = major ? new Color(1f, 1f, 1f, 0.22f) : new Color(1f, 1f, 1f, 0.08f);
+            line.pickingMode = PickingMode.Ignore;
+            m_TimelineContent.Add(line);
         }
     }
 
@@ -759,10 +1008,14 @@ public class TimelineEditorPanel : IStgPanel
             block.style.width = Mathf.Max(24f, durationSeconds * m_PixelsPerSecond);
             block.style.height = BlockHeight;
             block.style.backgroundColor = Tracks[trackIndex].Color;
-            block.style.borderTopLeftRadius = 4;
-            block.style.borderTopRightRadius = 4;
-            block.style.borderBottomLeftRadius = 4;
-            block.style.borderBottomRightRadius = 4;
+            block.style.borderTopWidth = 0;
+            block.style.borderBottomWidth = 0;
+            block.style.borderLeftWidth = 0;
+            block.style.borderRightWidth = 0;
+            block.style.borderTopLeftRadius = 2;
+            block.style.borderTopRightRadius = 2;
+            block.style.borderBottomLeftRadius = 2;
+            block.style.borderBottomRightRadius = 2;
             block.style.overflow = Overflow.Hidden;
 
             var label = new Label(GetEventLabel(e));

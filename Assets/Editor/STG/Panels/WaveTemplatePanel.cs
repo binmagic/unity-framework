@@ -107,7 +107,20 @@ public class WaveTemplatePanel : IStgPanel
 
         split.Add(listView);
         split.Add(detailHost);
-        return split;
+
+        var host = new VisualElement();
+        host.style.flexGrow = 1;
+        if (m_Context.IsTableSource)
+        {
+            var bar = new VisualElement();
+            bar.style.flexDirection = FlexDirection.Row;
+            bar.style.marginBottom = 4;
+            bar.Add(new Button(() => SaveOwnTable("小怪", () => m_Context.SaveWaveTable())) { text = "保存小怪表" });
+            bar.Add(StgUiUtil.HintLabel("只写 lw_monster_born.monster，不带动 Boss / 机关 / 关卡。"));
+            host.Add(bar);
+        }
+        host.Add(split);
+        return host;
     }
 
     VisualElement MakeMasterRow()
@@ -115,6 +128,19 @@ public class WaveTemplatePanel : IStgPanel
         var label = new Label { name = "title" };
         label.style.paddingLeft = 4;
         return label;
+    }
+
+    void SaveOwnTable(string title, System.Func<StgLevelTableIO.SaveResult> save)
+    {
+        try
+        {
+            var result = save();
+            UnityEditor.EditorUtility.DisplayDialog(result.Ok ? "已保存" + title + "表" : title + "表保存失败", result.Message, "确定");
+        }
+        catch (System.Exception e)
+        {
+            UnityEditor.EditorUtility.DisplayDialog(title + "表保存失败", e.Message, "确定");
+        }
     }
 
     void BindMasterRow(VisualElement el, string title, object dataItem)

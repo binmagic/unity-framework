@@ -27,35 +27,9 @@ public static class StgXlsxDatatable
                 doc = XDocument.Load(stream);
 
             var table = new StgLuaDatatable();
-            var rows = new SortedDictionary<int, Dictionary<int, string>>();
-            var sheetData = doc.Root.Element(Ns + "sheetData");
-            if (sheetData == null)
-                throw new InvalidDataException("xlsx 没有 sheetData：" + path);
+            var rows = ReadRows(doc, strings);
 
-            foreach (var rowEl in sheetData.Elements(Ns + "row"))
-            {
-                if (!int.TryParse((string)rowEl.Attribute("r"), out int rowNum)) continue;
-                var cells = new Dictionary<int, string>();
-                foreach (var c in rowEl.Elements(Ns + "c"))
-                {
-                    string r = (string)c.Attribute("r");
-                    if (string.IsNullOrEmpty(r)) continue;
-                    int col = ColumnIndex(r);
-                    cells[col] = CellText(c, strings);
-                }
-                if (cells.Count > 0)
-                    rows[rowNum] = cells;
-            }
-
-            int headerRow = -1;
-            foreach (var kv in rows)
-            {
-                if (kv.Value.TryGetValue(1, out string a) && string.Equals(a, "id", StringComparison.OrdinalIgnoreCase))
-                {
-                    headerRow = kv.Key;
-                    break;
-                }
-            }
+            int headerRow = FindHeaderRow(rows);
             if (headerRow < 0)
                 throw new InvalidDataException("xlsx 找不到 id 表头行：" + path);
 
@@ -114,6 +88,107 @@ public static class StgXlsxDatatable
                 if (excelRow <= 0)
                     throw new InvalidDataException("xlsx 找不到 id=" + rowId + " 文件=" + path);
                 SetCellValue(doc, excelRow, columnIndex1Based, value);
+
+                sheetEntry.Delete();
+                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+                var settings = new System.Xml.XmlWriterSettings
+                {
+                    Encoding = new UTF8Encoding(false),
+                    OmitXmlDeclaration = false,
+                };
+                using (var stream = next.Open())
+                using (var writer = System.Xml.XmlWriter.Create(stream, settings))
+                    doc.Save(writer);
+            }
+            tmp.Position = 0;
+            using (var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                tmp.CopyTo(dst);
+        }
+    }
+
+    // 表头行末尾追加列名和类型。已有同名列时不重复加，返回 1-based 列号。
+    public static int EnsureColumn(string path, string columnName, string typeName)
+    {
+        using (var tmp = new MemoryStream())
+        {
+            using (var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                src.CopyTo(tmp);
+            tmp.Position = 0;
+            int colIndex;
+            using (var zip = new ZipArchive(tmp, ZipArchiveMode.Update, true))
+            {
+                var sheetEntry = zip.GetEntry("xl/worksheets/sheet1.xml");
+                if (sheetEntry == null)
+                    throw new InvalidDataException("xlsx 没有 sheet1：" + path);
+                XDocument doc;
+                using (var stream = sheetEntry.Open())
+                    doc = XDocument.Load(stream);
+                var strings = ReadSharedStrings(zip);
+                var rows = ReadRows(doc, strings);
+                int headerRow = FindHeaderRow(rows);
+                if (headerRow < 0)
+                    throw new InvalidDataException("xlsx 找不到 id 表头行：" + path);
+
+                var header = rows[headerRow];
+                foreach (var kv in header)
+                {
+                    string name = kv.Value ?? "";
+                    int hash = name.IndexOf('#');
+                    if (hash >= 0) name = name.Substring(0, hash);
+                    if (string.Equals(name, columnName, StringComparison.OrdinalIgnoreCase))
+                        return kv.Key;
+                }
+                int maxCol = 0;
+                foreach (int col in header.Keys)
+                    if (col > maxCol) maxCol = col;
+                colIndex = maxCol + 1;
+                SetCellValue(doc, headerRow, colIndex, columnName);
+                if (rows.ContainsKey(headerRow + 1) && LooksLikeTypeRow(rows[headerRow + 1]))
+                    SetCellValue(doc, headerRow + 1, colIndex, typeName);
+
+                sheetEntry.Delete();
+                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+                var settings = new System.Xml.XmlWriterSettings
+                {
+                    Encoding = new UTF8Encoding(false),
+                    OmitXmlDeclaration = false,
+                };
+                using (var stream = next.Open())
+                using (var writer = System.Xml.XmlWriter.Create(stream, settings))
+                    doc.Save(writer);
+            }
+            tmp.Position = 0;
+            using (var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                tmp.CopyTo(dst);
+            return colIndex;
+        }
+    }
+
+    public static void AppendRows(string path, IList<object[]> rows)
+    {
+        if (rows == null || rows.Count == 0) return;
+        using (var tmp = new MemoryStream())
+        {
+            using (var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                src.CopyTo(tmp);
+            tmp.Position = 0;
+            using (var zip = new ZipArchive(tmp, ZipArchiveMode.Update, true))
+            {
+                var sheetEntry = zip.GetEntry("xl/worksheets/sheet1.xml");
+                if (sheetEntry == null)
+                    throw new InvalidDataException("xlsx 没有 sheet1：" + path);
+                XDocument doc;
+                using (var stream = sheetEntry.Open())
+                    doc = XDocument.Load(stream);
+
+                int excelRow = MaxExcelRow(doc);
+                foreach (var fields in rows)
+                {
+                    if (fields == null || fields.Length == 0) continue;
+                    excelRow++;
+                    for (int i = 0; i < fields.Length; i++)
+                        SetCellValue(doc, excelRow, i + 1, CellLiteral(fields[i]));
+                }
 
                 sheetEntry.Delete();
                 var next = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
@@ -210,6 +285,38 @@ public static class StgXlsxDatatable
         }
     }
 
+    static SortedDictionary<int, Dictionary<int, string>> ReadRows(XDocument doc, List<string> strings)
+    {
+        var rows = new SortedDictionary<int, Dictionary<int, string>>();
+        var sheetData = doc.Root.Element(Ns + "sheetData");
+        if (sheetData == null) return rows;
+        foreach (var rowEl in sheetData.Elements(Ns + "row"))
+        {
+            if (!int.TryParse((string)rowEl.Attribute("r"), out int rowNum)) continue;
+            var cells = new Dictionary<int, string>();
+            foreach (var c in rowEl.Elements(Ns + "c"))
+            {
+                string r = (string)c.Attribute("r");
+                if (string.IsNullOrEmpty(r)) continue;
+                int col = ColumnIndex(r);
+                cells[col] = CellText(c, strings);
+            }
+            if (cells.Count > 0)
+                rows[rowNum] = cells;
+        }
+        return rows;
+    }
+
+    static int FindHeaderRow(SortedDictionary<int, Dictionary<int, string>> rows)
+    {
+        foreach (var kv in rows)
+        {
+            if (kv.Value.TryGetValue(1, out string a) && string.Equals(a, "id", StringComparison.OrdinalIgnoreCase))
+                return kv.Key;
+        }
+        return -1;
+    }
+
     static List<string> ReadSharedStrings(ZipArchive zip)
     {
         var list = new List<string>();
@@ -294,6 +401,26 @@ public static class StgXlsxDatatable
             n /= 26;
         }
         return sb.ToString();
+    }
+
+    static int MaxExcelRow(XDocument doc)
+    {
+        var sheetData = doc.Root.Element(Ns + "sheetData");
+        if (sheetData == null) return 0;
+        int max = 0;
+        foreach (var rowEl in sheetData.Elements(Ns + "row"))
+        {
+            if (!int.TryParse((string)rowEl.Attribute("r"), out int rowNum)) continue;
+            if (rowNum > max) max = rowNum;
+        }
+        return max;
+    }
+
+    static string CellLiteral(object v)
+    {
+        if (v == null) return "";
+        if (v is string s) return s;
+        return Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
     }
 
     static int FindExcelRowById(XDocument doc, List<string> strings, int rowId)

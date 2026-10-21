@@ -113,6 +113,12 @@ public static class StgLuaDatatableReader
         s_Cache.Clear();
     }
 
+    public static void AppendRows(string path, IList<object[]> rows)
+    {
+        StgXlsxDatatable.AppendRows(path, rows);
+        s_Cache.Clear();
+    }
+
     public static string QuoteLuaString(string raw)
     {
         return raw ?? "";

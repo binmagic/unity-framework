@@ -92,18 +92,6 @@ local function ApplyScrollFromLevel(cfg, level, levelId)
         speedZ = tonumber(line:getValue("speed_z")) or speedZ
         speedX = tonumber(line:getValue("speed_x")) or speedX
     end
-    local override = nil
-    if DataCenter.StgLevelOverrideTemplateManager ~= nil then
-        override = DataCenter.StgLevelOverrideTemplateManager:GetTemplate(levelId)
-    end
-    if override ~= nil then
-        if (tonumber(override.speed_z) or 0) > 0 then
-            speedZ = override.speed_z
-        end
-        if (tonumber(override.speed_x) or 0) > 0 then
-            speedX = override.speed_x
-        end
-    end
     local base = SpeedZToBase(speedZ)
     cfg.basicScroll.baseSpeed = base
     cfg.basicScroll.speedMultiplier = 1
@@ -113,21 +101,36 @@ local function ApplyScrollFromLevel(cfg, level, levelId)
     cfg.speedX = speedX
 end
 
-local function ApplyOverrideAfterBuild(cfg, levelId, fallbackDuration)
-    local override = nil
-    if DataCenter.StgLevelOverrideTemplateManager ~= nil then
-        override = DataCenter.StgLevelOverrideTemplateManager:GetTemplate(levelId)
+local function splitTimes(raw)
+    local result = {}
+    if raw == nil or raw == "" then
+        return result
     end
-    if override == nil then
-        cfg.timeline.duration = fallbackDuration
+    for _, token in ipairs(string.split(tostring(raw), "|")) do
+        local n = tonumber(token)
+        if n ~= nil then
+            table.insert(result, n)
+        end
+    end
+    return result
+end
+
+local function ApplyLevelPresentation(cfg, levelId, fallbackDuration)
+    cfg.timeline.duration = fallbackDuration
+    local line = LocalController:instance():getLine(TableName.PVELevelOld, levelId)
+    if line == nil then
         return
     end
-    if (tonumber(override.duration) or 0) > 0 then
-        cfg.timeline.duration = override.duration
-    else
-        cfg.timeline.duration = fallbackDuration
+    local duration = tonumber(line:getValue("duration")) or 0
+    if duration > 0 then
+        cfg.timeline.duration = duration
     end
-    local raw = override.background_json
+    local times = splitTimes(line:getValue("event_times"))
+    local n = math.min(#times, #cfg.timeline.events)
+    for i = 1, n do
+        cfg.timeline.events[i].time = times[i]
+    end
+    local raw = line:getValue("background_json")
     if raw ~= nil and raw ~= "" then
         local ok, decoded = pcall(CommonUtil.JsonDecode, raw)
         if ok and type(decoded) == "table" then
@@ -138,7 +141,7 @@ local function ApplyOverrideAfterBuild(cfg, levelId, fallbackDuration)
             end
             cfg.backgroundLayers = StgLevelConfig.ParseBackgroundLayers(arr)
         else
-            Logger.Log("#STG# 覆盖表 background_json 解析失败 levelId=" .. tostring(levelId))
+            Logger.Log("#STG# background_json 解析失败 levelId=" .. tostring(levelId))
         end
     end
 end
@@ -374,7 +377,7 @@ function StgLevelFromPve.Build(levelId)
     end
 
     table.sort(cfg.timeline.events, function(a, b) return a.time < b.time end)
-    ApplyOverrideAfterBuild(cfg, levelId, time + 5)
+    ApplyLevelPresentation(cfg, levelId, time + 5)
     Logger.Log('#STG# PVE适配 levelId=' .. tostring(levelId)
         .. ' waves=' .. #cfg.waveTemplates
         .. ' traps=' .. #cfg.trapConfigs

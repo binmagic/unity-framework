@@ -96,6 +96,7 @@ public static class StgPreviewRuntime
         s_PlaceholderFallbackCount = 0;
         s_ScrollSpeedOverride = -1f;
         s_LayerScatterTimers.Clear();
+        s_ScatterLog.Clear();
         s_EnemySpawnPaused = false;
         s_TriggeredEvents.Clear();
         s_ActiveSpawnAreas.Clear();
@@ -263,6 +264,7 @@ public static class StgPreviewRuntime
             s_LoopCount++;
             s_TriggeredEvents.Clear();
             s_ActiveSpawnAreas.Clear();
+            s_ScatterLog.Clear();
             ClearAllHandles();
             // 贴图带也要重铺，否则接续顺序会和重置后的时间轴脱节
             StgPreviewTileStrip.BuildStrips(model, s_Root.transform);
@@ -292,6 +294,35 @@ public static class StgPreviewRuntime
     /// <summary>供 UI 侧读取用于 HUD 展示的运行统计，避免把内部静态字段整体暴露出去</summary>
     public static int LoopCount => s_LoopCount;
     public static int PlaceholderFallbackCount => s_PlaceholderFallbackCount;
+
+    public struct ScatterResult
+    {
+        public StgBackgroundLayer Layer;
+        public string Name;
+        public string Asset;
+        public float Weight;
+        public float Probability;
+        public float Scale;
+        public float X;
+        public float Y;
+        public float Time;
+    }
+
+    static readonly List<ScatterResult> s_ScatterLog = new List<ScatterResult>();
+
+    public static IReadOnlyList<ScatterResult> ScatterLog => s_ScatterLog;
+
+    public static void ClearScatterLog() => s_ScatterLog.Clear();
+    public static int CountScatterActive(StgBackgroundLayer layer)
+    {
+        if (layer == null) return 0;
+        int n = 0;
+        foreach (var h in s_Handles)
+        {
+            if (h.Category == "background_layer" && ReferenceEquals(h.ConfigRef, layer)) n++;
+        }
+        return n;
+    }
 
     // ---------- 背景滚动 ----------
 
@@ -361,9 +392,28 @@ public static class StgPreviewRuntime
         if (rule == null) return;
 
         float x = ((float)s_BgRandom.NextDouble() * 2f - 1f) * ScreenHalfWidth;
-        float y = ScreenTopY + layer.scatterSpawnYOffset * 0.05f;
+        // 偏移是 UGUI 像素（屏高 1625）。预览画幅只有 12 个世界单位，按比例换算后还要留在屏顶之内，
+        // 否则会生成在相机可见范围外（例如默认 100 → Y=6.7，而屏顶只有 6），模拟画面里看不到。
+        float viewH = ScreenTopY - ScreenBottomY;
+        float y = ScreenTopY - Mathf.Clamp(layer.scatterSpawnYOffset * viewH / 1625f, 0.3f, viewH * 0.5f);
         float scale = Mathf.Lerp(rule.sizeRangeMin, rule.sizeRangeMax, (float)s_BgRandom.NextDouble());
         scale = Mathf.Max(0.2f, scale);
+
+        float total = 0f;
+        foreach (var r in layer.scatterRules) total += Mathf.Max(0f, r.weight);
+        s_ScatterLog.Add(new ScatterResult
+        {
+            Layer = layer,
+            Name = string.IsNullOrEmpty(rule.ruleName) ? "(未命名)" : rule.ruleName,
+            Asset = string.IsNullOrEmpty(rule.prefabPath) ? "未选资源" : System.IO.Path.GetFileName(rule.prefabPath),
+            Weight = rule.weight,
+            Probability = total > 0f ? Mathf.Max(0f, rule.weight) / total : 0f,
+            Scale = scale,
+            X = x,
+            Y = y,
+            Time = PreviewTime,
+        });
+        if (s_ScatterLog.Count > 40) s_ScatterLog.RemoveAt(0);
 
         var handle = StgPreviewSpawner.SpawnBackgroundElement(layer, rule, x, y, scale, s_Root.transform, PreviewTime);
         s_Handles.Add(handle);

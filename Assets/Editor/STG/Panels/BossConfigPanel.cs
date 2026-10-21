@@ -89,6 +89,32 @@ public class BossConfigPanel : IStgPanel
         scroll.style.flexGrow = 1;
         scroll.Add(detailHost);
         m_SplitRoot.Add(scroll);
+
+        if (m_Context.IsTableSource)
+        {
+            var bar = new VisualElement();
+            bar.style.flexDirection = FlexDirection.Row;
+            bar.style.position = Position.Absolute;
+            bar.style.left = 210;
+            bar.style.right = 8;
+            bar.style.bottom = 4;
+            bar.Add(new Button(OnSaveBossTable) { text = "保存Boss表" });
+            bar.Add(StgUiUtil.HintLabel("只写本关 battle_monster，不带动小怪 / 机关。"));
+            Root.Add(bar);
+        }
+    }
+
+    void OnSaveBossTable()
+    {
+        try
+        {
+            var result = m_Context.SaveBossTable();
+            UnityEditor.EditorUtility.DisplayDialog(result.Ok ? "已保存Boss表" : "Boss表保存失败", result.Message, "确定");
+        }
+        catch (System.Exception e)
+        {
+            UnityEditor.EditorUtility.DisplayDialog("Boss表保存失败", e.Message, "确定");
+        }
     }
 
     VisualElement BuildBossDetail(StgBossConfig b, ListView ownerListView)

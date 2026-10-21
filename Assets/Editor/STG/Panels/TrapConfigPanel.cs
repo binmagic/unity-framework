@@ -78,6 +78,32 @@ public class TrapConfigPanel : IStgPanel
         scroll.style.flexGrow = 1;
         scroll.Add(detailHost);
         m_SplitRoot.Add(scroll);
+
+        if (m_Context.IsTableSource)
+        {
+            var bar = new VisualElement();
+            bar.style.flexDirection = FlexDirection.Row;
+            bar.style.position = Position.Absolute;
+            bar.style.left = 210;
+            bar.style.right = 8;
+            bar.style.bottom = 4;
+            bar.Add(new Button(OnSaveTrapTable) { text = "保存机关表" });
+            bar.Add(StgUiUtil.HintLabel("只写 lw_monster_born 的 para / para2 / buff_item。"));
+            Root.Add(bar);
+        }
+    }
+
+    void OnSaveTrapTable()
+    {
+        try
+        {
+            var result = m_Context.SaveTrapTable();
+            UnityEditor.EditorUtility.DisplayDialog(result.Ok ? "已保存机关表" : "机关表保存失败", result.Message, "确定");
+        }
+        catch (System.Exception e)
+        {
+            UnityEditor.EditorUtility.DisplayDialog("机关表保存失败", e.Message, "确定");
+        }
     }
 
     VisualElement BuildTrapDetail(StgTrapConfig t, ListView ownerListView)

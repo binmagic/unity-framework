@@ -81,6 +81,12 @@ public class StgLevelEditorContext
         OnStatusChanged?.Invoke();
     }
 
+    public void CreateTableLevel(int newLevelId, int cloneFromLevelId)
+    {
+        StgLevelTableIO.CreateLevel(newLevelId, cloneFromLevelId);
+        LoadFromTables(newLevelId);
+    }
+
     public void SaveToFile(string path)
     {
         StgLevelJsonIO.SaveToFile(Model, path);
@@ -107,6 +113,30 @@ public class StgLevelEditorContext
             OnStatusChanged?.Invoke();
         }
         return result;
+    }
+
+    public StgLevelTableIO.SaveResult SaveWaveTable()
+    {
+        RequireTable();
+        return StgLevelTableIO.SaveWaveTable(Model);
+    }
+
+    public StgLevelTableIO.SaveResult SaveBossTable()
+    {
+        RequireTable();
+        return StgLevelTableIO.SaveBossTable(Model, TableLevelId);
+    }
+
+    public StgLevelTableIO.SaveResult SaveTrapTable()
+    {
+        RequireTable();
+        return StgLevelTableIO.SaveTrapTable(Model);
+    }
+
+    void RequireTable()
+    {
+        if (SourceKind != StgLevelSourceKind.Table)
+            throw new InvalidOperationException("当前不是配表关，不能写回配表。");
     }
 
     // persistable=false 且当前是配表关：只脏预览（time/背景/滚屏），保存不进表
