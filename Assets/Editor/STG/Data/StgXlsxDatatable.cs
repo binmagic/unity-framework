@@ -243,6 +243,12 @@ public static class StgXlsxDatatable
 
     public static void WriteTable(string path, string tableName, Dictionary<string, int> columns, Dictionary<int, object[]> rows)
     {
+        if (File.Exists(path))
+        {
+            UpsertTableRows(path, columns, rows);
+            return;
+        }
+
         var colList = new List<KeyValuePair<string, int>>(columns);
         colList.Sort((a, b) => a.Value.CompareTo(b.Value));
         int maxCol = 0;
@@ -262,6 +268,15 @@ public static class StgXlsxDatatable
         {
             string addr = ColName(kv.Value) + "3";
             sb.Append("<c r=\"").Append(addr).Append("\" t=\"str\"><v>").Append(Escape(kv.Key)).Append("</v></c>");
+        }
+        sb.Append("</row>");
+        sb.Append("<row r=\"4\">");
+        foreach (var kv in colList)
+        {
+            string addr = ColName(kv.Value) + "4";
+            string typeName = kv.Key == "id" ? "id" : "string";
+            sb.Append("<c r=\"").Append(addr).Append("\" t=\"str\"><v>")
+                .Append(Escape(kv.Key)).Append("#").Append(typeName).Append("</v></c>");
         }
         sb.Append("</row>");
         int excelRow = 5;
@@ -309,6 +324,86 @@ public static class StgXlsxDatatable
             WriteEntry(zip, "xl/worksheets/sheet1.xml", sb.ToString());
         }
         ReplaceFile(tmp, path);
+    }
+
+    // 保留第 1–4 行表结构，只按 A 列 id 更新已有数据行，没有的 id 追加到表尾。
+    static void UpsertTableRows(string path, Dictionary<string, int> columns, Dictionary<int, object[]> rows)
+    {
+        using (var tmp = new MemoryStream())
+        {
+            using (var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                src.CopyTo(tmp);
+            tmp.Position = 0;
+            using (var zip = new ZipArchive(tmp, ZipArchiveMode.Update, true))
+            {
+                var sheetEntry = zip.GetEntry("xl/worksheets/sheet1.xml");
+                if (sheetEntry == null)
+                    throw new InvalidDataException("xlsx 没有 sheet1：" + path);
+                XDocument doc;
+                using (var stream = sheetEntry.Open())
+                    doc = XDocument.Load(stream);
+
+                var strings = ReadSharedStrings(zip);
+                int maxCol = 0;
+                foreach (var kv in columns)
+                    if (kv.Value > maxCol) maxCol = kv.Value;
+
+                var pending = new Dictionary<int, object[]>();
+                foreach (var kv in rows)
+                    pending[kv.Key] = kv.Value;
+
+                var sheetRows = ReadRows(doc, strings);
+                int headerRow = FindHeaderRow(sheetRows);
+                int dataStart = headerRow >= 0 ? headerRow + 1 : 5;
+                if (headerRow >= 0 && sheetRows.ContainsKey(headerRow + 1) && LooksLikeTypeRow(sheetRows[headerRow + 1]))
+                    dataStart = headerRow + 2;
+                if (dataStart < 5) dataStart = 5;
+
+                foreach (var kv in sheetRows)
+                {
+                    if (kv.Key < dataStart) continue;
+                    if (!kv.Value.TryGetValue(1, out string idRaw) || string.IsNullOrEmpty(idRaw)) continue;
+                    if (!int.TryParse(idRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id)) continue;
+                    if (!pending.TryGetValue(id, out var fields)) continue;
+                    for (int col = 1; col <= maxCol; col++)
+                    {
+                        object v = col - 1 < fields.Length ? fields[col - 1] : "";
+                        SetCellValue(doc, kv.Key, col, CellLiteral(v));
+                    }
+                    pending.Remove(id);
+                }
+
+                int excelRow = Math.Max(MaxExcelRow(doc), dataStart - 1);
+                var newIds = new List<int>(pending.Keys);
+                newIds.Sort();
+                foreach (int id in newIds)
+                {
+                    excelRow++;
+                    var fields = pending[id];
+                    for (int col = 1; col <= maxCol; col++)
+                    {
+                        object v = col - 1 < fields.Length ? fields[col - 1] : "";
+                        SetCellValue(doc, excelRow, col, CellLiteral(v));
+                    }
+                }
+
+                sheetEntry.Delete();
+                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", System.IO.Compression.CompressionLevel.Fastest);
+                var settings = new System.Xml.XmlWriterSettings
+                {
+                    Encoding = new UTF8Encoding(false),
+                    OmitXmlDeclaration = false,
+                };
+                using (var stream = next.Open())
+                using (var writer = System.Xml.XmlWriter.Create(stream, settings))
+                    doc.Save(writer);
+            }
+            tmp.Position = 0;
+            string tmpFile = path + ".tmp";
+            using (var dst = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None))
+                tmp.CopyTo(dst);
+            ReplaceFile(tmpFile, path);
+        }
     }
 
     public static string DiagnoseLock(string path)
