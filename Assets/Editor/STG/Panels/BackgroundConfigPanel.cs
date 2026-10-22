@@ -45,7 +45,7 @@ public class BackgroundConfigPanel : IStgPanel
         m_Scroll.Clear();
         var m = m_Context.Model;
         if (m_Context.IsTableSource)
-            m_Scroll.Add(StgUiUtil.HintLabel("配表关：滚屏写 speed_z / speed_x。背景层写 stg_level_backgroup.xlsx，关卡表只存 background_id。"));
+            m_Scroll.Add(StgUiUtil.HintLabel("配表关：滚屏写 speed_z / speed_x。关卡表 background_id 用 | 引用 stg_level_backgroup.xlsx 的 id。"));
 
         m_Scroll.Add(BuildBasicScrollSection(m.basicScroll));
         m_Scroll.Add(BuildBackgroundLayersSection(m.backgroundLayers));
@@ -163,7 +163,6 @@ public class BackgroundConfigPanel : IStgPanel
         {
             var picked = StgBackgroundLayerPickerWindow.Pick();
             if (picked == null) return;
-            picked.layerId = $"layer_{System.Guid.NewGuid().ToString("N").Substring(0, 8)}";
             layers.Add(picked);
             listView.Rebuild();
             listView.selectedIndex = layers.Count - 1;

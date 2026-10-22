@@ -60,7 +60,6 @@ public class StgBackgroundLayerPickerWindow : EditorWindow
     {
         if (string.IsNullOrEmpty(filter)) return true;
         if (row.RowId.ToString().Contains(filter)) return true;
-        if (row.BackgroundId.ToString().Contains(filter)) return true;
         var layer = row.Layer;
         if (layer == null) return false;
         if (!string.IsNullOrEmpty(layer.layerId) && layer.layerId.IndexOf(filter, System.StringComparison.OrdinalIgnoreCase) >= 0)
@@ -74,14 +73,13 @@ public class StgBackgroundLayerPickerWindow : EditorWindow
     {
         var layer = row.Layer;
         if (layer == null)
-            return "#" + row.RowId + "  bg=" + row.BackgroundId;
+            return "#" + row.RowId;
         string typeLabel = layer.layerType == "player" ? "玩家" : "视差";
         string scatterMark = layer.enableScatterSpawn ? "+散布" : "";
         int tileCount = layer.tileSpritePaths != null ? layer.tileSpritePaths.Count : 0;
         int ruleCount = layer.scatterRules != null ? layer.scatterRules.Count : 0;
         string name = string.IsNullOrEmpty(layer.layerName) ? layer.layerId : layer.layerName;
         return "#" + row.RowId
-            + "  bg=" + row.BackgroundId
             + "  " + name
             + "  [" + typeLabel + scatterMark + "]"
             + "  speed=" + layer.speedCoefficient

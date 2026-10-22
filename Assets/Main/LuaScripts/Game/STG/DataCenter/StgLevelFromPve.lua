@@ -115,6 +115,86 @@ local function splitTimes(raw)
     return result
 end
 
+local function splitPipe(raw)
+    local result = {}
+    if raw == nil or raw == "" then
+        return result
+    end
+    for _, token in ipairs(string.split(tostring(raw), "|")) do
+        if token ~= nil and token ~= "" then
+            table.insert(result, token)
+        end
+    end
+    return result
+end
+
+local function DecodeBackgroundLayer(row)
+    local layer = {
+        layerId = tostring(row:getValue("layerId") or ""),
+        layerName = tostring(row:getValue("layerName") or ""),
+        layerType = tostring(row:getValue("layerType") or "parallax"),
+        orderInLayer = tonumber(row:getValue("orderInLayer")) or 0,
+        speedCoefficient = tonumber(row:getValue("speedCoefficient")) or 1,
+        useTileLoop = (tonumber(row:getValue("useTileLoop")) or 0) ~= 0,
+        tileSpritePaths = splitPipe(row:getValue("tileSpritePaths")),
+        enableScatterSpawn = (tonumber(row:getValue("enableScatterSpawn")) or 0) ~= 0,
+        scatterIntervalMin = 1,
+        scatterIntervalMax = 2,
+        scatterMaxActive = tonumber(row:getValue("scatterMaxActive")) or 6,
+        scatterOverlapCheckRadius = tonumber(row:getValue("scatterOverlapCheckRadius")) or 150,
+        scatterSpawnYOffset = tonumber(row:getValue("scatterSpawnYOffset")) or 100,
+        scatterRules = {},
+    }
+    if layer.layerType == "" then
+        layer.layerType = "parallax"
+    end
+    local interval = splitPipe(row:getValue("scatterInterval"))
+    if interval[1] ~= nil then
+        layer.scatterIntervalMin = tonumber(interval[1]) or 1
+    end
+    if interval[2] ~= nil then
+        layer.scatterIntervalMax = tonumber(interval[2]) or 2
+    end
+    local rulesRaw = row:getValue("scatterRules")
+    if rulesRaw ~= nil and rulesRaw ~= "" then
+        for _, token in ipairs(string.split(tostring(rulesRaw), ";")) do
+            if token ~= nil and token ~= "" then
+                local f = string.split(token, "|")
+                table.insert(layer.scatterRules, {
+                    ruleName = f[1] or "",
+                    prefabPath = f[2] or "",
+                    weight = tonumber(f[3]) or 1,
+                    sizeRangeMin = tonumber(f[4]) or 1,
+                    sizeRangeMax = tonumber(f[5]) or 1,
+                    allowPartialOffscreen = (f[6] ~= "0"),
+                })
+            end
+        end
+    end
+    return layer
+end
+
+local function LoadBackgroundLayers(ids)
+    local list = {}
+    if TableName.STGLevelBackground == nil or ids == nil then
+        return list
+    end
+    pcall(function()
+        local ctrl = LocalController:instance()
+        for _, layerTableId in ipairs(ids) do
+            if tonumber(layerTableId) ~= nil and tonumber(layerTableId) > 0 then
+                local row = ctrl:getLine(TableName.STGLevelBackground, layerTableId)
+                if row ~= nil then
+                    table.insert(list, DecodeBackgroundLayer(row))
+                else
+                    Logger.Log("#STG# stg_level_backgroup 没有 id=" .. tostring(layerTableId))
+                end
+            end
+        end
+    end)
+    return list
+end
+
 local function ApplyLevelPresentation(cfg, levelId, fallbackDuration)
     cfg.timeline.duration = fallbackDuration
     local line = LocalController:instance():getLine(TableName.PVELevelOld, levelId)
@@ -130,9 +210,9 @@ local function ApplyLevelPresentation(cfg, levelId, fallbackDuration)
     for i = 1, n do
         cfg.timeline.events[i].time = times[i]
     end
-    local backgroundId = tonumber(line:getValue("background_id")) or 0
-    if backgroundId > 0 then
-        cfg.backgroundLayers = LoadBackgroundLayers(backgroundId)
+    local backgroundIds = splitTimes(line:getValue("background_id"))
+    if #backgroundIds > 0 then
+        cfg.backgroundLayers = LoadBackgroundLayers(backgroundIds)
         return
     end
     local raw = line:getValue("background_json")
@@ -149,80 +229,6 @@ local function ApplyLevelPresentation(cfg, levelId, fallbackDuration)
             Logger.Log("#STG# background_json 解析失败 levelId=" .. tostring(levelId))
         end
     end
-end
-
-local function splitPipe(raw)
-    local result = {}
-    if raw == nil or raw == "" then
-        return result
-    end
-    for _, token in ipairs(string.split(tostring(raw), "|")) do
-        if token ~= nil and token ~= "" then
-            table.insert(result, token)
-        end
-    end
-    return result
-end
-
-local function LoadBackgroundLayers(backgroundId)
-    local list = {}
-    if TableName.STGLevelBackground == nil then
-        return list
-    end
-    pcall(function()
-    LocalController:instance():visitTable(TableName.STGLevelBackground, function(id, row)
-        if tonumber(row:getValue("background_id")) ~= backgroundId then
-            return
-        end
-        local layer = {
-            layerId = tostring(row:getValue("layerId") or ""),
-            layerName = tostring(row:getValue("layerName") or ""),
-            layerType = tostring(row:getValue("layerType") or "parallax"),
-            orderInLayer = tonumber(row:getValue("orderInLayer")) or 0,
-            speedCoefficient = tonumber(row:getValue("speedCoefficient")) or 1,
-            useTileLoop = (tonumber(row:getValue("useTileLoop")) or 0) ~= 0,
-            tileSpritePaths = splitPipe(row:getValue("tileSpritePaths")),
-            enableScatterSpawn = (tonumber(row:getValue("enableScatterSpawn")) or 0) ~= 0,
-            scatterIntervalMin = 1,
-            scatterIntervalMax = 2,
-            scatterMaxActive = tonumber(row:getValue("scatterMaxActive")) or 6,
-            scatterOverlapCheckRadius = tonumber(row:getValue("scatterOverlapCheckRadius")) or 150,
-            scatterSpawnYOffset = tonumber(row:getValue("scatterSpawnYOffset")) or 100,
-            scatterRules = {},
-        }
-        if layer.layerType == "" then
-            layer.layerType = "parallax"
-        end
-        local interval = splitPipe(row:getValue("scatterInterval"))
-        if interval[1] ~= nil then
-            layer.scatterIntervalMin = tonumber(interval[1]) or 1
-        end
-        if interval[2] ~= nil then
-            layer.scatterIntervalMax = tonumber(interval[2]) or 2
-        end
-        local rulesRaw = row:getValue("scatterRules")
-        if rulesRaw ~= nil and rulesRaw ~= "" then
-            for _, token in ipairs(string.split(tostring(rulesRaw), ";")) do
-                if token ~= nil and token ~= "" then
-                    local f = string.split(token, "|")
-                    table.insert(layer.scatterRules, {
-                        ruleName = f[1] or "",
-                        prefabPath = f[2] or "",
-                        weight = tonumber(f[3]) or 1,
-                        sizeRangeMin = tonumber(f[4]) or 1,
-                        sizeRangeMax = tonumber(f[5]) or 1,
-                        allowPartialOffscreen = (f[6] ~= "0"),
-                    })
-                end
-            end
-        end
-        table.insert(list, layer)
-    end)
-    end)
-    table.sort(list, function(a, b)
-        return (tonumber(a.orderInLayer) or 0) < (tonumber(b.orderInLayer) or 0)
-    end)
-    return list
 end
 
 local function BuildEmptyCfg(levelId, levelName)

@@ -44,6 +44,7 @@ public class StgBasicScroll
 // 预览锚点仍用 StgPreviewMoveDrivers.PlayerAnchor 常量，不读取本字段）
 public class StgBackgroundLayer
 {
+    public int tableId;
     public string layerId = "";
     public string layerName = "";
     public string layerType = "parallax";
@@ -69,6 +70,7 @@ public class StgBackgroundLayer
     {
         var copy = new StgBackgroundLayer
         {
+            tableId = tableId,
             layerId = layerId,
             layerName = layerName,
             layerType = layerType,
