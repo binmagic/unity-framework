@@ -6,6 +6,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using UnityEditor;
+using UnityEngine;
 
 // 读取/写回 Assets/Resources/STG/Levels/*.xlsx（与 lua 表同名）。
 // 格式：第 1 行表名，列名行 + 类型行之后是数据；id 在 A 列。
@@ -16,7 +18,8 @@ public static class StgXlsxDatatable
 
     public static StgLuaDatatable Read(string path)
     {
-        using (var zip = ZipFile.OpenRead(path))
+        Debug.Log("#STG# xlsx Read 开始 " + DiagnoseLock(path));
+        using (var zip = OpenZipShared(path))
         {
             var strings = ReadSharedStrings(zip);
             var sheetEntry = zip.GetEntry("xl/worksheets/sheet1.xml");
@@ -67,6 +70,31 @@ public static class StgXlsxDatatable
         }
     }
 
+    static ZipArchive OpenZipShared(string path)
+    {
+        Exception last = null;
+        for (int i = 0; i < 6; i++)
+        {
+            try
+            {
+                var ms = new MemoryStream();
+                using (var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    src.CopyTo(ms);
+                ms.Position = 0;
+                return new ZipArchive(ms, ZipArchiveMode.Read, false);
+            }
+            catch (IOException e)
+            {
+                last = e;
+                Debug.LogWarning("#STG# xlsx 读取占用 try=" + (i + 1) + "/6 " + DiagnoseLock(path) + " ex=" + e.Message);
+                System.Threading.Thread.Sleep(80 * (i + 1));
+            }
+        }
+        string diag = DiagnoseLock(path);
+        Debug.LogError("#STG# xlsx 读取失败 " + diag);
+        throw new IOException("读取失败（文件被占用）。请关闭 Excel 里打开的该表后重试。\n" + diag, last);
+    }
+
     public static void PatchCell(string path, int rowId, int columnIndex1Based, string value)
     {
         using (var tmp = new MemoryStream())
@@ -90,7 +118,7 @@ public static class StgXlsxDatatable
                 SetCellValue(doc, excelRow, columnIndex1Based, value);
 
                 sheetEntry.Delete();
-                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", System.IO.Compression.CompressionLevel.Fastest);
                 var settings = new System.Xml.XmlWriterSettings
                 {
                     Encoding = new UTF8Encoding(false),
@@ -101,8 +129,10 @@ public static class StgXlsxDatatable
                     doc.Save(writer);
             }
             tmp.Position = 0;
-            using (var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            string tmpFile = path + ".tmp";
+            using (var dst = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 tmp.CopyTo(dst);
+            ReplaceFile(tmpFile, path);
         }
     }
 
@@ -147,7 +177,7 @@ public static class StgXlsxDatatable
                     SetCellValue(doc, headerRow + 1, colIndex, typeName);
 
                 sheetEntry.Delete();
-                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", System.IO.Compression.CompressionLevel.Fastest);
                 var settings = new System.Xml.XmlWriterSettings
                 {
                     Encoding = new UTF8Encoding(false),
@@ -158,8 +188,10 @@ public static class StgXlsxDatatable
                     doc.Save(writer);
             }
             tmp.Position = 0;
-            using (var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            string tmpFile = path + ".tmp";
+            using (var dst = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 tmp.CopyTo(dst);
+            ReplaceFile(tmpFile, path);
             return colIndex;
         }
     }
@@ -191,7 +223,7 @@ public static class StgXlsxDatatable
                 }
 
                 sheetEntry.Delete();
-                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+                var next = zip.CreateEntry("xl/worksheets/sheet1.xml", System.IO.Compression.CompressionLevel.Fastest);
                 var settings = new System.Xml.XmlWriterSettings
                 {
                     Encoding = new UTF8Encoding(false),
@@ -202,8 +234,10 @@ public static class StgXlsxDatatable
                     doc.Save(writer);
             }
             tmp.Position = 0;
-            using (var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            string tmpFile = path + ".tmp";
+            using (var dst = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 tmp.CopyTo(dst);
+            ReplaceFile(tmpFile, path);
         }
     }
 
@@ -246,7 +280,8 @@ public static class StgXlsxDatatable
         sb.Append("</sheetData></worksheet>");
 
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        string tmp = path + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
         using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
         {
             WriteEntry(zip, "[Content_Types].xml",
@@ -273,11 +308,75 @@ public static class StgXlsxDatatable
                 "</Relationships>");
             WriteEntry(zip, "xl/worksheets/sheet1.xml", sb.ToString());
         }
+        ReplaceFile(tmp, path);
+    }
+
+    public static string DiagnoseLock(string path)
+    {
+        var sb = new StringBuilder();
+        sb.Append("path=").Append(path);
+        sb.Append(" exists=").Append(File.Exists(path));
+        if (File.Exists(path))
+        {
+            var info = new FileInfo(path);
+            sb.Append(" size=").Append(info.Length);
+            sb.Append(" lastWrite=").Append(info.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            sb.Append(" attrs=").Append(info.Attributes);
+        }
+        string dir = Path.GetDirectoryName(path) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(path);
+        string excelLock = Path.Combine(dir, "~$" + stem + Path.GetExtension(path));
+        sb.Append(" excelLock=").Append(File.Exists(excelLock) ? excelLock : "none");
+        sb.Append(" unityUpdating=").Append(UnityEditor.EditorApplication.isUpdating);
+        sb.Append(" compiling=").Append(UnityEditor.EditorApplication.isCompiling);
+        try
+        {
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+            sb.Append(" exclusive=ok");
+        }
+        catch (Exception e)
+        {
+            sb.Append(" exclusive=").Append(e.GetType().Name).Append(":").Append(e.Message);
+        }
+        return sb.ToString();
+    }
+
+    static void ReplaceFile(string tmpPath, string destPath)
+    {
+        const int tries = 8;
+        Exception last = null;
+        for (int i = 0; i < tries; i++)
+        {
+            try
+            {
+                if (File.Exists(destPath))
+                {
+                    File.Copy(tmpPath, destPath, true);
+                    File.Delete(tmpPath);
+                }
+                else
+                {
+                    File.Move(tmpPath, destPath);
+                }
+                Debug.Log("#STG# xlsx 写回成功 " + destPath + " try=" + (i + 1));
+                return;
+            }
+            catch (IOException e)
+            {
+                last = e;
+                Debug.LogWarning("#STG# xlsx 写回占用 try=" + (i + 1) + "/" + tries + " " + DiagnoseLock(destPath) + " ex=" + e.Message);
+                System.Threading.Thread.Sleep(120 * (i + 1));
+            }
+        }
+        string diag = DiagnoseLock(destPath);
+        Debug.LogError("#STG# xlsx 写回失败 " + diag);
+        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+        throw new IOException("写回失败（文件被占用）。请关闭 Excel 里打开的该表后重试。\n" + diag, last);
     }
 
     static void WriteEntry(ZipArchive zip, string name, string xml)
     {
-        var entry = zip.CreateEntry(name, CompressionLevel.Fastest);
+        var entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Fastest);
         using (var stream = entry.Open())
         {
             var bytes = Encoding.UTF8.GetBytes(xml);

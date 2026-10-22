@@ -31,7 +31,7 @@ public class LevelInfoPanel : IStgPanel
 
         if (m_Context.IsTableSource)
         {
-            Root.Add(StgUiUtil.HintLabel("配表关：id 只读。name/desc 是本地化数字 id。时长 duration 保存进覆盖表。"));
+            Root.Add(StgUiUtil.HintLabel("配表关：id 只读。name/desc 是本地化数字 id。时长 duration 写回本关表。"));
         }
 
         m_LevelIdField = new TextField("关卡ID");

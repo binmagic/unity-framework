@@ -13,6 +13,26 @@ public static class StgLevelTableIO
     const string BornTableFile = "lw_monster_born.xlsx";
     const string MonsterTableFile = "barrel_monster.xlsx";
     const string MonsterBaseTableFile = "barrel_monster_base.xlsx";
+    const string BackgroundTableFile = "stg_level_backgroup.xlsx";
+
+    static readonly Dictionary<string, int> BackgroundColumns = new Dictionary<string, int>
+    {
+        { "id", 1 },
+        { "background_id", 2 },
+        { "layerId", 3 },
+        { "layerName", 4 },
+        { "layerType", 5 },
+        { "orderInLayer", 6 },
+        { "speedCoefficient", 7 },
+        { "useTileLoop", 8 },
+        { "tileSpritePaths", 9 },
+        { "enableScatterSpawn", 10 },
+        { "scatterInterval", 11 },
+        { "scatterMaxActive", 12 },
+        { "scatterOverlapCheckRadius", 13 },
+        { "scatterSpawnYOffset", 14 },
+        { "scatterRules", 15 },
+    };
 
     public struct SaveResult
     {
@@ -116,9 +136,19 @@ public static class StgLevelTableIO
         }
 
         SetCol(levels, levelRow, "farm_monster", string.Join("|", farmIds));
+        SetCol(levels, levelRow, "background_json", "");
 
+        string levelPath = StgLuaDatatableReader.ResolveTablePath(LevelTableFile);
         StgLuaDatatableReader.AppendRows(StgLuaDatatableReader.ResolveTablePath(BornTableFile), newBornRows);
-        StgLuaDatatableReader.AppendRows(StgLuaDatatableReader.ResolveTablePath(LevelTableFile), new[] { levelRow });
+        StgLuaDatatableReader.AppendRows(levelPath, new[] { levelRow });
+        int bgIdCol = StgXlsxDatatable.EnsureColumn(levelPath, "background_id", "number");
+        int bgId = 0;
+        if (cloneFromLevelId > 0)
+        {
+            CopyBackgroundLayers(cloneFromLevelId, newLevelId);
+            bgId = newLevelId;
+        }
+        StgLuaDatatableReader.PatchRowField(levelPath, newLevelId, bgIdCol, bgId.ToString(CultureInfo.InvariantCulture));
         return newLevelId;
     }
 
@@ -430,7 +460,7 @@ public static class StgLevelTableIO
         return new SaveResult
         {
             Ok = true,
-            Message = "已写回关卡 farm_monster（" + farmIds.Count + " 个 born）、" + patched + " 处出生点，以及覆盖表。"
+            Message = "已写回关卡 farm_monster（" + farmIds.Count + " 个 born）、" + patched + " 处出生点，以及 duration/秒数/背景层表。"
                 + (missing > 0 ? " 跳过 " + missing + " 个出生表里不存在的 id（详见 Console）。" : "")
                 + " 小怪/Boss/机关请在各自页签点「保存本表」。",
             FarmMonsterWritten = farmIds.Count,
@@ -574,6 +604,13 @@ public static class StgLevelTableIO
                 model.timeline.events[i].time = times[i];
         }
 
+        int backgroundId = levels.GetInt(levelId, "background_id");
+        if (backgroundId > 0)
+        {
+            model.backgroundLayers = LoadBackgroundLayers(backgroundId);
+            return;
+        }
+
         string bg = levels.GetString(levelId, "background_json");
         if (!string.IsNullOrEmpty(bg))
         {
@@ -593,7 +630,7 @@ public static class StgLevelTableIO
         string path = StgLuaDatatableReader.ResolveTablePath(LevelTableFile);
         int durationCol = StgXlsxDatatable.EnsureColumn(path, "duration", "number");
         int timesCol = StgXlsxDatatable.EnsureColumn(path, "event_times", "string");
-        int bgCol = StgXlsxDatatable.EnsureColumn(path, "background_json", "string");
+        int bgIdCol = StgXlsxDatatable.EnsureColumn(path, "background_id", "number");
         if (LevelTable.Columns.ContainsKey("speed_z"))
             StgLuaDatatableReader.PatchRowField(path, levelId, LevelTable.Columns["speed_z"], StgTableConvertRules.FormatNum(model.speedZ > 0 ? model.speedZ : StgTableConvertRules.DefaultSpeedZ));
         if (LevelTable.Columns.ContainsKey("speed_x"))
@@ -607,8 +644,210 @@ public static class StgLevelTableIO
         }
         StgLuaDatatableReader.PatchRowField(path, levelId, durationCol, StgTableConvertRules.FormatNum(model.timeline.duration));
         StgLuaDatatableReader.PatchRowField(path, levelId, timesCol, string.Join("|", times));
-        StgLuaDatatableReader.PatchRowField(path, levelId, bgCol, StgLevelJsonIO.BackgroundLayersToJsonString(model.backgroundLayers));
+
+        int backgroundId = (model.backgroundLayers != null && model.backgroundLayers.Count > 0) ? levelId : 0;
+        StgLuaDatatableReader.PatchRowField(path, levelId, bgIdCol, backgroundId.ToString(CultureInfo.InvariantCulture));
+        if (LevelTable.Columns.ContainsKey("background_json"))
+            StgLuaDatatableReader.PatchRowField(path, levelId, LevelTable.Columns["background_json"], "");
+        WriteBackgroundLayers(backgroundId, model.backgroundLayers);
         StgLuaDatatableReader.ClearCache();
+    }
+
+    public struct BackgroundLayerCatalogEntry
+    {
+        public int RowId;
+        public int BackgroundId;
+        public StgBackgroundLayer Layer;
+    }
+
+    public static List<BackgroundLayerCatalogEntry> ListAllBackgroundLayers()
+    {
+        var list = new List<BackgroundLayerCatalogEntry>();
+        string path = StgLuaDatatableReader.ResolveTablePath(BackgroundTableFile);
+        StgLuaDatatable table;
+        try
+        {
+            table = StgLuaDatatableReader.TryLoad(BackgroundTableFile);
+        }
+        catch (IOException e)
+        {
+            throw new IOException("读背景表失败：" + e.Message + "\n" + StgXlsxDatatable.DiagnoseLock(path), e);
+        }
+        if (table == null)
+            throw new FileNotFoundException("找不到背景表 " + path);
+        var ids = new List<int>(table.Ids);
+        ids.Sort();
+        foreach (int id in ids)
+        {
+            list.Add(new BackgroundLayerCatalogEntry
+            {
+                RowId = id,
+                BackgroundId = table.GetInt(id, "background_id"),
+                Layer = DecodeBackgroundLayer(table, id),
+            });
+        }
+        return list;
+    }
+
+    static List<StgBackgroundLayer> LoadBackgroundLayers(int backgroundId)
+    {
+        var list = new List<StgBackgroundLayer>();
+        string path = StgLuaDatatableReader.ResolveTablePath(BackgroundTableFile);
+        Debug.Log("#STG# LoadBackgroundLayers backgroundId=" + backgroundId + " " + StgXlsxDatatable.DiagnoseLock(path));
+        StgLuaDatatable table;
+        try
+        {
+            table = StgLuaDatatableReader.TryLoad(BackgroundTableFile);
+        }
+        catch (IOException e)
+        {
+            Debug.LogError("#STG# 背景表读取失败，关卡仍会打开但没有背景层。 " + e.Message);
+            return list;
+        }
+        if (table == null) return list;
+        foreach (int id in table.Ids)
+        {
+            if (table.GetInt(id, "background_id") != backgroundId) continue;
+            list.Add(DecodeBackgroundLayer(table, id));
+        }
+        list.Sort((a, b) => a.orderInLayer.CompareTo(b.orderInLayer));
+        return list;
+    }
+
+    static void CopyBackgroundLayers(int fromBackgroundId, int toBackgroundId)
+    {
+        var layers = LoadBackgroundLayers(fromBackgroundId);
+        if (layers.Count == 0) return;
+        WriteBackgroundLayers(toBackgroundId, layers);
+    }
+
+    static void WriteBackgroundLayers(int backgroundId, List<StgBackgroundLayer> layers)
+    {
+        string path = StgLuaDatatableReader.ResolveTablePath(BackgroundTableFile);
+        int layerCount = layers != null ? layers.Count : 0;
+        Debug.Log("#STG# WriteBackgroundLayers backgroundId=" + backgroundId
+            + " layers=" + layerCount + " " + StgXlsxDatatable.DiagnoseLock(path));
+        var rows = new Dictionary<int, object[]>();
+        var existing = StgLuaDatatableReader.TryLoad(BackgroundTableFile);
+        int maxId = 0;
+        if (existing != null)
+        {
+            foreach (int id in existing.Ids)
+            {
+                if (id > maxId) maxId = id;
+                if (existing.GetInt(id, "background_id") == backgroundId) continue;
+                rows[id] = CloneRow(existing.Rows[id], BackgroundColumns.Count);
+            }
+        }
+
+        if (backgroundId > 0 && layers != null)
+        {
+            for (int i = 0; i < layers.Count; i++)
+            {
+                int id = ++maxId;
+                rows[id] = EncodeBackgroundLayer(id, backgroundId, layers[i]);
+            }
+        }
+        StgLuaDatatableReader.WriteTable(path, BackgroundColumns, rows);
+    }
+
+    static object[] EncodeBackgroundLayer(int id, int backgroundId, StgBackgroundLayer l)
+    {
+        var paths = new List<string>();
+        if (l.tileSpritePaths != null)
+        {
+            foreach (var p in l.tileSpritePaths)
+            {
+                if (!string.IsNullOrEmpty(p)) paths.Add(SanitizeCell(p));
+            }
+        }
+        var rules = new List<string>();
+        if (l.scatterRules != null)
+        {
+            foreach (var r in l.scatterRules)
+            {
+                rules.Add(string.Join("|", new[]
+                {
+                    SanitizeCell(r.ruleName),
+                    SanitizeCell(r.prefabPath),
+                    StgTableConvertRules.FormatNum(r.weight),
+                    StgTableConvertRules.FormatNum(r.sizeRangeMin),
+                    StgTableConvertRules.FormatNum(r.sizeRangeMax),
+                    r.allowPartialOffscreen ? "1" : "0",
+                }));
+            }
+        }
+        return new object[]
+        {
+            id,
+            backgroundId,
+            l.layerId ?? "",
+            l.layerName ?? "",
+            string.IsNullOrEmpty(l.layerType) ? "parallax" : l.layerType,
+            l.orderInLayer,
+            l.speedCoefficient,
+            l.useTileLoop ? 1 : 0,
+            string.Join("|", paths),
+            l.enableScatterSpawn ? 1 : 0,
+            StgTableConvertRules.FormatNum(l.scatterIntervalMin) + "|" + StgTableConvertRules.FormatNum(l.scatterIntervalMax),
+            l.scatterMaxActive,
+            l.scatterOverlapCheckRadius,
+            l.scatterSpawnYOffset,
+            string.Join(";", rules),
+        };
+    }
+
+    static StgBackgroundLayer DecodeBackgroundLayer(StgLuaDatatable table, int id)
+    {
+        var layer = new StgBackgroundLayer
+        {
+            layerId = table.GetString(id, "layerId"),
+            layerName = table.GetString(id, "layerName"),
+            layerType = table.GetString(id, "layerType"),
+            orderInLayer = table.GetInt(id, "orderInLayer"),
+            speedCoefficient = table.GetFloat(id, "speedCoefficient", 1f),
+            useTileLoop = table.GetInt(id, "useTileLoop") != 0,
+            enableScatterSpawn = table.GetInt(id, "enableScatterSpawn") != 0,
+            scatterMaxActive = table.GetInt(id, "scatterMaxActive", 6),
+            scatterOverlapCheckRadius = table.GetFloat(id, "scatterOverlapCheckRadius", 150f),
+            scatterSpawnYOffset = table.GetFloat(id, "scatterSpawnYOffset", 100f),
+        };
+        if (string.IsNullOrEmpty(layer.layerType)) layer.layerType = "parallax";
+        foreach (var path in table.GetString(id, "tileSpritePaths").Split('|'))
+        {
+            if (!string.IsNullOrEmpty(path)) layer.tileSpritePaths.Add(path);
+        }
+        string interval = table.GetString(id, "scatterInterval");
+        if (!string.IsNullOrEmpty(interval))
+        {
+            var parts = interval.Split('|');
+            if (parts.Length >= 1) float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out layer.scatterIntervalMin);
+            if (parts.Length >= 2) float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out layer.scatterIntervalMax);
+        }
+        string rulesRaw = table.GetString(id, "scatterRules");
+        if (!string.IsNullOrEmpty(rulesRaw))
+        {
+            foreach (var token in rulesRaw.Split(';'))
+            {
+                if (string.IsNullOrEmpty(token)) continue;
+                var f = token.Split('|');
+                var rule = new StgSpawnRule();
+                if (f.Length > 0) rule.ruleName = f[0];
+                if (f.Length > 1) rule.prefabPath = f[1];
+                if (f.Length > 2) float.TryParse(f[2], NumberStyles.Float, CultureInfo.InvariantCulture, out rule.weight);
+                if (f.Length > 3) float.TryParse(f[3], NumberStyles.Float, CultureInfo.InvariantCulture, out rule.sizeRangeMin);
+                if (f.Length > 4) float.TryParse(f[4], NumberStyles.Float, CultureInfo.InvariantCulture, out rule.sizeRangeMax);
+                if (f.Length > 5) rule.allowPartialOffscreen = f[5] != "0";
+                layer.scatterRules.Add(rule);
+            }
+        }
+        return layer;
+    }
+
+    static string SanitizeCell(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        return raw.Replace("|", "/").Replace(";", ",");
     }
 
     static SaveResult Fail(string message)

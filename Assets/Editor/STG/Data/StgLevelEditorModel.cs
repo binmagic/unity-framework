@@ -64,6 +64,36 @@ public class StgBackgroundLayer
     public float scatterOverlapCheckRadius = 150f;
     public float scatterSpawnYOffset = 100f;
     public List<StgSpawnRule> scatterRules = new List<StgSpawnRule>();
+
+    public StgBackgroundLayer Clone()
+    {
+        var copy = new StgBackgroundLayer
+        {
+            layerId = layerId,
+            layerName = layerName,
+            layerType = layerType,
+            orderInLayer = orderInLayer,
+            speedCoefficient = speedCoefficient,
+            useTileLoop = useTileLoop,
+            enableScatterSpawn = enableScatterSpawn,
+            scatterIntervalMin = scatterIntervalMin,
+            scatterIntervalMax = scatterIntervalMax,
+            scatterMaxActive = scatterMaxActive,
+            scatterOverlapCheckRadius = scatterOverlapCheckRadius,
+            scatterSpawnYOffset = scatterSpawnYOffset,
+        };
+        if (tileSpritePaths != null)
+        {
+            foreach (var path in tileSpritePaths)
+                copy.tileSpritePaths.Add(path);
+        }
+        if (scatterRules != null)
+        {
+            foreach (var rule in scatterRules)
+                copy.scatterRules.Add(rule.Clone());
+        }
+        return copy;
+    }
 }
 
 public class StgSpawnRule
@@ -74,6 +104,19 @@ public class StgSpawnRule
     public float sizeRangeMin = 1f;
     public float sizeRangeMax = 1f;
     public bool allowPartialOffscreen = true;
+
+    public StgSpawnRule Clone()
+    {
+        return new StgSpawnRule
+        {
+            ruleName = ruleName,
+            prefabPath = prefabPath,
+            weight = weight,
+            sizeRangeMin = sizeRangeMin,
+            sizeRangeMax = sizeRangeMax,
+            allowPartialOffscreen = allowPartialOffscreen,
+        };
+    }
 }
 
 public class StgObjectPoolConfig

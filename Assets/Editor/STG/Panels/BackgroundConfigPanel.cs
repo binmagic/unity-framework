@@ -45,7 +45,7 @@ public class BackgroundConfigPanel : IStgPanel
         m_Scroll.Clear();
         var m = m_Context.Model;
         if (m_Context.IsTableSource)
-            m_Scroll.Add(StgUiUtil.HintLabel("配表关：滚屏用 LastZ 的 speed_z / speed_x，保存进覆盖表。倍率/加速曲线不编。背景层保存进 background_json。"));
+            m_Scroll.Add(StgUiUtil.HintLabel("配表关：滚屏写 speed_z / speed_x。背景层写 stg_level_backgroup.xlsx，关卡表只存 background_id。"));
 
         m_Scroll.Add(BuildBasicScrollSection(m.basicScroll));
         m_Scroll.Add(BuildBackgroundLayersSection(m.backgroundLayers));
@@ -159,23 +159,19 @@ public class BackgroundConfigPanel : IStgPanel
             m_Context.MarkDirty();
         })
         { text = "新建视差层" };
-        var addScatterButton = new Button(() =>
+        var pickLayerButton = new Button(() =>
         {
-            var layer = new StgBackgroundLayer
-            {
-                layerId = $"layer_{System.Guid.NewGuid().ToString("N").Substring(0, 8)}",
-                layerName = "新随机散布层",
-                layerType = "parallax",
-                enableScatterSpawn = true,
-            };
-            layer.scatterRules.Add(new StgSpawnRule { ruleName = "新规则", weight = 1f });
-            layers.Add(layer);
+            var picked = StgBackgroundLayerPickerWindow.Pick();
+            if (picked == null) return;
+            picked.layerId = $"layer_{System.Guid.NewGuid().ToString("N").Substring(0, 8)}";
+            layers.Add(picked);
             listView.Rebuild();
+            listView.selectedIndex = layers.Count - 1;
             m_Context.MarkDirty();
         })
-        { text = "新建随机散布层" };
+        { text = "选择视差层" };
         toolbar.Add(addParallaxButton);
-        toolbar.Add(addScatterButton);
+        toolbar.Add(pickLayerButton);
         box.Add(toolbar);
 
         split.Add(listView);

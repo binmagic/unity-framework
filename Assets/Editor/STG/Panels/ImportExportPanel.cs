@@ -271,7 +271,10 @@ public class ImportExportPanel : IStgPanel
         }
         catch (System.Exception e)
         {
-            EditorUtility.DisplayDialog("打开配表关失败", e.Message, "确定");
+            string detail = e.Message;
+            if (e.InnerException != null) detail += "\n" + e.InnerException.Message;
+            Debug.LogError("#STG# 打开配表关异常 " + e);
+            EditorUtility.DisplayDialog("打开配表关失败", detail, "确定");
         }
     }
 
@@ -321,7 +324,10 @@ public class ImportExportPanel : IStgPanel
         }
         catch (System.Exception e)
         {
-            EditorUtility.DisplayDialog("保存配表失败", e.Message, "确定");
+            string detail = e.Message;
+            if (e.InnerException != null) detail += "\n" + e.InnerException.Message;
+            Debug.LogError("#STG# 保存配表异常 " + e);
+            EditorUtility.DisplayDialog("保存配表失败", detail, "确定");
         }
     }
 
