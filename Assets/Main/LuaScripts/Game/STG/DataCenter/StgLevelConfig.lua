@@ -421,7 +421,8 @@ function StgLevelConfig.Load(levelId)
     cache[cacheKey] = cfg
     Logger.Log('#STG# 加载关卡(表) levelId=' .. cacheKey .. ' name=' .. cfg.levelName
         .. ' waves=' .. #cfg.waveTemplates .. ' traps=' .. #cfg.trapConfigs
-        .. ' events=' .. #cfg.timeline.events .. ' duration=' .. cfg.timeline.duration)
+        .. ' events=' .. #cfg.timeline.events .. ' duration=' .. cfg.timeline.duration
+        .. ' bgLayers=' .. tostring(#(cfg.backgroundLayers or {})))
     return cfg
 end
 

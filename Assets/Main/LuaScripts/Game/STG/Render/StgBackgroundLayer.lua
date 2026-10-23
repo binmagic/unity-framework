@@ -53,6 +53,7 @@ local SCATTER_RECYCLE_Y = -300
 --- 贴图原生尺寸缓存：path -> { w = number, h = number }
 --- 模块级缓存，跨层/跨关卡复用，避免重复读 sprite.rect
 local SpriteSizeCache = {}
+local MissingSpriteLogged = {}
 
 --- ---------------------------------------------------------------
 --- 构造
@@ -75,6 +76,7 @@ function StgBackgroundLayer.New(parentTransform, layerConfig, scrollSpeedProvide
     rootRt.pivot     = Vector2(0.5, 0)
     rootRt.anchoredPosition = Vector2(0, 0)
     rootRt.sizeDelta = Vector2(SCREEN_HALF_W * 2, SCREEN_HEIGHT)
+    root.transform:SetSiblingIndex(tonumber(self.cfg.orderInLayer) or 0)
 
     self.rootGo = root
     self.rootTf = root.transform
@@ -88,11 +90,32 @@ function StgBackgroundLayer.New(parentTransform, layerConfig, scrollSpeedProvide
     self.scatterFree   = {}  -- GameObject[]
     self.scatterTimer  = 0   -- 倒计时，<=0 时生成一个
 
-    if self.cfg.useTileLoop then
+    if self.cfg.useTileLoop or (self.cfg.tileSpritePaths ~= nil and #self.cfg.tileSpritePaths > 0) then
         self:_BuildTileStrip()
     end
 
     return self
+end
+
+--- Image:LoadSprite 找不到资源会打 Lua traceback（ResourceManager 编辑器分支）。
+--- 铺带循环可能连打几十次，所以失败路径只记一次，并返回 false 让调用方跳过。
+--- @return boolean
+function StgBackgroundLayer:_TryLoadSprite(img, path)
+    if img == nil or IsNull(img) or path == nil or path == "" then
+        return false
+    end
+    local ok = pcall(function()
+        img:LoadSprite(path)
+    end)
+    if not ok or img.sprite == nil or IsNull(img.sprite) then
+        if MissingSpriteLogged[path] ~= true then
+            MissingSpriteLogged[path] = true
+            Logger.LogError('#STG# 背景贴图加载失败 path=' .. tostring(path)
+                .. '（须在资源系统可加载，Assets/GUI 这类未打包路径运行时读不到）')
+        end
+        return false
+    end
+    return true
 end
 
 --- ---------------------------------------------------------------
@@ -208,7 +231,10 @@ function StgBackgroundLayer:_CreateTile(bottomY)
 
     local img = go:AddComponent(Image)
     img.raycastTarget = false   -- 背景不吃点击，否则会挡住主机拖动
-    img:LoadSprite(path)
+    if not self:_TryLoadSprite(img, path) then
+        go:Destroy()
+        return nil
+    end
 
     local height = self:_ResolveTileHeight(img, path)
     -- 横向铺满屏宽（纵向保持原生高度，保证接带严密无缝）
@@ -257,7 +283,9 @@ function StgBackgroundLayer:_RecycleAndAppend()
                 tile.go.name = "Tile_" .. tostring(pathIndex)
                 local img = tile.go:GetComponent(Image)
                 if img ~= nil and not IsNull(img) then
-                    img:LoadSprite(path)
+                    if not self:_TryLoadSprite(img, path) then
+                        break
+                    end
                     tile.height = self:_ResolveTileHeight(img, path)
                 end
                 tile.rt.sizeDelta = Vector2(SCREEN_HALF_W * 2, tile.height)
@@ -350,7 +378,11 @@ function StgBackgroundLayer:_SpawnScatter()
     local rt = go:GetComponent(RectTransform)
     local img = go:GetComponent(Image)
     if img ~= nil and not IsNull(img) then
-        img:LoadSprite(path)
+        if not self:_TryLoadSprite(img, path) then
+            go:SetActive(false)
+            table.insert(self.scatterFree, go)
+            return
+        end
     end
 
     -- 尺寸：贴图原生尺寸 × 随机缩放。没缓存到原生尺寸时退化为固定基准，
@@ -442,7 +474,7 @@ function StgBackgroundLayer:Update(dt)
     -- 本层位移量 = 基础速度 × 本层视差系数
     local delta = baseSpeed * (tonumber(self.cfg.speedCoefficient) or 1) * dt
 
-    if self.cfg.useTileLoop and #self.tiles > 0 then
+    if #self.tiles > 0 then
         for _, tile in ipairs(self.tiles) do
             if not IsNull(tile.rt) then
                 local pos = tile.rt.anchoredPosition

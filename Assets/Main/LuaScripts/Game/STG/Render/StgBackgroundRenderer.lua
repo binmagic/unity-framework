@@ -60,6 +60,15 @@ function StgBackgroundRenderer:Setup(cfg, scrollSpeedProvider)
         -- 等策划确认跟随规则（跟随幅度/是否只跟 X）后再在 StgBackgroundLayer 里分流
         local layer = StgBackgroundLayer.New(self.parentTf, layerCfg, scrollSpeedProvider)
         table.insert(self.layers, layer)
+        local firstTile = layerCfg.tileSpritePaths and layerCfg.tileSpritePaths[1] or ""
+        Logger.Log('#STG# 背景层创建 layerId=' .. tostring(layerCfg.layerId)
+            .. ' name=' .. tostring(layerCfg.layerName)
+            .. ' order=' .. tostring(layerCfg.orderInLayer)
+            .. ' tileLoop=' .. tostring(layerCfg.useTileLoop)
+            .. ' tiles=' .. tostring(layerCfg.tileSpritePaths and #layerCfg.tileSpritePaths or 0)
+            .. ' firstTile=' .. tostring(firstTile)
+            .. ' scatter=' .. tostring(layerCfg.enableScatterSpawn)
+            .. ' rules=' .. tostring(layerCfg.scatterRules and #layerCfg.scatterRules or 0))
     end
 
     Logger.Log('#STG# 背景层就绪 levelId=' .. tostring(cfg.levelId) .. ' layers=' .. #self.layers)

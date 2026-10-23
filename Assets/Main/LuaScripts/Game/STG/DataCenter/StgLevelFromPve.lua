@@ -128,6 +128,42 @@ local function splitPipe(raw)
     return result
 end
 
+local function looksLikeAssetPath(raw)
+    if raw == nil or raw == "" then
+        return false
+    end
+    return string.find(tostring(raw), "Assets/", 1, true) ~= nil
+end
+
+local function looksLikeScatterRules(raw)
+    if raw == nil or raw == "" then
+        return false
+    end
+    local s = tostring(raw)
+    return string.find(s, ";", 1, true) ~= nil or string.find(s, "Assets/", 1, true) ~= nil
+end
+
+local function parseScatterRules(raw, into)
+    if raw == nil or raw == "" then
+        return
+    end
+    for _, token in ipairs(string.split(tostring(raw), ";")) do
+        if token ~= nil and token ~= "" then
+            local f = string.split(token, "|")
+            table.insert(into, {
+                ruleName = f[1] or "",
+                prefabPath = f[2] or "",
+                weight = tonumber(f[3]) or 1,
+                sizeRangeMin = tonumber(f[4]) or 1,
+                sizeRangeMax = tonumber(f[5]) or 1,
+                allowPartialOffscreen = (f[6] ~= "0"),
+            })
+        end
+    end
+end
+
+-- 导表 index 偶发多出 background_id 列，getValue 会整表错位。
+-- 先按列名读；读到的值不像该字段时，再扫整行按内容识别。
 local function DecodeBackgroundLayer(row)
     local layer = {
         layerId = tostring(row:getValue("layerId") or ""),
@@ -145,53 +181,79 @@ local function DecodeBackgroundLayer(row)
         scatterSpawnYOffset = tonumber(row:getValue("scatterSpawnYOffset")) or 100,
         scatterRules = {},
     }
+    parseScatterRules(row:getValue("scatterRules"), layer.scatterRules)
+
+    local cells = row._lineData
+    if type(cells) == "table" then
+        if looksLikeAssetPath(layer.layerId) then
+            layer.layerId = ""
+        end
+        if looksLikeAssetPath(layer.layerName) then
+            layer.layerName = ""
+        end
+        if looksLikeAssetPath(layer.layerType) or tonumber(layer.layerType) ~= nil then
+            layer.layerType = "parallax"
+        end
+        if looksLikeAssetPath(row:getValue("useTileLoop")) or looksLikeAssetPath(row:getValue("tileSpritePaths")) then
+            layer.tileSpritePaths = {}
+            layer.scatterRules = {}
+            for i = 1, #cells do
+                local cell = cells[i]
+                if looksLikeAssetPath(cell) and looksLikeScatterRules(cell) then
+                    parseScatterRules(cell, layer.scatterRules)
+                elseif looksLikeAssetPath(cell) then
+                    layer.tileSpritePaths = splitPipe(cell)
+                end
+            end
+            layer.useTileLoop = #layer.tileSpritePaths > 0
+            layer.enableScatterSpawn = #layer.scatterRules > 0
+        end
+    end
+
     if layer.layerType == "" then
         layer.layerType = "parallax"
     end
     local interval = splitPipe(row:getValue("scatterInterval"))
     if interval[1] ~= nil then
-        layer.scatterIntervalMin = tonumber(interval[1]) or 1
+        layer.scatterIntervalMin = tonumber(interval[1]) or layer.scatterIntervalMin
     end
     if interval[2] ~= nil then
-        layer.scatterIntervalMax = tonumber(interval[2]) or 2
+        layer.scatterIntervalMax = tonumber(interval[2]) or layer.scatterIntervalMax
     end
-    local rulesRaw = row:getValue("scatterRules")
-    if rulesRaw ~= nil and rulesRaw ~= "" then
-        for _, token in ipairs(string.split(tostring(rulesRaw), ";")) do
-            if token ~= nil and token ~= "" then
-                local f = string.split(token, "|")
-                table.insert(layer.scatterRules, {
-                    ruleName = f[1] or "",
-                    prefabPath = f[2] or "",
-                    weight = tonumber(f[3]) or 1,
-                    sizeRangeMin = tonumber(f[4]) or 1,
-                    sizeRangeMax = tonumber(f[5]) or 1,
-                    allowPartialOffscreen = (f[6] ~= "0"),
-                })
-            end
-        end
+    if layer.useTileLoop == false and #layer.tileSpritePaths > 0 then
+        layer.useTileLoop = true
+    end
+    if layer.enableScatterSpawn == false and #layer.scatterRules > 0 then
+        layer.enableScatterSpawn = true
     end
     return layer
 end
 
 local function LoadBackgroundLayers(ids)
     local list = {}
-    if TableName.STGLevelBackground == nil or ids == nil then
+    if ids == nil then
         return list
     end
-    pcall(function()
-        local ctrl = LocalController:instance()
-        for _, layerTableId in ipairs(ids) do
-            if tonumber(layerTableId) ~= nil and tonumber(layerTableId) > 0 then
-                local row = ctrl:getLine(TableName.STGLevelBackground, layerTableId)
-                if row ~= nil then
-                    table.insert(list, DecodeBackgroundLayer(row))
-                else
-                    Logger.Log("#STG# stg_level_backgroup 没有 id=" .. tostring(layerTableId))
-                end
+    if TableName.STGLevelBackground == nil then
+        Logger.LogError("#STG# TableName.STGLevelBackground 未注册，无法读 stg_level_backgroup")
+        return list
+    end
+    local ctrl = LocalController:instance()
+    if ctrl == nil then
+        Logger.LogError("#STG# LocalController 为空，无法读背景层表")
+        return list
+    end
+    for _, layerTableId in ipairs(ids) do
+        if tonumber(layerTableId) ~= nil and tonumber(layerTableId) > 0 then
+            local row = ctrl:getLine(TableName.STGLevelBackground, layerTableId)
+            if row ~= nil then
+                table.insert(list, DecodeBackgroundLayer(row))
+            else
+                Logger.LogError("#STG# stg_level_backgroup 没有 id=" .. tostring(layerTableId)
+                    .. "（请确认已导表到 LuaDatatable/stg_level_backgroup.lua）")
             end
         end
-    end)
+    end
     return list
 end
 
@@ -213,6 +275,9 @@ local function ApplyLevelPresentation(cfg, levelId, fallbackDuration)
     local backgroundIds = splitTimes(line:getValue("background_id"))
     if #backgroundIds > 0 then
         cfg.backgroundLayers = LoadBackgroundLayers(backgroundIds)
+        Logger.Log("#STG# 背景层 levelId=" .. tostring(levelId)
+            .. " ids=" .. tostring(line:getValue("background_id"))
+            .. " loaded=" .. #cfg.backgroundLayers)
         return
     end
     local raw = line:getValue("background_json")
@@ -317,12 +382,6 @@ function StgLevelFromPve.Build(levelId)
     local cfg = BuildEmptyCfg(levelId, tostring(level.name or levelId))
     ApplyScrollFromLevel(cfg, level, levelId)
 
-    local override = nil
-    if DataCenter.StgLevelOverrideTemplateManager ~= nil then
-        override = DataCenter.StgLevelOverrideTemplateManager:GetTemplate(levelId)
-    end
-    local times = override and override.event_times or nil
-
     local time = 1
     local spawned = 0
     local farmIndex = 0
@@ -330,9 +389,6 @@ function StgLevelFromPve.Build(levelId)
     for _, bornId in ipairs(level.farm_monster) do
         farmIndex = farmIndex + 1
         local eventTime = time
-        if times ~= nil and times[farmIndex] ~= nil then
-            eventTime = times[farmIndex]
-        end
         local born = MonsterBornUtil.GetBorn(bornId)
         if born == nil then
             goto continue
@@ -467,7 +523,8 @@ function StgLevelFromPve.Build(levelId)
         .. ' waves=' .. #cfg.waveTemplates
         .. ' traps=' .. #cfg.trapConfigs
         .. ' events=' .. #cfg.timeline.events
-        .. ' duration=' .. tostring(cfg.timeline.duration))
+        .. ' duration=' .. tostring(cfg.timeline.duration)
+        .. ' bgLayers=' .. tostring(#(cfg.backgroundLayers or {})))
     return cfg
 end
 

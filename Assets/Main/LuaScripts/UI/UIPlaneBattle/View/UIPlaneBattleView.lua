@@ -262,16 +262,15 @@ function UIPlaneBattleView:_EnterLevel(levelId)
         self.guideGroupGo:SetActive(not guideShownInSession)
     end
 
-    -- ★ 优先 STG 路径
+    -- ★ 只走 STG 路径（编辑器时间轴 / 背景层 / farm_monster）
     if self:_TryStartStgBattle(levelId) then
         Logger.Log('#PlaneBattle# 进入关卡(STG) levelId=' .. tostring(levelId))
         return
     end
 
-    -- 回退：旧 PlaneSpawn_Config 路径
-    self.logic = nil
-    self:_StartLegacyBattle(levelId)
-    Logger.Log('#PlaneBattle# 进入关卡(Legacy) levelId=' .. tostring(levelId))
+    Logger.LogError('#PlaneBattle# STG 关卡加载失败，不回退旧 PlaneSpawn_Config levelId=' .. tostring(levelId))
+    UIUtil.ShowTips("关卡加载失败")
+    self:_ShowLevelSelect()
 end
 
 --- ---------------------------------------------------------------
@@ -288,8 +287,9 @@ function UIPlaneBattleView:_TryStartStgBattle(levelId)
     local logic = StgBattleLogic.New()
     logic:Init(self:_BuildStgCallbacks())
 
-    -- StartLevel 内部 Load 失败会回调 OnBattleLose；这里先试加载判断是否走 STG
+    -- StartLevel 内部 Load 失败会回调 OnLoadError；这里先试加载判断是否能进 STG
     local StgLevelConfig = require "Game.STG.DataCenter.StgLevelConfig"
+    StgLevelConfig.ClearCache(levelId)
     local cfg = StgLevelConfig.Load(levelId)
     if cfg == nil then
         logic:Destroy()
