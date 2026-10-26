@@ -364,6 +364,8 @@ public static class StgPreviewRuntime
     {
         foreach (var layer in model.backgroundLayers)
         {
+            // unit 层只做排序占位（跟真机 StgLevelFromPve.DecodeBackgroundLayer 的规则对齐），不撒装饰物。
+            if (layer.layerType == "unit" || layer.layerType == "player") continue;
             if (layer.enableScatterSpawn) TickLayerScatterSpawn(layer, deltaTime);
         }
     }

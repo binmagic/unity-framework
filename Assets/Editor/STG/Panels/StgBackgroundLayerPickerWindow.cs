@@ -74,7 +74,7 @@ public class StgBackgroundLayerPickerWindow : EditorWindow
         var layer = row.Layer;
         if (layer == null)
             return "#" + row.RowId;
-        string typeLabel = layer.layerType == "player" ? "玩家" : "视差";
+        string typeLabel = layer.layerType == "unit" || layer.layerType == "player" ? "单位" : "视差";
         string scatterMark = layer.enableScatterSpawn ? "+散布" : "";
         int tileCount = layer.tileSpritePaths != null ? layer.tileSpritePaths.Count : 0;
         int ruleCount = layer.scatterRules != null ? layer.scatterRules.Count : 0;

@@ -184,6 +184,21 @@ public static class StgLevelTableIO
         return copy;
     }
 
+    // 按列名把 table 里 id 这一行重新摆到 BackgroundColumns 定义的目标列序。
+    // 用于"保留磁盘上其它行、只覆盖当前编辑的行"场景：table.Rows[id] 的下标顺序是磁盘表头的
+    // 实际列顺序，不能假设它等于 BackgroundColumns（两者历史上已经出现过不一致，会导致整行错位）。
+    static object[] RemapRowByColumnName(StgLuaDatatable table, int id)
+    {
+        var row = new object[BackgroundColumns.Count];
+        for (int i = 0; i < row.Length; i++) row[i] = "";
+        foreach (var kv in BackgroundColumns)
+        {
+            object v = table.Get(id, kv.Key);
+            row[kv.Value - 1] = v ?? "";
+        }
+        return row;
+    }
+
     static void SetCol(StgLuaDatatable table, object[] row, string column, object value)
     {
         if (!table.Columns.TryGetValue(column, out int col)) return;
@@ -389,7 +404,13 @@ public static class StgLevelTableIO
         }
 
         if (spawned == 0)
-            throw new InvalidDataException("关卡 " + levelId + " 适配后没有任何可刷内容");
+        {
+            // 不阻断打开：farm_monster 引用的出生点可能整批缺失（配表没导全/id 对不上），
+            // 时间轴上已经有逐个 EventSkipped 占位（文案带具体 bornId），在编辑器里能看到缺哪些。
+            // 以前这里直接 throw，结果是关卡连打开都打不开，没法在编辑器里排查或继续编辑背景/时长等其它内容。
+            Debug.LogWarning("#STG# 配表关打开：关卡 " + levelId + " 的 farm_monster 一个都没能适配出内容"
+                + "（出生表缺行或类型未适配），已按空关卡打开，时间轴上的灰色占位标了具体缺失的 bornId。");
+        }
 
         model.timeline.duration = time + StgTableConvertRules.DurationPadding;
         ApplyLevelPresentation(model, levelId, levels);
@@ -724,7 +745,14 @@ public static class StgLevelTableIO
             foreach (int id in existing.Ids)
             {
                 if (id > maxId) maxId = id;
-                rows[id] = CloneRow(existing.Rows[id], BackgroundColumns.Count);
+                // existing.Rows[id] 的下标顺序是磁盘表头的实际列顺序，不保证等于 BackgroundColumns
+                // 这个固定顺序（历史遗留表头、或 Excel 列被手动移动过都会导致两者不一致）。
+                // 之前这里直接 CloneRow(existing.Rows[id], ...) 按位置裸复制，一旦顺序不一致，
+                // 复制出来的"其它行"（没被本次 layers 覆盖的行）就会整体错位——
+                // 这也是报告里"面板改成 unit，保存后 Excel 还是 parallax"的根因之一：
+                // 该层被覆盖是对的，但同一张表里其它行的错位数据会在下次读取时污染显示。
+                // 必须按列名重新取值、按 BackgroundColumns 的目标顺序重新摆放。
+                rows[id] = RemapRowByColumnName(existing, id);
             }
         }
 
@@ -732,6 +760,15 @@ public static class StgLevelTableIO
         {
             foreach (var layer in layers)
             {
+                // 没配任何 sprite（贴图带路径全空、散布规则 prefabPath 也全空）的层不落表：
+                // 不占 Excel 行，也不进关卡的 background_id 列表。unit 层本来就没有贴图，豁免此判断。
+                if (!LayerHasAnySprite(layer))
+                {
+                    if (layer.tableId > 0) rows.Remove(layer.tableId);
+                    layer.tableId = 0;
+                    continue;
+                }
+
                 int id = layer.tableId;
                 if (id <= 0 || !rows.ContainsKey(id))
                     id = ++maxId;
@@ -743,6 +780,46 @@ public static class StgLevelTableIO
 
         StgLuaDatatableReader.WriteTable(path, BackgroundColumns, rows);
         return ids;
+    }
+
+    // unit 层只做排序占位，不要求配贴图；其余层类型必须至少有一张循环贴图，
+    // 或至少一条散布规则配了 prefabPath，否则视为"还没配置 sprite"，不写入 Excel。
+    static bool LayerHasAnySprite(StgBackgroundLayer l)
+    {
+        if (l.layerType == "unit" || l.layerType == "player") return true;
+
+        if (l.tileSpritePaths != null)
+        {
+            foreach (var p in l.tileSpritePaths)
+                if (LooksLikeSpritePath(p)) return true;
+        }
+        if (l.scatterRules != null)
+        {
+            foreach (var r in l.scatterRules)
+                if (LooksLikeSpritePath(r.prefabPath)) return true;
+        }
+        return false;
+    }
+
+    static readonly string[] SpriteExtensions = { ".png", ".jpg", ".jpeg", ".tga", ".psd", ".tif", ".tiff" };
+
+    // 贴图路径（tileSpritePaths / scatterRules.prefabPath）合法性粗校验：必须像一个工程内资源路径
+    // （含 '/'，常见图片扩展名结尾）。拦住历史错位数据残留的脏值（比如误写成 "1" 这种数字），
+    // 不让它混进 Excel，也不让它混进内存模型去触发真机 LoadSprite 失败。
+    static bool LooksLikeSpritePath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        if (path.IndexOf('/') < 0) return false;
+        foreach (var ext in SpriteExtensions)
+        {
+            if (path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    static bool IsKnownLayerType(string layerType)
+    {
+        return layerType == "parallax" || layerType == "unit" || layerType == "player";
     }
 
     static object[] EncodeBackgroundLayer(int id, StgBackgroundLayer l)
@@ -771,22 +848,29 @@ public static class StgLevelTableIO
                 }));
             }
         }
+        // useTileLoop/enableScatterSpawn 两个开关只在真有内容时才落表：
+        // 面板上把开关打开了，但贴图列表/散布规则是空的（刚开开关还没拖贴图、或者贴图都被清空了），
+        // 这种"开关开了但没内容"的中间状态不应该写进 Excel——写 1 配一个空列表，真机/预览读到后
+        // 会去跑一遍铺带/散布逻辑却什么都生成不出来，等于一个没意义的空壳配置。
+        bool useTileLoop = l.useTileLoop && paths.Count > 0;
+        bool enableScatterSpawn = l.enableScatterSpawn && rules.Count > 0;
+
         return new object[]
         {
             id,
             l.layerId ?? "",
             l.layerName ?? "",
-            string.IsNullOrEmpty(l.layerType) ? "parallax" : l.layerType,
+            IsKnownLayerType(l.layerType) ? (l.layerType == "player" ? "unit" : l.layerType) : "parallax",
             l.orderInLayer,
             l.speedCoefficient,
-            l.useTileLoop ? 1 : 0,
-            string.Join("|", paths),
-            l.enableScatterSpawn ? 1 : 0,
+            useTileLoop ? 1 : 0,
+            useTileLoop ? string.Join("|", paths) : "",
+            enableScatterSpawn ? 1 : 0,
             StgTableConvertRules.FormatNum(l.scatterIntervalMin) + "|" + StgTableConvertRules.FormatNum(l.scatterIntervalMax),
             l.scatterMaxActive,
             l.scatterOverlapCheckRadius,
             l.scatterSpawnYOffset,
-            string.Join(";", rules),
+            enableScatterSpawn ? string.Join(";", rules) : "",
         };
     }
 
@@ -806,10 +890,13 @@ public static class StgLevelTableIO
             scatterOverlapCheckRadius = table.GetFloat(id, "scatterOverlapCheckRadius", 150f),
             scatterSpawnYOffset = table.GetFloat(id, "scatterSpawnYOffset", 100f),
         };
-        if (string.IsNullOrEmpty(layer.layerType)) layer.layerType = "parallax";
+        if (string.IsNullOrEmpty(layer.layerType) || !IsKnownLayerType(layer.layerType))
+            layer.layerType = layer.layerType == "player" ? "unit" : "parallax";
         foreach (var path in table.GetString(id, "tileSpritePaths").Split('|'))
         {
-            if (!string.IsNullOrEmpty(path)) layer.tileSpritePaths.Add(path);
+            if (LooksLikeSpritePath(path)) layer.tileSpritePaths.Add(path);
+            else if (!string.IsNullOrEmpty(path))
+                Debug.LogWarning("#STG# 背景表层 id=" + id + " 的 tileSpritePaths 里有脏值被忽略：\"" + path + "\"（不是合法贴图路径，大概是历史数据错位残留，去编辑器里重新拖一下贴图）");
         }
         string interval = table.GetString(id, "scatterInterval");
         if (!string.IsNullOrEmpty(interval))

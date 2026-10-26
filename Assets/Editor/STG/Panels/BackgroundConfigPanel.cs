@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -10,7 +11,7 @@ using UiScrollView = UnityEngine.UIElements.ScrollView;
 // ② 背景生成配置面板：basicScroll（全局滚动） + backgroundLayers（统一的层列表）
 //
 // 层模型说明：不再区分"岛屿/云朵"这类具体内容，统一成 StgBackgroundLayer——
-// layerType 决定层的性质（parallax 纯视差层 / player 玩家所在层，目前只做排序占位），
+// layerType 决定层的性质（parallax 纯视差层 / unit 单位层，目前只做排序占位），
 // enableScatterSpawn 是任意层都可以叠加的可选行为（随机散布生成，原"岛屿/云朵生成"背后的算法）。
 //
 // 主从结构：左侧 ListView 选层，右侧详情编辑区，写法对齐 WaveTemplatePanel.cs 的模板列表模式。
@@ -26,7 +27,7 @@ public class BackgroundConfigPanel : IStgPanel
     public string TabTitle => "② 背景生成配置";
     public VisualElement Root { get; }
 
-    static readonly string[] LayerTypes = { "parallax", "player" };
+    static readonly string[] LayerTypes = { "parallax", "unit" };
 
     readonly StgLevelEditorContext m_Context;
     readonly UiScrollView m_Scroll;
@@ -180,9 +181,14 @@ public class BackgroundConfigPanel : IStgPanel
         return box;
     }
 
+    static bool IsUnitLayer(string layerType)
+    {
+        return layerType == "unit" || layerType == "player";
+    }
+
     static string LayerRowTitle(StgBackgroundLayer layer)
     {
-        string typeLabel = layer.layerType == "player" ? "玩家" : "视差";
+        string typeLabel = layer.layerType == "unit" || layer.layerType == "player" ? "单位" : "视差";
         string scatterMark = layer.enableScatterSpawn ? "+散布" : "";
         return $"{layer.layerName} [{typeLabel}{scatterMark}]";
     }
@@ -190,6 +196,13 @@ public class BackgroundConfigPanel : IStgPanel
     VisualElement BuildLayerDetail(StgBackgroundLayer layer, ListView ownerListView)
     {
         var box = new VisualElement();
+        // 历史脏数据兜底：layerType 不是 PopupField 选项里的合法值（旧版错位数据、或手改表格）时，
+        // SafeIndexOf 只会让下拉框"显示"第一个选项，不会改写这个字段本身——如果用户没有手动重新选过一次，
+        // 脏值会被原样保存、原样读回，死循环下去。这里打开面板时就直接纠正，保证字段和下拉框显示一致。
+        if (layer.layerType == "player")
+            layer.layerType = "unit";
+        else if (Array.IndexOf(LayerTypes, layer.layerType) < 0)
+            layer.layerType = "parallax";
 
         var layerId = new TextField("层ID") { value = layer.layerId };
         layerId.RegisterValueChangedCallback(evt => { layer.layerId = evt.newValue; m_Context.MarkDirty(); });
@@ -206,9 +219,9 @@ public class BackgroundConfigPanel : IStgPanel
         orderInLayer.RegisterValueChangedCallback(evt => { layer.orderInLayer = evt.newValue; m_Context.MarkDirty(); });
         box.Add(orderInLayer);
 
-        var playerHint = StgUiUtil.HintLabel("玩家层目前只做排序占位（确定其他层相对玩家的前后顺序），不含玩家专属数据；预览时玩家锚点仍使用固定坐标，不读取本层配置。");
-        box.Add(playerHint);
-        playerHint.style.display = layer.layerType == "player" ? DisplayStyle.Flex : DisplayStyle.None;
+        var unitHint = StgUiUtil.HintLabel("单位层：玩家、怪物、物品、门、子弹都挂在这一层，碰撞和逻辑只在这里做。其它视差层只做展示，不参与碰撞。orderInLayer 决定它和其他层的前后。");
+        box.Add(unitHint);
+        unitHint.style.display = IsUnitLayer(layer.layerType) ? DisplayStyle.Flex : DisplayStyle.None;
 
         var parallaxFields = new VisualElement();
         box.Add(parallaxFields);
@@ -218,7 +231,7 @@ public class BackgroundConfigPanel : IStgPanel
         {
             layer.layerType = evt.newValue;
             m_Context.MarkDirty();
-            playerHint.style.display = layer.layerType == "player" ? DisplayStyle.Flex : DisplayStyle.None;
+            unitHint.style.display = IsUnitLayer(layer.layerType) ? DisplayStyle.Flex : DisplayStyle.None;
             ownerListView.Rebuild();
         });
 

@@ -128,21 +128,6 @@ local function splitPipe(raw)
     return result
 end
 
-local function looksLikeAssetPath(raw)
-    if raw == nil or raw == "" then
-        return false
-    end
-    return string.find(tostring(raw), "Assets/", 1, true) ~= nil
-end
-
-local function looksLikeScatterRules(raw)
-    if raw == nil or raw == "" then
-        return false
-    end
-    local s = tostring(raw)
-    return string.find(s, ";", 1, true) ~= nil or string.find(s, "Assets/", 1, true) ~= nil
-end
-
 local function parseScatterRules(raw, into)
     if raw == nil or raw == "" then
         return
@@ -162,70 +147,62 @@ local function parseScatterRules(raw, into)
     end
 end
 
--- 导表 index 偶发多出 background_id 列，getValue 会整表错位。
--- 先按列名读；读到的值不像该字段时，再扫整行按内容识别。
+-- 按列名读（LocalController:getValue 本身是安全的，不存在位置错位问题——
+-- 错位是编辑器 C# 端 WriteBackgroundLayers 保存时的 bug，已在 StgLevelTableIO.cs 修掉）。
+-- layerType 决定要不要理会视差/散布相关列：
+--   unit  —— 单位占位层，不读 tileSpritePaths / scatterRules，视觉字段全部留空/默认
+--   其它（parallax）—— 按 useTileLoop / enableScatterSpawn 两个独立开关各自决定要不要读对应列，
+--                       两者可以同时开（一层既铺贴图又撒装饰物）
 local function DecodeBackgroundLayer(row)
+    local layerType = tostring(row:getValue("layerType") or "")
+    if layerType == "player" then
+        layerType = "unit"
+    elseif layerType ~= "unit" then
+        layerType = "parallax"
+    end
+
     local layer = {
         layerId = tostring(row:getValue("layerId") or ""),
         layerName = tostring(row:getValue("layerName") or ""),
-        layerType = tostring(row:getValue("layerType") or "parallax"),
+        layerType = layerType,
         orderInLayer = tonumber(row:getValue("orderInLayer")) or 0,
-        speedCoefficient = tonumber(row:getValue("speedCoefficient")) or 1,
-        useTileLoop = (tonumber(row:getValue("useTileLoop")) or 0) ~= 0,
-        tileSpritePaths = splitPipe(row:getValue("tileSpritePaths")),
-        enableScatterSpawn = (tonumber(row:getValue("enableScatterSpawn")) or 0) ~= 0,
+        speedCoefficient = 1,
+        useTileLoop = false,
+        tileSpritePaths = {},
+        enableScatterSpawn = false,
         scatterIntervalMin = 1,
         scatterIntervalMax = 2,
-        scatterMaxActive = tonumber(row:getValue("scatterMaxActive")) or 6,
-        scatterOverlapCheckRadius = tonumber(row:getValue("scatterOverlapCheckRadius")) or 150,
-        scatterSpawnYOffset = tonumber(row:getValue("scatterSpawnYOffset")) or 100,
+        scatterMaxActive = 6,
+        scatterOverlapCheckRadius = 150,
+        scatterSpawnYOffset = 100,
         scatterRules = {},
     }
-    parseScatterRules(row:getValue("scatterRules"), layer.scatterRules)
 
-    local cells = row._lineData
-    if type(cells) == "table" then
-        if looksLikeAssetPath(layer.layerId) then
-            layer.layerId = ""
-        end
-        if looksLikeAssetPath(layer.layerName) then
-            layer.layerName = ""
-        end
-        if looksLikeAssetPath(layer.layerType) or tonumber(layer.layerType) ~= nil then
-            layer.layerType = "parallax"
-        end
-        if looksLikeAssetPath(row:getValue("useTileLoop")) or looksLikeAssetPath(row:getValue("tileSpritePaths")) then
-            layer.tileSpritePaths = {}
-            layer.scatterRules = {}
-            for i = 1, #cells do
-                local cell = cells[i]
-                if looksLikeAssetPath(cell) and looksLikeScatterRules(cell) then
-                    parseScatterRules(cell, layer.scatterRules)
-                elseif looksLikeAssetPath(cell) then
-                    layer.tileSpritePaths = splitPipe(cell)
-                end
-            end
-            layer.useTileLoop = #layer.tileSpritePaths > 0
-            layer.enableScatterSpawn = #layer.scatterRules > 0
-        end
+    if layerType == "unit" then
+        -- 单位层只做排序占位（orderInLayer 决定 UnitLayer 根节点插在哪一层之间），
+        -- 不读视差/散布列：既不需要，也避免这些列里万一有历史脏数据被带进运行时。
+        return layer
     end
 
-    if layer.layerType == "" then
-        layer.layerType = "parallax"
+    layer.speedCoefficient = tonumber(row:getValue("speedCoefficient")) or 1
+    layer.useTileLoop = (tonumber(row:getValue("useTileLoop")) or 0) ~= 0
+    if layer.useTileLoop then
+        layer.tileSpritePaths = splitPipe(row:getValue("tileSpritePaths"))
+        layer.useTileLoop = #layer.tileSpritePaths > 0
     end
-    local interval = splitPipe(row:getValue("scatterInterval"))
-    if interval[1] ~= nil then
-        layer.scatterIntervalMin = tonumber(interval[1]) or layer.scatterIntervalMin
+
+    layer.enableScatterSpawn = (tonumber(row:getValue("enableScatterSpawn")) or 0) ~= 0
+    if layer.enableScatterSpawn then
+        layer.scatterMaxActive = tonumber(row:getValue("scatterMaxActive")) or 6
+        layer.scatterOverlapCheckRadius = tonumber(row:getValue("scatterOverlapCheckRadius")) or 150
+        layer.scatterSpawnYOffset = tonumber(row:getValue("scatterSpawnYOffset")) or 100
+        parseScatterRules(row:getValue("scatterRules"), layer.scatterRules)
+        local interval = splitPipe(row:getValue("scatterInterval"))
+        if interval[1] ~= nil then layer.scatterIntervalMin = tonumber(interval[1]) or 1 end
+        if interval[2] ~= nil then layer.scatterIntervalMax = tonumber(interval[2]) or 2 end
+        layer.enableScatterSpawn = #layer.scatterRules > 0
     end
-    if interval[2] ~= nil then
-        layer.scatterIntervalMax = tonumber(interval[2]) or layer.scatterIntervalMax
-    end
-    if layer.useTileLoop == false and #layer.tileSpritePaths > 0 then
-        layer.useTileLoop = true
-    end
-    if layer.enableScatterSpawn == false and #layer.scatterRules > 0 then
-        layer.enableScatterSpawn = true
-    end
+
     return layer
 end
 

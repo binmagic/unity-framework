@@ -94,6 +94,9 @@ public static class StgPreviewTileStrip
 
         foreach (var layer in model.backgroundLayers)
         {
+            // unit 层只做排序占位（跟真机 StgLevelFromPve.DecodeBackgroundLayer 的规则对齐），
+            // 不铺贴图带，即使面板上恰好还留着 useTileLoop/tileSpritePaths 的旧配置。
+            if (layer.layerType == "unit" || layer.layerType == "player") continue;
             if (!layer.useTileLoop || layer.tileSpritePaths.Count == 0) continue;
 
             var strip = new Strip { Layer = layer };

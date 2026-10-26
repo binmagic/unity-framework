@@ -90,8 +90,11 @@ function StgBackgroundLayer.New(parentTransform, layerConfig, scrollSpeedProvide
     self.scatterFree   = {}  -- GameObject[]
     self.scatterTimer  = 0   -- 倒计时，<=0 时生成一个
 
-    if self.cfg.useTileLoop or (self.cfg.tileSpritePaths ~= nil and #self.cfg.tileSpritePaths > 0) then
-        self:_BuildTileStrip()
+    local layerType = tostring(self.cfg.layerType or "parallax")
+    if layerType ~= "unit" and layerType ~= "player" then
+        if self.cfg.useTileLoop or (self.cfg.tileSpritePaths ~= nil and #self.cfg.tileSpritePaths > 0) then
+            self:_BuildTileStrip()
+        end
     end
 
     return self

@@ -28,6 +28,23 @@ function BulletPool.New(parentTransform)
     return self
 end
 
+function BulletPool:SetParent(parentTransform)
+    if parentTransform == nil or IsNull(parentTransform) then
+        return
+    end
+    self.parent = parentTransform
+    for _, go in ipairs(self.freeList) do
+        if go ~= nil and not IsNull(go) then
+            go.transform:SetParent(parentTransform, false)
+        end
+    end
+    for _, b in ipairs(self.active) do
+        if b.go ~= nil and not IsNull(b.go) then
+            b.go.transform:SetParent(parentTransform, false)
+        end
+    end
+end
+
 --- 从池里取一个子弹节点（没有就新建）
 function BulletPool:_Acquire()
     local go = table.remove(self.freeList)

@@ -109,6 +109,9 @@ local function ParseBackgroundLayers(arr)
             scatterSpawnYOffset = Num(l, "scatterSpawnYOffset", 100),
             scatterRules      = {},
         }
+        if layer.layerType == "player" then
+            layer.layerType = "unit"
+        end
         for _, p in ipairs(Arr(l, "tileSpritePaths")) do
             table.insert(layer.tileSpritePaths, tostring(p))
         end

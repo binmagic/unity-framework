@@ -109,7 +109,7 @@ function UIPlaneBattleView:OnCreate()
     self:_CreateBattleContentRoot()
     self.bgRenderer = StgBackgroundRenderer.New(self.backgroundRootTf)
     self:_CreatePlayerPlane()
-    self.bulletPool = BulletPool.New(self.battleContentTf)
+    self.bulletPool = BulletPool.New(self:_GetUnitParent())
     self.lastHudEnemyCount = -1
 
     self:_CreateHud()
@@ -330,6 +330,7 @@ function UIPlaneBattleView:_BuildStgCallbacks()
                 local baseSpeed = (tonumber(scroll.baseSpeed) or 0)
                     * (tonumber(scroll.speedMultiplier) or 1)
                 view.bgRenderer:Setup(cfg, function() return baseSpeed end)
+                view:_BindDynamicUnitsToUnitLayer()
             end
         end,
 
@@ -393,7 +394,7 @@ function UIPlaneBattleView:_OnStgSpawnRequests(requests)
     for _, r in ipairs(requests) do
         local x = (tonumber(r.x) or 0) * SCREEN_HALF_W
         local metaId = tonumber(r.metaId) or 8001
-        local enemy = PlaneUnit.New(self.battleContentTf, "enemy", metaId)
+        local enemy = PlaneUnit.New(self:_GetUnitParent(), "enemy", metaId)
         enemy:SetLocalPos(x, tonumber(r.y) or SPAWN_TOP_Y)
         -- 覆盖模板血量/速度
         if r.hp ~= nil and r.hp > 0 then
@@ -411,7 +412,7 @@ end
 function UIPlaneBattleView:_OnStgSpawnBoss(bossId)
     -- bossId 是字符串，查 bossConfigs 拿 prefabPath/totalHp；首期仍用 PlaneUnit 内置 9001
     local metaId = tonumber(bossId) or 9001
-    local boss = PlaneUnit.New(self.battleContentTf, "boss", metaId)
+    local boss = PlaneUnit.New(self:_GetUnitParent(), "boss", metaId)
     boss:SetLocalPos(0, SPAWN_TOP_Y)
     table.insert(self.enemies, boss)
 end
@@ -492,7 +493,7 @@ function UIPlaneBattleView:_OnStgSpawnTrap(trapId, x, y)
         -- 油桶：复用旧 BucketComponent（para 传 hp）
         local px = (tonumber(trapConfig.positionX) or 0) * SCREEN_HALF_W
         local py = tonumber(trapConfig.positionY) or SPAWN_TOP_Y
-        local bucket = BucketComponent.New(self.battleContentTf, px, py, trapConfig.hp or 15, nil)
+        local bucket = BucketComponent.New(self:_GetUnitParent(), px, py, trapConfig.hp or 15, nil)
         table.insert(self.buckets, bucket)
     else
         Logger.Log('#PlaneBattle# 未处理的 trap type=' .. tostring(trapConfig.type))
@@ -522,7 +523,7 @@ function UIPlaneBattleView:_CreateStgGateVisual(trapConfig)
     local kind = gate.gateType == "gate_duet" and "add"
         or (gate:IsPositive() and "add" or "subtract")
 
-    local visual = GateComponent.New(self.battleContentTf, px, py, displayText, nil, kind)
+    local visual = GateComponent.New(self:_GetUnitParent(), px, py, displayText, nil, kind)
     visual.stgGate = gate  -- 挂上逻辑实例，Update 里结算用
 
     table.insert(self.gates, visual)
@@ -602,10 +603,35 @@ function UIPlaneBattleView:_CreateBattleContentRoot()
     self.backgroundRootTf = bgRootGo.transform
 end
 
+--- 动态单位父节点：优先挂到背景配置里的 unit 层，没有则退回 BattleContent。
+function UIPlaneBattleView:_GetUnitParent()
+    if self.bgRenderer ~= nil then
+        local tf = self.bgRenderer:GetUnitRoot()
+        if tf ~= nil and not IsNull(tf) then
+            return tf
+        end
+    end
+    return self.battleContentTf
+end
+
+--- 进关后把已创建的主机/子弹挂到单位层（OnCreate 时背景层尚未按关卡配置排好序）
+function UIPlaneBattleView:_BindDynamicUnitsToUnitLayer()
+    local parent = self:_GetUnitParent()
+    if parent == nil or IsNull(parent) then
+        return
+    end
+    if self.playerPlaneGo ~= nil and not IsNull(self.playerPlaneGo) then
+        self.playerPlaneGo.transform:SetParent(parent, false)
+    end
+    if self.bulletPool ~= nil and self.bulletPool.SetParent ~= nil then
+        self.bulletPool:SetParent(parent)
+    end
+end
+
 --- 主机：屏幕下方固定高度，左右拖动
 function UIPlaneBattleView:_CreatePlayerPlane()
     local go = GameObject("PlayerPlane", RectTransform)
-    go.transform:SetParent(self.battleContentTf, false)
+    go.transform:SetParent(self:_GetUnitParent(), false)
 
     local rt = go:GetComponent(RectTransform)
     rt.anchorMin        = Vector2(0.5, 0)
@@ -668,7 +694,7 @@ function UIPlaneBattleView:_SetWingmanCount(count)
 
     if diff > 0 then
         for _ = 1, diff do
-            local wingman = PlaneUnit.New(self.battleContentTf, "wingman")
+            local wingman = PlaneUnit.New(self:_GetUnitParent(), "wingman")
             table.insert(self.wingmen, wingman)
         end
     elseif diff < 0 then
@@ -928,23 +954,23 @@ function UIPlaneBattleView:_SpawnByRow(row)
 
     if row.type == 1 then -- 敌机
         local metaId = tonumber(row.para)
-        local enemy = PlaneUnit.New(self.battleContentTf, "enemy", metaId)
+        local enemy = PlaneUnit.New(self:_GetUnitParent(), "enemy", metaId)
         enemy:SetLocalPos(x, SPAWN_TOP_Y)
         table.insert(self.enemies, enemy)
     elseif row.type == 2 then -- 数字门（单侧）
-        local gate = GateComponent.New(self.battleContentTf, x, SPAWN_TOP_Y, row.para, triggerMeta)
+        local gate = GateComponent.New(self:_GetUnitParent(), x, SPAWN_TOP_Y, row.para, triggerMeta)
         table.insert(self.gates, gate)
     elseif row.type == 3 then -- 油桶
         local hp = tonumber(row.para) or 1
-        local bucket = BucketComponent.New(self.battleContentTf, x, SPAWN_TOP_Y, hp, triggerMeta)
+        local bucket = BucketComponent.New(self:_GetUnitParent(), x, SPAWN_TOP_Y, hp, triggerMeta)
         table.insert(self.buckets, bucket)
     elseif row.type == 4 then -- boss
         local metaId = tonumber(row.para)
-        local boss = PlaneUnit.New(self.battleContentTf, "boss", metaId)
+        local boss = PlaneUnit.New(self:_GetUnitParent(), "boss", metaId)
         boss:SetLocalPos(x, SPAWN_TOP_Y)
         table.insert(self.enemies, boss)
     elseif row.type == 5 then -- 锁定门（阈值门，横跨全屏不分左右）
-        local gate = GateComponent.New(self.battleContentTf, 0, SPAWN_TOP_Y, row.para, nil, "lock")
+        local gate = GateComponent.New(self:_GetUnitParent(), 0, SPAWN_TOP_Y, row.para, nil, "lock")
         table.insert(self.gates, gate)
     end
 end

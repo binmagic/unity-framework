@@ -40,7 +40,7 @@ public class StgBasicScroll
 // 统一的背景层模型，替代原来的 StgParallaxLayer + StgBackgroundSpawn(islandSpawn/cloudSpawn)。
 // 任意层都可以是纯视差滚动，也可以额外开启"随机散布"行为（enableScatterSpawn），
 // 不再为"岛屿""云朵"这类具体内容单独开一套字段——它们现在只是散布层的一种配置结果。
-// layerType: "parallax"（视差层，默认）/ "player"（玩家所在层，目前只做排序占位，不含玩家专属数据，
+// layerType: "parallax"（视差层，默认）/ "unit"（单位层，目前只做排序占位，不含单位专属数据，
 // 预览锚点仍用 StgPreviewMoveDrivers.PlayerAnchor 常量，不读取本字段）
 public class StgBackgroundLayer
 {

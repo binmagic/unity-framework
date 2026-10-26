@@ -386,7 +386,7 @@ public class TimelineEditorPanel : IStgPanel
             card.style.paddingBottom = 2;
             card.style.backgroundColor = new Color(0.16f, 0.16f, 0.16f);
 
-            string typeLabel = layer.layerType == "player" ? "玩家" : "视差";
+            string typeLabel = layer.layerType == "unit" || layer.layerType == "player" ? "单位" : "视差";
             var head = new Label($"{layer.layerName}  [{typeLabel}]  序{layer.orderInLayer}  ×{layer.speedCoefficient:0.##}");
             head.style.fontSize = 11;
             head.style.unityFontStyleAndWeight = FontStyle.Bold;

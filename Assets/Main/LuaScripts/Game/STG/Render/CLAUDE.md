@@ -6,7 +6,7 @@
 
 STG 关卡的**背景表现层**。消费 `Game/STG/DataCenter/StgLevelConfig.lua` 解析出的 `cfg.backgroundLayers`，把编辑器（`Assets/Editor/STG/Panels/BackgroundConfigPanel.cs`）里配好的滚屏贴图带与散布装饰渲染出来。
 
-与同级目录的边界：`Spawner/` 产出战斗实体（敌机/波次），`Entity/` 是可交互的门与机关，本目录只负责**不参与战斗判定的背景画面**——不吃点击（`raycastTarget=false`）、不做碰撞、不影响结算。
+与同级目录的边界：`Spawner/` 产出战斗实体（敌机/波次），`Entity/` 是可交互的门与机关。展示层（`parallax`）只负责滚屏贴图带与散布装饰——不吃点击、不做碰撞、不影响结算。`layerType == "unit"` 是逻辑层：玩家、怪、物品、门、子弹都挂在 renderer 的 `UnitLayer` 根节点上，碰撞与结算只发生在这一层。
 
 依赖方向单向向下：`UI/UIPlaneBattle/View/UIPlaneBattleView.lua` → `StgBackgroundRenderer` → `StgBackgroundLayer`。反向不依赖，本目录不认识 View。
 
@@ -14,7 +14,7 @@ STG 关卡的**背景表现层**。消费 `Game/STG/DataCenter/StgLevelConfig.lu
 
 `StgBackgroundLayer.lua`: 单层背景渲染器。两件事——① 循环贴图带（`useTileLoop`）：多张图首尾相接铺成无限带，随卷轴下移，滚出屏底的 tile 复用节点接到带顶；② 散布装饰物（`enableScatterSpawn`）：按随机间隔 + 加权规则（`Mathf.GetRandomByWeight`）在屏顶外撒装饰物，出屏回收进手写池（`freeList`/`active`，对标 `UI/UIPlaneBattle/Component/BulletPool.lua`）。工作在 UGUI 参考分辨率像素空间（750x1625，锚点父节点底部中心）。
 
-`StgBackgroundRenderer.lua`: 多层总管。按 `orderInLayer` 升序创建各层（UGUI 靠 sibling index 决定绘制顺序，升序 = 远景在下、近景在上），创建时再按 `orderInLayer` 设 sibling。数据来自 `aps_pve_level_old.background_id`（`|` 拼 `stg_level_backgroup.id`）经 `StgLevelFromPve.LoadBackgroundLayers` 读 `LuaDatatable/stg_level_backgroup.lua`。`Setup` 可重复调用（重进关卡时先 `ClearLayers` 再建），`ClearLayers`（清层留壳，可重建）与 `Destroy`（整个不要了）语义分离。
+`StgBackgroundRenderer.lua`: 多层总管。按 `orderInLayer` 升序创建展示层；`unit`/`player` 不建贴图带，只把独立的 `UnitLayer` 根按该序插入。`ClearLayers` 清展示层、保留单位根（主机不能跟着被清掉）。`Destroy` 连单位根一起拆。
 
 ## 关键设计决策
 
@@ -27,7 +27,7 @@ STG 关卡的**背景表现层**。消费 `Game/STG/DataCenter/StgLevelConfig.lu
 ## 已知缺口
 
 - `change_scroll_speed` 时间轴事件目前 `StgBattleLogic` 未消费，滚动速度固定读 `basicScroll.baseSpeed × speedMultiplier`。等逻辑侧支持动态调速后，把 `Setup` 传入的 `scrollSpeedProvider` 改成读 logic 的当前速度字段即可（该参数就是为此预留的间接层）。
-- `layerType == "player"`（编辑器语义：跟随主机移动的层）当前与 `parallax` 同样处理，等策划确认跟随规则（幅度／是否只跟 X）后在 `StgBackgroundLayer` 内分流。
+- `layerType == "unit"` 是逻辑层根节点，不跑贴图带/散布。旧表 `player` 读入时按 `unit` 兼容。
 
 ## 上游缺口
 

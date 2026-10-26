@@ -243,7 +243,7 @@ public static class StgXlsxDatatable
 
     public static void WriteTable(string path, string tableName, Dictionary<string, int> columns, Dictionary<int, object[]> rows)
     {
-        if (File.Exists(path))
+        if (File.Exists(path) && HeaderMatchesColumns(path, columns))
         {
             UpsertTableRows(path, columns, rows);
             return;
@@ -324,6 +324,45 @@ public static class StgXlsxDatatable
             WriteEntry(zip, "xl/worksheets/sheet1.xml", sb.ToString());
         }
         ReplaceFile(tmp, path);
+    }
+
+    // Upsert 只按列号写单元格，不会重建表头/类型行。如果磁盘上的表头是旧结构
+    // （列数或列名跟当前代码的 columns 定义不一致，例如历史遗留的 background_id 列），
+    // 继续 Upsert 会导致表头文字和实际写入的数据错位一整列，读的时候全部取错字段。
+    // 这里先校验表头是否匹配，不匹配就让调用方走全量重建（WriteTable 的 else 分支）。
+    static bool HeaderMatchesColumns(string path, Dictionary<string, int> columns)
+    {
+        try
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+            {
+                var sheetEntry = zip.GetEntry("xl/worksheets/sheet1.xml");
+                if (sheetEntry == null) return false;
+                XDocument doc;
+                using (var stream = sheetEntry.Open())
+                    doc = XDocument.Load(stream);
+                var strings = ReadSharedStrings(zip);
+                var sheetRows = ReadRows(doc, strings);
+                int headerRow = FindHeaderRow(sheetRows);
+                if (headerRow < 0 || !sheetRows.TryGetValue(headerRow, out var header))
+                    return false;
+
+                if (header.Count != columns.Count) return false;
+
+                foreach (var kv in columns)
+                {
+                    if (!header.TryGetValue(kv.Value, out string name)) return false;
+                    if (!string.Equals(name, kv.Key, StringComparison.OrdinalIgnoreCase)) return false;
+                }
+                return true;
+            }
+        }
+        catch
+        {
+            // 读不出表头（文件被占用/格式异常等）时，宁可走一次全量重建，也不要用 Upsert 继续污染错位的表头。
+            return false;
+        }
     }
 
     // 保留第 1–4 行表结构，只按 A 列 id 更新已有数据行，没有的 id 追加到表尾。
