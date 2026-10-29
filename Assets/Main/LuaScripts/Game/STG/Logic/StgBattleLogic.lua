@@ -3,6 +3,17 @@
 --- 职责：Stage FSM 驱动关卡流程 + 时间轴 + 波次生成 + 数值/结算
 --- 不持有 GameObject，表现由 View 回调实现
 ---
+--- [新增] 接入 MonsterManager2D（视野驱动刷怪调度层，参考 LastZ
+--- Scene/LWBattle/ParkourBattle/Monster/MonsterManager.lua 的设计：按视野纵坐标距离决定
+--- 何时创建/销毁怪物，而不是像 StgWaveSpawner 那样按 timeline 预排的时刻触发）。
+--- 持有方式：本类持有 MonsterManager2D 实例、每帧 Update 它，但不自己创建它需要的
+--- GameObject 父节点——那违反"本类不持有 GameObject"的既有原则。父节点改由 View 在
+--- OnLevelLoaded 回调里通过 SetMonsterParent 注入（复用 StgBackgroundRenderer:GetUnitRoot()，
+--- 即怪物/门/子弹统一挂载的 UnitLayer 根节点，不新建节点）。
+--- cfg.monsterBornIds 目前固定为空数组（见 StgLevelFromPve.BuildEmptyCfg 的说明）：
+--- lw_monster_born 的出生点已经被旧 timeline 体系（StgWaveSpawner）消费，不能让同一个
+--- bornId 再喂给 MonsterManager2D 重复刷怪，这里只打通调用链路，真实数据接入是后续任务。
+---
 --- 用法：
 ---   local logic = require("Game.STG.Logic.StgBattleLogic").New()
 ---   logic:Init(callbacks)
@@ -31,6 +42,8 @@ function StgBattleLogic.New()
     self.elapsed = 0
     self.runner = nil
     self.waveSpawner = nil
+    self.monsterManager = nil   -- MonsterManager2D 实例，SetMonsterParent 收到父节点后在 Load 完成时按需创建
+    self.monsterParent = nil    -- 由 View 在 OnLevelLoaded 回调里注入（UnitLayer 根节点），不在这里持有 GameObject
     self.callbacks = {}
     self.fsm = nil
     return self
@@ -120,11 +133,29 @@ function StgBattleLogic:StartLevel(levelId)
     self.fsm:Switch(Const.BattleStage.Init, levelId)
 end
 
+--- View 在 OnLevelLoaded 回调里注入怪物/门的 GameObject 父节点（如 StgBackgroundRenderer:GetUnitRoot()）。
+--- 本类不持有 GameObject，只持有这个引用转交给 MonsterManager2D；不调用此方法则 MonsterManager2D 不会创建。
+--- @param parentTransform userdata
+function StgBattleLogic:SetMonsterParent(parentTransform)
+    self.monsterParent = parentTransform
+    self:_TryCreateMonsterManager()
+end
+
+--- cfg 就绪且 monsterParent 已注入才创建；cfg.monsterBornIds 为空数组时创建出一个空管理器
+--- （不报错，只是没有任何固定点/触发任务，Update 空转），调用顺序（Load 先于 View 注入）不敏感
+function StgBattleLogic:_TryCreateMonsterManager()
+    if self.monsterManager ~= nil or self.cfg == nil or self.monsterParent == nil then
+        return
+    end
+    local MonsterManager2D = require "Game.STG.Monster.MonsterManager2D"
+    self.monsterManager = MonsterManager2D.New(self.monsterParent, self.cfg.monsterBornIds or {})
+end
+
 function StgBattleLogic:Update(dt)
     if self.fsm == nil then
         return
     end
-    -- Play Stage 内部驱动 runner / waveSpawner，这里只推 FSM
+    -- Play Stage 内部驱动 runner / waveSpawner / monsterManager，这里只推 FSM
     self.fsm:Update(dt)
 end
 
@@ -226,6 +257,11 @@ function StgBattleLogic:Destroy()
     self.cfg = nil
     self.runner = nil
     self.waveSpawner = nil
+    if self.monsterManager ~= nil then
+        self.monsterManager:Destroy()
+        self.monsterManager = nil
+    end
+    self.monsterParent = nil
     self.callbacks = {}
     self.result = Const.BattleResult.None
 end

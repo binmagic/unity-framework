@@ -3,9 +3,10 @@
 --- 把 Physics2D 的三种 OverlapXxxNonAlloc 调用统一成一个入口，调用方只需要传形状参数，
 --- 不用关心具体是哪个 C# 重载。数组复用同一个静态缓冲区，避免每次检测都新分配。
 ---
---- 用法：
+--- 用法（注意 hits 是原生 C# 数组，0 基索引，对齐 LastZ ColliderComponent 的
+--- `for i = 0, cnt-1 do colliderComponentArray[i] end` 用法，不是 Lua table 的 1 基）：
 ---   local hits, count = Collider2DUtil.OverlapBox(center, size, angle, layerMask)
----   for i = 1, count do local col = hits[i] end
+---   for i = 0, count - 1 do local col = hits[i] end
 ---
 ---@class Collider2DUtil
 local Collider2DUtil = {}
@@ -20,7 +21,7 @@ local MAX_RESULT = 10
 --- 不能跨帧持有引用（这一点和原 3D ColliderComponent 的 colliderArray 用法一致）。
 local s_resultBuffer = CS_Array.CreateInstance(typeof(CS_Collider2D), MAX_RESULT)
 
---- 把 C# 数组包装成 1 基索引的 Lua 访问方式，返回 (buffer, count)
+--- 返回原生 C# 结果数组（0 基索引）和命中数量 (buffer, count)
 --- @param center table {x, y}
 --- @param size table {x, y} 矩形宽高
 --- @param angle number 旋转角度（度），默认 0

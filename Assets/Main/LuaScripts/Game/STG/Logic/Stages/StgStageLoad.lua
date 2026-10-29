@@ -38,6 +38,9 @@ function StgStageLoad:OnEnter()
     -- 重置时间轴与波次生成器
     owner.runner:Reset(cfg.timeline)
     owner.waveSpawner:Reset(cfg)
+    -- cfg 此刻才就绪：若 View 已经先调过 SetMonsterParent，这里补上创建；
+    -- 若还没调用，_TryCreateMonsterManager 会在 SetMonsterParent 里再触发一次，两个调用顺序都覆盖
+    owner:_TryCreateMonsterManager()
 
     -- 通知表现层：关卡数据就绪，可以搭场景/主机/HUD
     if owner.callbacks.OnLevelLoaded then

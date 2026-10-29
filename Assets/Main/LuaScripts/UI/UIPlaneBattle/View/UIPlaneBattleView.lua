@@ -331,6 +331,15 @@ function UIPlaneBattleView:_BuildStgCallbacks()
                     * (tonumber(scroll.speedMultiplier) or 1)
                 view.bgRenderer:Setup(cfg, function() return baseSpeed end)
                 view:_BindDynamicUnitsToUnitLayer()
+
+                -- [新增] MonsterManager2D（视野驱动刷怪调度层，参考 LastZ MonsterManager 的设计）
+                -- 的怪物/门都挂在同一个 UnitLayer 根节点下，和波次生成的敌机、背景渲染器挂的单位
+                -- 共用一层——对齐 LastZ 原版"怪物/门统一挂在一个父节点下"的思路，不新建专属节点。
+                -- cfg.monsterBornIds 当前固定为空数组（见 StgLevelFromPve.BuildEmptyCfg 的说明），
+                -- 这里只打通调用链路，不会产生双重刷怪。
+                if view.logic ~= nil and view.logic.SetMonsterParent ~= nil then
+                    view.logic:SetMonsterParent(view.bgRenderer:GetUnitRoot())
+                end
             end
         end,
 

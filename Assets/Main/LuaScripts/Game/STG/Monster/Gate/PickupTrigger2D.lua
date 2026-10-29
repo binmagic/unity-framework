@@ -30,7 +30,9 @@ function PickupTrigger2D:GetGoName()
 end
 
 --- 覆写触发：直接发放奖励，不查效果表（对齐原版"道具型 trigger 不需要区间/阶梯判定"）
-function PickupTrigger2D:Trigger()
+--- @param hits userdata|nil 命中的 C# Collider2D 数组，0 基索引（本类不区分具体目标，仅占位对齐基类签名）
+--- @param cnt number|nil 命中数量
+function PickupTrigger2D:Trigger(hits, cnt)
     if self.hasTriggered then
         return
     end

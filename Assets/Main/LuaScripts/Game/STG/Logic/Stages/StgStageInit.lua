@@ -27,6 +27,15 @@ function StgStageInit:OnEnter(levelId)
     owner.wingmanCount = 0
     owner.gold = 0
 
+    -- 防御性清空：当前唯一调用方 UIPlaneBattleView 每次进关都 New 一个全新 StgBattleLogic，
+    -- 不会复用旧实例反复 StartLevel，但以防未来有调用方这么做，这里和 cfg 一样每次 Init 归零，
+    -- 避免沿用上一关的 MonsterManager2D（挂着上一关已销毁的父节点）
+    if owner.monsterManager ~= nil then
+        owner.monsterManager:Destroy()
+        owner.monsterManager = nil
+    end
+    owner.monsterParent = nil
+
     -- 立刻进 Load（首期没有异步资源预载，Init 只做状态归零）
     owner.fsm:Switch(Const.BattleStage.Load)
 end

@@ -43,8 +43,9 @@ function TriggerGate2D:GetSpritePath()
     return self.cfg and self.cfg.spritePath or nil
 end
 
---- 每帧检测门体范围内是否有目标（机体/子弹），有则触发一次效果并标记完成。
---- 触发方式对齐原版"机体飞越判定"的语义，但用 Physics2D 圆形检测代替 3D Physics.OverlapBoxNonAlloc。
+--- 每帧检测门体范围内是否有目标（机体/子弹），对齐 LastZ TriggerBase:OnUpdate 每帧调用
+--- colliderComponent:CollisionDetect() 的方式：用 Physics2D 圆形检测代替 3D
+--- Physics.OverlapBoxNonAlloc，拿到命中数组后交给 Trigger(hits, cnt) 判断，不在这里直接下结论。
 --- @param layerMask number 目标所在层，默认命中全部层
 function TriggerGate2D:CheckPass(layerMask)
     if self.hasTriggered or self.isDead then
@@ -52,14 +53,19 @@ function TriggerGate2D:CheckPass(layerMask)
     end
 
     local x, y = self:GetLocalPos()
-    local _, cnt = Collider2DUtil.OverlapCircle({ x = x, y = y }, self.colliderRadius, layerMask)
+    local hits, cnt = Collider2DUtil.OverlapCircle({ x = x, y = y }, self.colliderRadius, layerMask)
     if cnt > 0 then
-        self:Trigger()
+        self:Trigger(hits, cnt)
     end
 end
 
---- 直接触发（供外部按自己的碰撞判定方式调用，不强制走 CheckPass）
-function TriggerGate2D:Trigger()
+--- 触发效果，对齐 LastZ TriggerGate:Trigger(colliderComponentCnt, colliderComponentArray) 的签名。
+--- hits/cnt 对应 CheckPass 本帧查到的命中集合（0 基 C# 数组），不是通过 CheckPass 触发时为 nil/0，
+--- 外部可按自己的碰撞判定方式直接调用 Trigger() 而不传命中集合。
+--- Tier 1 一次性门不区分具体命中目标，碰到任何东西即触发并消失（对齐原版默认行为）。
+--- @param hits userdata|nil 命中的 C# Collider2D 数组，0 基索引
+--- @param cnt number|nil 命中数量
+function TriggerGate2D:Trigger(hits, cnt)
     if self.hasTriggered then
         return
     end

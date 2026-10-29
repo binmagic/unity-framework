@@ -60,7 +60,9 @@ function TargetBuffGate2D:TryUnlock(counter)
 end
 
 --- 覆写触发：未解锁时碰撞不产生任何效果（对齐原版锁定态不响应效果的语义）
-function TargetBuffGate2D:Trigger()
+--- @param hits userdata|nil 命中的 C# Collider2D 数组，0 基索引（本类不区分具体目标，仅占位对齐基类签名）
+--- @param cnt number|nil 命中数量
+function TargetBuffGate2D:Trigger(hits, cnt)
     if not self.isAlreadyActive then
         return
     end

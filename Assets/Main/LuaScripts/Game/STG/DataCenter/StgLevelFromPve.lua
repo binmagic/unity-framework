@@ -309,6 +309,13 @@ local function BuildEmptyCfg(levelId, levelName)
         trapById = {},
         gateTemplates = {},
         timeline = { duration = 60, events = {} },
+        -- MonsterManager2D（视野驱动刷怪，设计参考 LastZ MonsterManager，按视野距离决定创建/
+        -- 销毁而非 timeline 预排时刻）的出生点 id 列表，固定为空：level.farm_monster 的
+        -- 每个 bornId 已经在本文件下方被转换成 timeline 事件喂给旧体系（StgWaveSpawner/数字门），
+        -- 不能让同一个 bornId 再喂给 MonsterManager2D，否则会被两套系统重复刷怪。
+        -- 这里只是打通 StgBattleLogic→MonsterManager2D 的调用链路，真实数据哪些出生点该走
+        -- 新体系，需要先定好与旧体系的分工（哪些 born type/场景用视野驱动），不是本次任务范围。
+        monsterBornIds = {},
     }
 end
 
