@@ -24,7 +24,7 @@
 
 约定：
 
-- 列表字段用 `|` 分隔，不用 JSON（`barrel_monster.property` 除外）
+- 列表字段用 `|` 分隔，不用 JSON（`lw_monster.property` 除外）
 - 空单元格就是空
 - 读列名时会切掉 `#` 及后面的类型
 - Excel 打开表会生成 `~$*.xlsx` 锁文件；编辑器按共享读 + 写临时文件再替换，仍请先关 Excel
@@ -39,8 +39,7 @@
 | `aps_pve_level_old.xlsx` | 4449 关 | 读写 | `PVELevelOld` | 探险关卡主表 |
 | `lw_monster_born.xlsx` | 21556 | 读写 | `LW_Monster_Born` | 出生点（怪 / 桶 / 门） |
 | `stg_level_backgroup.xlsx` | 层行 | 读写 | `STGLevelBackground` | 背景层（视差 + 散布） |
-| `barrel_monster.xlsx` | 23004 | 只读 | 怪物模板 | 数值；编辑器只抽 `property[50006]` 当血量 |
-| `barrel_monster_base.xlsx` | 244 | 只读（速度） | 怪物外观 | `move_speed` 等 |
+| `lw_monster.xlsx` | 23004 | 只读 | `LW_Monster` | 怪物表，结构对齐 LastZ（一个 id 一行，无 baseId） |
 | `lw_trigger_item.xlsx` | 1043 | 不直接读写 | 触发道具 | 门/机关 `buff_item` 指向的效果 |
 | `aps_pve_level.xlsx` | 152 | 不用 | RPG 地图 | 没有 `farm_monster`，禁止当 STG 关卡表 |
 | `1001.json` | — | 调试 | 不读 | 仅编辑器/调试，正式进关不读 |
@@ -57,8 +56,7 @@ aps_pve_level_old.id                    关卡主键（如 1001）
   ├─ farm_monster        "|" → lw_monster_born.id
   │                         ├─ type            出生种类（见下）
   │                         ├─ coord           "x,y" 世界坐标（中线 x=36）
-  │                         ├─ monster         "metaId|weight" → barrel_monster.id
-  │                         │                    └─ baseId → barrel_monster_base.id
+  │                         ├─ monster         "metaId|weight" → lw_monster.id
   │                         ├─ buff_item       "itemId|weight" → lw_trigger_item.id
   │                         ├─ para / para2    门/桶参数
   │                         └─ （时间轴顺序 = farm_monster 顺序；秒数在关卡 event_times）
@@ -152,14 +150,15 @@ aps_pve_level_old.id                    关卡主键（如 1001）
 
 ---
 
-## `barrel_monster` / `barrel_monster_base`
+## `lw_monster`
 
-- `barrel_monster`：`id`, `baseId`, `property`（JSON）。血量键 `50006`
-- `barrel_monster_base`：`asset`, `move_speed`, 碰撞/AI 等。STG 速度 ≈ `max(80, move_speed × 40)`
-
-编辑器不写这两张表。
-
----
+结构与 LastZ `lw_monster` 一致（34 列，一个怪物 id 一行，不再有 barrel_monster/barrel_monster_base 的 baseId 拆分）。
+- 血量：`property[50006] × (1 + property[75050])`（LastZ MonsterObj）
+- 移速：`move_speed × lw_monster_born.para2`（para2 空按 1，LastZ CommonAIMonster），STG 像素速度再 ×40
+- `monster_type` 见 Const.MonsterType；`monster_ai` 0 默认 / 1 顶雷 / 2 电锯 / 3 推车 / 4 生化
+- `param`：盾牌僵尸护盾值、顶雷僵尸死亡子弹 id
+- 前 19752 行与 LastZ 原表逐行一致；其余 3252 行是 space 独有关卡用的怪，由旧 barrel_monster + barrel_monster_base 合并而来
+- 迁移脚本：`Tools/stg_monster_migration/migrate.js`
 
 ## 读写代码入口
 

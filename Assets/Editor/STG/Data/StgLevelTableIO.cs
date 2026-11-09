@@ -11,8 +11,7 @@ public static class StgLevelTableIO
 {
     const string LevelTableFile = "aps_pve_level_old.xlsx";
     const string BornTableFile = "lw_monster_born.xlsx";
-    const string MonsterTableFile = "barrel_monster.xlsx";
-    const string MonsterBaseTableFile = "barrel_monster_base.xlsx";
+    const string MonsterTableFile = "lw_monster.xlsx";
     const string BackgroundTableFile = "stg_level_backgroup.xlsx";
 
     static readonly Dictionary<string, int> BackgroundColumns = new Dictionary<string, int>
@@ -281,7 +280,7 @@ public static class StgLevelTableIO
                 }
                 string templateId = "w_" + bornId;
                 int hp = LookupMonsterHp(metaId);
-                float speed = LookupMonsterSpeed(metaId);
+                float speed = LookupMonsterSpeed(metaId, born.Para2);
                 model.enemyWaveTemplates.Add(new StgWaveTemplate
                 {
                     templateId = templateId,
@@ -981,35 +980,39 @@ public static class StgLevelTableIO
         return list;
     }
 
+    // 与 Lua StgLevelFromPve.GetMonsterHp 一致：property[50006] * (1 + property[75050])
     static int LookupMonsterHp(int metaId)
     {
         try
         {
             var monsters = StgLuaDatatableReader.Load(MonsterTableFile);
             string prop = monsters.GetString(metaId, "property");
-            int hp = StgLuaDatatableReader.ParseHpFromPropertyLiteral(prop);
-            if (hp > 0) return hp;
+            float hp = StgLuaDatatableReader.ParsePropertyStat(prop, 50006)
+                       * (1f + StgLuaDatatableReader.ParsePropertyStat(prop, 75050));
+            if (hp > 0) return Mathf.Max(1, Mathf.RoundToInt(hp));
         }
         catch (Exception e)
         {
-            Debug.LogWarning("#STG# 读 barrel_monster hp 失败 id=" + metaId + " " + e.Message);
+            Debug.LogWarning("#STG# 读 lw_monster hp 失败 id=" + metaId + " " + e.Message);
         }
         return StgTableConvertRules.DefaultHp;
     }
 
-    static float LookupMonsterSpeed(int metaId)
+    // 与 Lua StgLevelFromPve.GetMonsterSpeed 一致：move_speed * born.para2（空按 1）
+    static float LookupMonsterSpeed(int metaId, string bornPara2)
     {
         try
         {
             var monsters = StgLuaDatatableReader.Load(MonsterTableFile);
-            int baseId = monsters.GetInt(metaId, "baseId", metaId);
-            var bases = StgLuaDatatableReader.Load(MonsterBaseTableFile);
-            int speed = bases.GetInt(baseId, "move_speed");
+            float speed = monsters.GetFloat(metaId, "move_speed");
+            if (!float.TryParse(bornPara2, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
+                scale = 1f;
+            speed *= scale;
             if (speed > 0) return Mathf.Max(80f, speed * 40f);
         }
         catch (Exception e)
         {
-            Debug.LogWarning("#STG# 读 barrel_monster_base speed 失败 id=" + metaId + " " + e.Message);
+            Debug.LogWarning("#STG# 读 lw_monster speed 失败 id=" + metaId + " " + e.Message);
         }
         return StgTableConvertRules.DefaultSpeed;
     }

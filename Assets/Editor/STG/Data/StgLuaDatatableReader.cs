@@ -95,6 +95,16 @@ public static class StgLuaDatatableReader
         return Load(tableFileName);
     }
 
+    // property 单元格：xlsx 里是 {"50006":300}，导出的 lua 里是 {[50006]=300}，两种都认
+    public static float ParsePropertyStat(string literal, int statId)
+    {
+        if (string.IsNullOrEmpty(literal)) return 0f;
+        string id = statId.ToString(CultureInfo.InvariantCulture);
+        var m = Regex.Match(literal, @"(?:\[\s*" + id + @"\s*\]|""" + id + @""")\s*[:=]\s*(-?\d+(?:\.\d+)?(?:[eE]-?\d+)?)");
+        if (!m.Success) return 0f;
+        return float.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : 0f;
+    }
+
     public static int ParseHpFromPropertyLiteral(string literal)
     {
         if (string.IsNullOrEmpty(literal)) return 0;

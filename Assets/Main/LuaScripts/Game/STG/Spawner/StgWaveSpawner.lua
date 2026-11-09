@@ -205,18 +205,19 @@ end
 function StgWaveSpawner:BuildRequest(template, pos, index)
     local metaId = tonumber(template.enemyType) or 8001
     local hp = tonumber(template.hp) or 100
-    local speed = tonumber(template.entryPath.speed) or 200
+    local templateSpeed = tonumber(template.entryPath and template.entryPath.speed)
+    local speed = templateSpeed or 200
     local mgr = DataCenter.PveMonsterTemplateManager
     if mgr ~= nil then
         local monster = mgr:GetTemplate(metaId)
         if monster ~= nil then
+            -- 对齐 LastZ MonsterObj：property[50006] * (1 + property[75050])
             local prop = monster.property
             if type(prop) == "table" and tonumber(prop[50006]) ~= nil then
-                hp = tonumber(prop[50006])
-            elseif tonumber(monster.hp) ~= nil and tonumber(monster.hp) > 0 then
-                hp = tonumber(monster.hp)
+                hp = tonumber(prop[50006]) * (1 + (tonumber(prop[75050]) or 0))
             end
-            if tonumber(monster.move_speed) ~= nil and tonumber(monster.move_speed) > 0 then
+            -- 配表关的 entryPath.speed 已由 StgLevelFromPve 按 move_speed*born.para2 算好，这里不再覆盖
+            if templateSpeed == nil and tonumber(monster.move_speed) ~= nil and tonumber(monster.move_speed) > 0 then
                 speed = math.max(80, tonumber(monster.move_speed) * 40)
             end
         end

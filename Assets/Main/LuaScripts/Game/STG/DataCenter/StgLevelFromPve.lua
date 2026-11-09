@@ -11,7 +11,8 @@ local MonsterBornUtil = require "DataCenter.PveMonster.MonsterBornUtil"
 local MAP_CENTER_X = 36
 local MAP_HALF_W = 10
 local SPAWN_INTERVAL = 3
-local HP_STAT_ID = 50006
+local HP_STAT_ID = 50006          -- HeroEffectDefine.HealthPoint
+local HP_ADD_RATE_STAT_ID = 75050 -- HeroEffectDefine.HpAddRate
 local DEFAULT_HP = 100
 local DEFAULT_SPEED = 200
 local SPAWN_TOP_Y = 900
@@ -35,21 +36,19 @@ local function GetMonsterHp(metaId)
     if template == nil then
         return DEFAULT_HP
     end
+    -- 对齐 LastZ MonsterObj：property[50006] * (1 + property[75050])
     local prop = template.property
     if type(prop) == "table" then
-        local hp = tonumber(prop[HP_STAT_ID])
-        if hp ~= nil and hp > 0 then
+        local hp = (tonumber(prop[HP_STAT_ID]) or 0) * (1 + (tonumber(prop[HP_ADD_RATE_STAT_ID]) or 0))
+        if hp > 0 then
             return hp
         end
-    end
-    local hp = tonumber(template.hp)
-    if hp ~= nil and hp > 0 then
-        return hp
     end
     return DEFAULT_HP
 end
 
-local function GetMonsterSpeed(metaId)
+--- @param born table|nil 出生点；移速倍率 born.para2 对齐 LastZ CommonAIMonster:GetMoveSpeed
+local function GetMonsterSpeed(metaId, born)
     local mgr = DataCenter.PveMonsterTemplateManager
     if mgr == nil then
         return DEFAULT_SPEED
@@ -58,8 +57,8 @@ local function GetMonsterSpeed(metaId)
     if template == nil then
         return DEFAULT_SPEED
     end
-    local speed = tonumber(template.move_speed)
-    if speed ~= nil and speed > 0 then
+    local speed = (tonumber(template.move_speed) or 0) * ((born and tonumber(born.para2)) or 1)
+    if speed > 0 then
         -- barrel 是世界单位/秒，STG 用像素/秒；第一版只取正数并给下限
         return math.max(80, speed * 40)
     end
@@ -394,7 +393,7 @@ function StgLevelFromPve.Build(levelId)
                 goto continue
             end
             local templateId = "w_" .. tostring(bornId)
-            AddWave(cfg, templateId, metaId, GetMonsterHp(metaId), GetMonsterSpeed(metaId))
+            AddWave(cfg, templateId, metaId, GetMonsterHp(metaId), GetMonsterSpeed(metaId, born))
             table.insert(cfg.timeline.events, {
                 time = eventTime,
                 type = Const.TimelineEventType.SpawnEnemyWave,

@@ -32,9 +32,11 @@ local ViewDisBack = 30
 local ViewDisBackForGate = 5
 local CreateCountPerFrame = 10
 
-local HP_STAT_ID = 50006
+local HP_STAT_ID = 50006       -- HeroEffectDefine.HealthPoint
+local HP_ADD_RATE_STAT_ID = 75050 -- HeroEffectDefine.HpAddRate
 local DEFAULT_HP = 100
 local DEFAULT_SPEED = 200
+local SPEED_TO_PIXEL = 40      -- lw_monster.move_speed 是 3D 世界单位/秒，换算成 UnitLayer 像素/秒
 
 --- @param parentTransform userdata UI 父节点，所有怪物/门的 GameObject 都挂在它下面
 --- @param bornIdList number[] lw_monster_born 的 id 列表（对齐 aps_pve_level_old.farm_monster 解析结果）
@@ -172,7 +174,7 @@ function MonsterManager2D:_CreateFarmMonster(born)
         if metaId == nil then
             return nil
         end
-        return self:CreateMonster(born.x, born.y, metaId, born.id)
+        return self:CreateMonster(born.x, born.y, metaId, born.id, born)
 
     elseif bornType == BornType.BuffTrigger or bornType == BornType.ResTrigger then
         return self:_CreatePickup(born)
@@ -193,51 +195,42 @@ function MonsterManager2D:_CreateFarmMonster(born)
     return nil
 end
 
-local function GetMonsterHp(metaId)
-    local mgr = DataCenter.PveMonsterTemplateManager
-    local template = mgr ~= nil and mgr:GetTemplate(metaId) or nil
-    if template == nil then
+--- 对齐 LastZ MonsterObj：curBlood = property[50006] * (1 + property[75050])
+local function GetMonsterHp(meta)
+    local prop = meta.property
+    if type(prop) ~= "table" then
         return DEFAULT_HP
     end
-    local prop = template.property
-    if type(prop) == "table" then
-        local hp = tonumber(prop[HP_STAT_ID])
-        if hp ~= nil and hp > 0 then
-            return hp
-        end
-    end
-    local hp = tonumber(template.hp)
-    return (hp ~= nil and hp > 0) and hp or DEFAULT_HP
+    local base = tonumber(prop[HP_STAT_ID]) or 0
+    local hp = base * (1 + (tonumber(prop[HP_ADD_RATE_STAT_ID]) or 0))
+    return hp > 0 and hp or DEFAULT_HP
 end
 
-local function GetMonsterSpeed(metaId)
-    local mgr = DataCenter.PveMonsterTemplateManager
-    local template = mgr ~= nil and mgr:GetTemplate(metaId) or nil
-    if template == nil then
+--- 对齐 LastZ CommonAIMonster:GetMoveSpeed：move_speed * born.para2（para2 为空按 1）
+local function GetMonsterSpeed(meta, born)
+    local speed = (tonumber(meta.move_speed) or 0) * ((born and tonumber(born.para2)) or 1)
+    if speed <= 0.1 then
         return DEFAULT_SPEED
     end
-    local speed = tonumber(template.move_speed)
-    if speed ~= nil and speed > 0 then
-        return math.max(80, speed * 40)
-    end
-    return DEFAULT_SPEED
+    return speed * SPEED_TO_PIXEL
 end
 
 --- 按 monster_type 分发到具体 Impl/*2D 类（原样对齐 MonsterManager:CreateMonster）
 --- @param x number
 --- @param y number
---- @param metaId number barrel_monster id
+--- @param metaId number lw_monster id
 --- @param bornId number 出生点 id，供上层按需回查
+--- @param born table|nil MonsterBornUtil.GetBorn 的结果，移速倍率读 born.para2
 --- @return table|nil monster
-function MonsterManager2D:CreateMonster(x, y, metaId, bornId)
+function MonsterManager2D:CreateMonster(x, y, metaId, bornId, born)
     local meta = DataCenter.PveMonsterTemplateManager:GetTemplate(metaId)
     if meta == nil then
         Logger.LogError("#STG# MonsterManager2D CreateMonster 找不到 metaId=" .. tostring(metaId))
         return nil
     end
 
-    local hp = GetMonsterHp(metaId)
-    local speed = GetMonsterSpeed(metaId)
+    local hp = GetMonsterHp(meta)
+    local speed = GetMonsterSpeed(meta, born)
     local monster = nil
 
     -- Junk→ColliderMonster(2D)、Static→DecorateMonster(2D)，对齐 LastZ MonsterManager:CreateMonster
@@ -259,6 +252,10 @@ function MonsterManager2D:CreateMonster(x, y, metaId, bornId)
         local Bucket2D = require "Game.STG.Monster.Impl.Bucket2D"
         monster = Bucket2D.New(self.parentTransform, x, y, { hpMin = hp, hpMax = hp, dropId = meta.gold })
 
+    elseif meta.monster_type == MonsterType.BucketTyre then
+        local BucketTyre2D = require "Game.STG.Monster.Impl.BucketTyre2D"
+        monster = BucketTyre2D.New(self.parentTransform, x, y, { hpMin = hp, hpMax = hp, dropId = meta.gold })
+
     elseif meta.monster_type == MonsterType.BucketPercent then
         local BucketPercent2D = require "Game.STG.Monster.Impl.BucketPercent2D"
         monster = BucketPercent2D.New(self.parentTransform, x, y, {
@@ -277,10 +274,9 @@ function MonsterManager2D:CreateMonster(x, y, metaId, bornId)
         monster = RescueNpc2D.New(self.parentTransform, x, y, { targetY = y, speed = speed })
 
     elseif meta.monster_type == MonsterType.ShieldZombie then
-        -- barrel_monster_base 当前没有护盾值配表字段，shieldValue 暂传 0（无护盾，等同普通僵尸）
-        -- 待策划补充配表字段后在此处改为读取真实值，不要在没有数据来源的情况下编造字段名
+        -- 对齐 LastZ ShieldZombie：护盾值 = lw_monster.param
         local ShieldZombie2D = require "Game.STG.Monster.Impl.ShieldZombie2D"
-        monster = ShieldZombie2D.New(self.parentTransform, x, y, { hp = hp, speed = speed, shieldValue = 0 })
+        monster = ShieldZombie2D.New(self.parentTransform, x, y, { hp = hp, speed = speed, shieldValue = tonumber(meta.param) or 0 })
 
     elseif meta.monster_type == MonsterType.Normal
         or meta.monster_type == MonsterType.Boss
@@ -300,34 +296,51 @@ function MonsterManager2D:CreateMonster(x, y, metaId, bornId)
     return monster
 end
 
---- 按 monster_ai 分发到具体僵尸类（原样对齐 MonsterManager:GetMonsterClassByAIType，
---- 但 space 没有 CommonAIMonster 这种"同一个类换 AI 配置"的通用壳，现有子类各自是独立实现，
---- 所以这里直接按 monster_ai 数值映射到对应的 2D 类，找不到映射就报错而不是静默退化）
+--- 按 monster_ai 分发到具体僵尸类，数值对齐 LastZ/barrel Const.MonsterAIType：
+--- 0 默认、1 顶雷、2 电锯（LastZ 原有），3 推车、4 生化（barrel 扩展，lw_monster 里 space 独有的怪在用）。
+--- 默认 AI 对应 LastZ CommonAIMonster，这里用 Zombie2DBase 承接。
+--- PoliceOfficeBigBoss 在 LastZ 不是 AI 类型，而是 barrel_police_boss_run.k4 指定的怪物 id。
 local MonsterAIType = {
-    SawZombie          = 1,
-    BombTopZombie      = 2,
-    PushCarZombie      = 3,
-    PoliceOfficeBigBoss = 4,
-    BioZombie          = 5,
+    Default       = 0,
+    BombTopZombie = 1,
+    SawZombie     = 2,
+    PushCarZombie = 3,
+    BioZombie     = 4,
 }
 MonsterManager2D.MonsterAIType = MonsterAIType
 
-function MonsterManager2D:_CreateZombie(x, y, hp, speed, meta)
-    local cfg = { hp = hp, speed = speed, attackRange = meta.alert_range or 40, attackCooldownSec = (meta.attack_interval or 1000) / 1000 }
+local function GetPoliceBigBossId()
+    if LuaEntry == nil or LuaEntry.DataConfig == nil then
+        return nil
+    end
+    return LuaEntry.DataConfig:TryGetNum("barrel_police_boss_run", "k4")
+end
 
-    if meta.monster_ai == MonsterAIType.SawZombie then
-        local SawZombie2D = require "Game.STG.Monster.Impl.SawZombie2D"
-        return SawZombie2D.New(self.parentTransform, x, y, cfg)
-    elseif meta.monster_ai == MonsterAIType.BombTopZombie then
-        local BombTopZombie2D = require "Game.STG.Monster.Impl.BombTopZombie2D"
-        return BombTopZombie2D.New(self.parentTransform, x, y, cfg)
-    elseif meta.monster_ai == MonsterAIType.PushCarZombie then
-        local PushCarZombie2D = require "Game.STG.Monster.Impl.PushCarZombie2D"
-        return PushCarZombie2D.New(self.parentTransform, x, y, cfg)
-    elseif meta.monster_ai == MonsterAIType.PoliceOfficeBigBoss then
+function MonsterManager2D:_CreateZombie(x, y, hp, speed, meta)
+    local cfg = { hp = hp, speed = speed, attackRange = meta.alert_range or 40, attackCooldownSec = 1, spritePath = meta.icon }
+
+    if self.policeBigBossId == nil then
+        self.policeBigBossId = GetPoliceBigBossId() or false
+    end
+    if self.policeBigBossId and meta.id == self.policeBigBossId then
         local PoliceOfficeBigBoss2D = require "Game.STG.Monster.Impl.PoliceOfficeBigBoss2D"
         return PoliceOfficeBigBoss2D.New(self.parentTransform, x, y, cfg)
-    elseif meta.monster_ai == MonsterAIType.BioZombie then
+    end
+
+    local ai = tonumber(meta.monster_ai) or MonsterAIType.Default
+    if ai == MonsterAIType.Default then
+        local Zombie2DBase = require "Game.STG.Monster.Zombie2DBase"
+        return Zombie2DBase.New(self.parentTransform, x, y, cfg)
+    elseif ai == MonsterAIType.SawZombie then
+        local SawZombie2D = require "Game.STG.Monster.Impl.SawZombie2D"
+        return SawZombie2D.New(self.parentTransform, x, y, cfg)
+    elseif ai == MonsterAIType.BombTopZombie then
+        local BombTopZombie2D = require "Game.STG.Monster.Impl.BombTopZombie2D"
+        return BombTopZombie2D.New(self.parentTransform, x, y, cfg)
+    elseif ai == MonsterAIType.PushCarZombie then
+        local PushCarZombie2D = require "Game.STG.Monster.Impl.PushCarZombie2D"
+        return PushCarZombie2D.New(self.parentTransform, x, y, cfg)
+    elseif ai == MonsterAIType.BioZombie then
         local BioZombie2D = require "Game.STG.Monster.Impl.BioZombie2D"
         return BioZombie2D.New(self.parentTransform, x, y, cfg)
     end

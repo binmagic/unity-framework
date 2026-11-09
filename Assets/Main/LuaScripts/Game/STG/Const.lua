@@ -80,7 +80,7 @@ Const.MonsterBornType = {
     UpgradeableDuetGate = 112,
 }
 
---- barrel_monster_base.monster_type，数值对齐 LastZ Const.MonsterType
+--- lw_monster.monster_type，数值对齐 LastZ Const.MonsterType（BucketTyre 为 barrel 扩展）
 --- STG 第一版只表现 Normal/Bucket/门类，其余跳过
 Const.MonsterType = {
     Normal          = 0,
@@ -97,6 +97,7 @@ Const.MonsterType = {
     RescueGirl      = 106,
     ShieldZombie    = 107,
     Static          = 109,
+    BucketTyre      = 120,
 }
 
 --- 战斗阶段
