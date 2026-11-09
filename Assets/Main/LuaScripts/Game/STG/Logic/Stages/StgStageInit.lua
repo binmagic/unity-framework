@@ -24,7 +24,10 @@ function StgStageInit:OnEnter(levelId)
     owner.cfg = nil
     owner.result = Const.BattleResult.None
     owner.elapsed = 0
+    owner.activeBossCount = 0
+    owner.timelineFinished = false
     owner.wingmanCount = 0
+    owner.weaponLevel = 0
     owner.gold = 0
 
     -- 防御性清空：当前唯一调用方 UIPlaneBattleView 每次进关都 New 一个全新 StgBattleLogic，

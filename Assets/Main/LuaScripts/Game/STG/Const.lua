@@ -49,6 +49,8 @@ Const.TriggerType = {
     RemoveWingman  = 20,  -- para = 数量
     AddGold        = 30,  -- para = 数量
     MultiplyWingman= 40,  -- para = 倍率
+    UpgradeWeapon  = 50,  -- para = 档数
+    RepairHull     = 60,  -- para = 护盾层数
 }
 
 --- lw_trigger_item.type，数值对齐 LastZ TriggerEnum.EventType

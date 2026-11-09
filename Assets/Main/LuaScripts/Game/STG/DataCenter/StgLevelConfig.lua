@@ -69,6 +69,16 @@ local function ParseBasicScroll(j)
     }
 end
 
+local function ParsePlayerRules(j)
+    return {
+        -- nil 表示旧配置回退，0 表示明确不生成普通僚机。
+        initialWingman = type(j) == "table" and j.initialWingman ~= nil
+            and math.min(24, math.max(0, math.floor(Num(j, "initialWingman", 0)))) or nil,
+        heroArmorMultiplier = math.max(0.01, Num(j, "heroArmorMultiplier", 1)),
+        heroSkillCooldownMultiplier = math.max(0.01, Num(j, "heroSkillCooldownMultiplier", 1)),
+    }
+end
+
 local function ParseScatterRules(arr)
     local list = {}
     for _, r in ipairs(arr or {}) do
@@ -421,6 +431,8 @@ function StgLevelConfig.Load(levelId)
         return nil
     end
 
+    -- 配表关没有 JSON 的 playerRules，取默认值（僚机走旧规则，英雄倍率 1）
+    cfg.playerRules = cfg.playerRules or ParsePlayerRules(nil)
     cache[cacheKey] = cfg
     Logger.Log('#STG# 加载关卡(表) levelId=' .. cacheKey .. ' name=' .. cfg.levelName
         .. ' waves=' .. #cfg.waveTemplates .. ' traps=' .. #cfg.trapConfigs

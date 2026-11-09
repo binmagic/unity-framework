@@ -1,23 +1,23 @@
 ---
 --- barrel monsterId → 2D 贴图
---- 不使用 barrel_monster_base.asset（3D prefab 路径）
+--- 不使用 lw_monster.asset（3D prefab 路径）；贴图与尺寸和 PlaneUnit.UNIT_META 一致
 ---@class Game.STG.DataCenter.StgMonsterSpriteMap
 local StgMonsterSpriteMap = {}
 
 local Const = require "Game.STG.Const"
 
-local RES_DIR = "Assets/Main/Sprites/PlaneBattle/"
+local RES_DIR = "Assets/Main/Sprites/STG/Aircraft/"
 
 local SPRITE = {
-    enemy1 = "PlaneBattle_enemy1",
-    enemy2 = "PlaneBattle_enemy2",
-    boss   = "PlaneBattle_boss",
+    enemy1 = "enemy_scout",
+    enemy2 = "enemy_interceptor",
+    boss   = "boss",
 }
 
 local SIZE = {
-    enemy1 = { w = 85,  h = 29 },
-    enemy2 = { w = 60,  h = 121 },
-    boss   = { w = 180, h = 134 },
+    enemy1 = { w = 65,  h = 70 },
+    enemy2 = { w = 90,  h = 77 },
+    boss   = { w = 180, h = 155 },
 }
 
 --- @return string key  enemy1 | enemy2 | boss
