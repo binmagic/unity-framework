@@ -9,14 +9,15 @@ using UiScrollView = UnityEngine.UIElements.ScrollView;
 // ③ 时间轴编辑器（路径A：纯 UIElements，不依赖 GraphView，见关卡编辑器设计文档第一节/第五节）
 //
 // 已实现：轨道分组渲染、事件块按时间定位、拖拽改时间(0.5s吸附)、点击单选(详情编辑)、
-// 框选多选(仅用于批量删除)、右键菜单(删除/复制/新增)、滚轮缩放、播放头点击定位、
+// 框选多选、Shift+点击多选同类事件(右键按类型批量操作，见 TimelineEditorPanel.Selection.cs)、
+// 右键菜单(删除/复制/新增)、滚轮缩放、播放头点击定位、
 // 播放预览(接入 StgPreviewRuntime，见设计文档第四节《预览运行时设计》，Scene 视图实际生成/演出关卡内容)。
 //
 // 已知简化(相对设计文档的降级点，供后续迭代)：
 // - 事件块宽度按类型粗略估算(show_banner/pause_enemy_spawn 用 duration 字段，其余固定1秒宽)，不做像素级精确对齐
 // - 右键"跳转模板编辑"简化为拷贝ID到剪贴板+提示，未做跨面板自动选中(需要各面板暴露选中API，超出本轮范围)
 // - 空格+拖动平移未实现，用滚动条/触控板横向滚动代替(ScrollView 自带)
-public class TimelineEditorPanel : IStgPanel
+public partial class TimelineEditorPanel : IStgPanel
 {
     public string TabTitle => "③ 时间轴编辑器";
     public VisualElement Root { get; }
@@ -1056,25 +1057,38 @@ public class TimelineEditorPanel : IStgPanel
         if (evt.button != 0) return;
         evt.StopPropagation();
 
-        if (!evt.shiftKey)
+        // Shift+点击：只增减同类事件，不拖拽（见 TimelineEditorPanel.Selection.cs）
+        if (evt.shiftKey)
         {
-            m_MultiSelected.Clear();
+            ToggleSameTypeSelection(e);
+            return;
         }
-        m_SingleSelected = e;
-        RefreshAllBlockSelectionVisuals();
-        RebuildInspector();
+
+        // 点在已多选的块上：保持选择，拖动时整组一起移；没拖动松手才收成单选
+        bool keepGroup = m_MultiSelected.Count > 1 && m_MultiSelected.Contains(e);
+        if (!keepGroup)
+            SelectOnly(e);
+
+        var group = keepGroup ? m_MultiSelected.ToList() : new List<StgTimelineEvent> { e };
+        var startTimes = group.ToDictionary(g => g, g => g.time);
+        var blocks = FindBlocks(group);
+        float minStart = startTimes.Values.Min();
+        bool moved = false;
 
         block.CapturePointer(evt.pointerId);
         float startMouseX = evt.position.x;
-        float startTime = e.time;
 
         void OnMove(PointerMoveEvent moveEvt)
         {
             float deltaSeconds = (moveEvt.position.x - startMouseX) / m_PixelsPerSecond;
-            float newTime = Mathf.Max(0f, startTime + deltaSeconds);
-            newTime = Mathf.Round(newTime / SnapSeconds) * SnapSeconds;
-            e.time = newTime;
-            block.style.left = e.time * m_PixelsPerSecond;
+            deltaSeconds = Mathf.Round(deltaSeconds / SnapSeconds) * SnapSeconds;
+            deltaSeconds = Mathf.Max(-minStart, deltaSeconds); // 整组最早的事件不早于 0 秒
+            if (Mathf.Abs(deltaSeconds) > 0.0001f) moved = true;
+            foreach (var g in group)
+            {
+                g.time = Mathf.Max(0f, startTimes[g] + deltaSeconds);
+                if (blocks.TryGetValue(g, out var b)) b.style.left = g.time * m_PixelsPerSecond;
+            }
         }
 
         void OnUp(PointerUpEvent upEvt)
@@ -1082,6 +1096,11 @@ public class TimelineEditorPanel : IStgPanel
             block.ReleasePointer(upEvt.pointerId);
             block.UnregisterCallback<PointerMoveEvent>(OnMove);
             block.UnregisterCallback<PointerUpEvent>(OnUp);
+            if (!moved)
+            {
+                if (keepGroup) SelectOnly(e);
+                return;
+            }
             m_Context.MarkDirty();
             SortEventsByTime();
             RebuildTimeline();
@@ -1179,6 +1198,13 @@ public class TimelineEditorPanel : IStgPanel
 
     void BuildBlockContextMenu(ContextualMenuPopulateEvent evt, StgTimelineEvent e)
     {
+        // 右键的块在多选里：按选中事件的类型出批量菜单（TimelineEditorPanel.Selection.cs）
+        if (m_MultiSelected.Count > 1 && m_MultiSelected.Contains(e))
+        {
+            BuildMultiSelectionContextMenu(evt);
+            return;
+        }
+
         evt.menu.AppendAction("删除", _ =>
         {
             m_Context.Model.timeline.events.Remove(e);
@@ -1288,7 +1314,13 @@ public class TimelineEditorPanel : IStgPanel
             });
         }
 
-        if (m_MultiSelected.Count > 0)
+        // 空白处右键也能操作已有的多选（与在选中块上右键的菜单一致）
+        if (m_MultiSelected.Count > 1)
+        {
+            evt.menu.AppendSeparator();
+            BuildMultiSelectionContextMenu(evt);
+        }
+        else if (m_MultiSelected.Count > 0)
         {
             evt.menu.AppendSeparator();
             evt.menu.AppendAction($"删除选中的 {m_MultiSelected.Count} 个事件", _ => DeleteSelected());
@@ -1317,13 +1349,13 @@ public class TimelineEditorPanel : IStgPanel
 
         if (m_MultiSelected.Count > 1)
         {
-            m_InspectorHost.Add(StgUiUtil.HintLabel($"已框选 {m_MultiSelected.Count} 个事件，右键可批量删除。单选一个事件可编辑详情。"));
+            m_InspectorHost.Add(BuildMultiSelectionSummary());
             return;
         }
 
         if (m_SingleSelected == null)
         {
-            m_InspectorHost.Add(StgUiUtil.HintLabel("点击一个事件块以编辑详情；在空白轨道区域右键可新增事件；滚轮缩放，拖拽事件块可改变触发时间(0.5s吸附)。"));
+            m_InspectorHost.Add(StgUiUtil.HintLabel("点击一个事件块以编辑详情；Shift+点击多选同类事件，右键批量修改；在空白轨道区域右键可新增事件；滚轮缩放，拖拽事件块可改变触发时间(0.5s吸附)。"));
             return;
         }
 
