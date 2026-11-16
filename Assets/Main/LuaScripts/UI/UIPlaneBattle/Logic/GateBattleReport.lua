@@ -20,7 +20,7 @@ function Report.Snapshot(state)
     return {reinforcements=state.wingmanCount or 0, weapon=state.weaponLevel or 0, weaponMode=state.weaponMode or "spread", routeChoice=state.routeChoice or "balanced",
         repair=armor, gold=state.gold or 0, haste=state.hasteRemaining or 0, freeze=state.freezeRemaining or 0}
 end
-local names = {eff_route_mass="编队翻倍路线", eff_route_pierce="穿透路线", eff_pierce="穿透弹", eff_homing="追踪弹", eff_haste="速射", eff_freeze="冻结", eff_weapon="武器升级", eff_repair="装甲修复",
+local names = {eff_route_mass="编队翻倍路线", eff_route_pierce="穿透路线", eff_route_homing="追踪路线", eff_pierce="穿透弹", eff_homing="追踪弹", eff_haste="速射", eff_freeze="冻结", eff_weapon="武器升级", eff_repair="装甲修复",
     eff_plus1="僚机增援",eff_plus2="僚机增援",eff_plus5="僚机增援",eff_double="编队翻倍",
     eff_minus1="僚机减少",eff_minus2="僚机减少",["20001"]="僚机增援",["20002"]="僚机增援",
     ["20003"]="僚机减少",["20004"]="金币补给",["20005"]="金币补给"}

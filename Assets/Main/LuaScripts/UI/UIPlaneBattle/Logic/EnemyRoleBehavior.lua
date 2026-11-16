@@ -11,6 +11,8 @@ function Role.Config(config)
     if role ~= "swarm" and role ~= "armored" and role ~= "charger" then role = "standard" end
     return {
         role = role,
+        attackPattern = (config.attackPattern == "aimed_shot" or config.attackPattern == "gap_shot" or config.attackPattern == "sweep_shot")
+            and config.attackPattern or "spread_shot",
         shotCount = math.floor(number(config.shotCount, 1, 1, 7)),
         spreadAngle = number(config.spreadAngle, 0, 0, 90),
         warningDuration = number(config.warningDuration, .75, .3, 2),

@@ -4,6 +4,7 @@ local HeroCombatState = BaseClass("HeroCombatState")
 function HeroCombatState:__init(team)
     self.members,self.byId={},{}
     self.hasteRemaining=0
+    self.cooldownMultiplier=1
     for _,hero in ipairs(team.members) do
         local state={hero=hero,hp=hero.hullMax,maxHp=hero.hullMax,dead=false,
             invincible=0,shield=0,shieldRemaining=0,cooldown=math.min(3,hero.activeCooldown),casts=0}
@@ -69,10 +70,28 @@ function HeroCombatState:ChargeSlot(slot, percent)
     return seconds, count
 end
 
+function HeroCombatState:GetActiveCooldown(state)
+    if state == nil or state.hero == nil then return 1 end
+    return math.max(0.1, (state.hero.activeCooldown or 1) * (self.cooldownMultiplier or 1))
+end
+
+function HeroCombatState:SetCooldownMultiplier(multiplier)
+    local before = self.cooldownMultiplier or 1
+    self.cooldownMultiplier = math.max(0.45, math.min(1, tonumber(multiplier) or 1))
+    for _, s in ipairs(self.members) do
+        if not s.dead and s.cooldown > 0 then
+            local oldMax = math.max(0.1, (s.hero.activeCooldown or 1) * before)
+            local newMax = self:GetActiveCooldown(s)
+            s.cooldown = math.min(newMax, s.cooldown * newMax / oldMax)
+        end
+    end
+    return before ~= self.cooldownMultiplier
+end
+
 function HeroCombatState:CommitCast(heroId)
     if not self:CanCast(heroId) then return false end
     local s=self.byId[heroId]
-    s.cooldown,s.casts=s.hero.activeCooldown,s.casts+1
+    s.cooldown,s.casts=self:GetActiveCooldown(s),s.casts+1
     return true
 end
 
@@ -90,7 +109,7 @@ function HeroCombatState:GetFireRate()
 end
 
 function HeroCombatState:__delete()
-    self.members,self.byId,self.hasteRemaining=nil,nil,nil
+    self.members,self.byId,self.hasteRemaining,self.cooldownMultiplier=nil,nil,nil,nil
 end
 
 return HeroCombatState

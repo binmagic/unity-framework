@@ -32,6 +32,7 @@ function StgStageInit:OnEnter(levelId)
     owner.routeChoice = "balanced"
     owner.gold = 0
     owner.timedBuffs = {}
+    owner.combatUpgrades = { primary = 1, secondary = 1, heroSkillCooldown = 1 }
     owner.pendingGateChoices = nil
 
     -- 立刻进 Load（首期没有异步资源预载，Init 只做状态归零）

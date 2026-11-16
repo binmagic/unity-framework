@@ -16,6 +16,9 @@ TriggerEnum.Type = {
     FreezeEnemy     = 80,
     SetWeaponMode   = 90,
     SetRouteChoice  = 100,
+    UpgradePrimary  = 110, -- 本局主炮伤害/射速强化
+    UpgradeSecondary= 120, -- 本局副武器伤害/穿透强化
+    UpgradeHeroSkill= 130, -- 本局英雄技能冷却强化
 }
 
 --- 效果表：effectId -> { type, para, text, icon }
@@ -36,8 +39,12 @@ TriggerEnum.EffectTable = {
     ["eff_freeze"] = { type = TriggerEnum.Type.FreezeEnemy,      para = 3,  text = "冻结敌机", icon = "freeze" },
     ["eff_pierce"] = { type = TriggerEnum.Type.SetWeaponMode, para = "pierce", text = "穿透弹" },
     ["eff_homing"] = { type = TriggerEnum.Type.SetWeaponMode, para = "homing", text = "追踪弹" },
+    ["eff_primary_boost"] = { type = TriggerEnum.Type.UpgradePrimary, para = 1.2, text = "主炮强化", icon = "primary" },
+    ["eff_secondary_boost"] = { type = TriggerEnum.Type.UpgradeSecondary, para = 1.25, text = "副武器强化", icon = "secondary" },
+    ["eff_skill_boost"] = { type = TriggerEnum.Type.UpgradeHeroSkill, para = 0.8, text = "英雄技能强化", icon = "skill" },
     ["eff_route_mass"] = { type = TriggerEnum.Type.SetRouteChoice, para = "mass", text = "编队翻倍路线" },
     ["eff_route_pierce"] = { type = TriggerEnum.Type.SetRouteChoice, para = "pierce", text = "穿透路线" },
+    ["eff_route_homing"] = { type = TriggerEnum.Type.SetRouteChoice, para = "homing", text = "追踪路线" },
 
     -- 旧 PlaneTrigger_Config 兼容（20001~20005），数值对齐原表
     ["20001"] = { type = TriggerEnum.Type.AddWingman, para = 2, text = "+2" },
@@ -84,6 +91,12 @@ function TriggerEnum.Execute(effectId, callbacks)
         callbacks.SetWeaponMode(p)
     elseif t == TriggerEnum.Type.SetRouteChoice and callbacks.SetRouteChoice then
         callbacks.SetRouteChoice(p)
+    elseif t == TriggerEnum.Type.UpgradePrimary and callbacks.UpgradePrimary then
+        callbacks.UpgradePrimary(p)
+    elseif t == TriggerEnum.Type.UpgradeSecondary and callbacks.UpgradeSecondary then
+        callbacks.UpgradeSecondary(p)
+    elseif t == TriggerEnum.Type.UpgradeHeroSkill and callbacks.UpgradeHeroSkill then
+        callbacks.UpgradeHeroSkill(p)
     else
         Logger.LogError('#STG# 触发效果未处理 type=' .. tostring(t) .. ' effectId=' .. tostring(effectId))
         return false

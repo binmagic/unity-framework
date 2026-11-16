@@ -19,7 +19,7 @@ function Preview.Build(meta, state)
         if after <= before then unavailable("已满级"); r.detail = "当前已是最高三级\n请选择其他补给" end
     elseif t == T.SetRouteChoice then
         local labels = { mass = "编队翻倍路线", pierce = "穿透路线", homing = "追踪路线" }
-        r.title, r.value, r.icon = "路线构筑", labels[p] or tostring(p), "HeroUI_stat_troop.png"
+        r.title, r.value, r.icon = "路线构筑", labels[p] or tostring(p), p == "mass" and "HeroUI_stat_troop.png" or (p == "pierce" and "HeroUI_skill_cannon.png" or "HeroUI_skill_missile.png")
         r.detail = p == "mass" and "僚机数量翻倍\n后续出现密集集群" or (p == "pierce" and "切换穿透弹\n后续出现重装纵列敌群" or "切换追踪弹\n后续出现高速机动敌群")
         r.receipt = "路线锁定：" .. (labels[p] or tostring(p))
         if state.routeChoice == p then unavailable("已锁定") end
@@ -28,6 +28,18 @@ function Preview.Build(meta, state)
         r.detail = p == "pierce" and "直线穿过最多3个目标\n适合纵列与密集敌群" or "弹道追踪前方敌机\n适合侧翼与机动目标"
         r.receipt = "主炮与僚机切换为" .. meta.text
         if state.weaponMode == p then unavailable("已装备") end
+    elseif t == T.UpgradePrimary or t == T.UpgradeSecondary or t == T.UpgradeHeroSkill then
+        local key = t == T.UpgradePrimary and "primaryMultiplier"
+            or (t == T.UpgradeSecondary and "secondaryMultiplier" or "heroSkillCooldownMultiplier")
+        local before = state[key] or 1
+        local after = t == T.UpgradeHeroSkill and math.max(.45, before * math.min(1, p))
+            or math.min(2, before * math.max(1, p))
+        local title = t == T.UpgradePrimary and "主炮强化" or (t == T.UpgradeSecondary and "副武器强化" or "英雄技能强化")
+        r.title, r.value, r.icon = title, string.format("%.0f%% → %.0f%%", before * 100, after * 100),
+            t == T.UpgradePrimary and "HeroUI_skill_cannon.png" or (t == T.UpgradeSecondary and "HeroUI_skill_missile.png" or "HeroUI_skill_burst.png")
+        r.detail = t == T.UpgradeHeroSkill and "本局英雄技能冷却缩短\n不改变养成数据" or (t == T.UpgradePrimary and "本局主炮伤害与射速提高\n不改变养成数据" or "本局导弹与激光伤害提高\n不改变养成数据")
+        r.receipt = string.format("%s %.0f%%", title, after * 100)
+        if after <= before + 0.001 then unavailable("已达本局上限") end
     elseif t == T.RepairHull then
         local hp, total, restored, affected = 0, 0, 0, 0
         for _, member in ipairs(state.members or {}) do

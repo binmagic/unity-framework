@@ -10,6 +10,7 @@ local FlightVisual = require "UI.UIPlaneBattle.Component.FlightVisual"
 local EnemyRole = require "UI.UIPlaneBattle.Logic.EnemyRoleBehavior"
 local RolePresentation = require "UI.UIPlaneBattle.Logic.EnemyRolePresentation"
 local RoleVisual = require "UI.UIPlaneBattle.Component.EnemyRoleVisual"
+local BossPresentation = require "UI.UIPlaneBattle.Logic.BossPresentation"
 
 local GameObject    = CS.UnityEngine.GameObject
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
@@ -92,6 +93,7 @@ function PlaneUnit:ConfigureBehavior(config, canvasHeight)
     self.enemyRole, self.canvasHeight = cfg.role, canvasHeight
     self.shotCount, self.spreadAngle = cfg.shotCount, cfg.spreadAngle
     self.warningDuration = cfg.warningDuration
+    self.attackPattern = cfg.attackPattern
     if cfg.role == "armored" then self.fireTimer = math.max(0, self.fireInterval - cfg.warningDuration) end
     self.baseColor = Color(1,1,1,1)
     self.img.color = self.baseColor
@@ -106,13 +108,22 @@ function PlaneUnit:ConfigureBehavior(config, canvasHeight)
 end
 
 -- Lines are owned by this aircraft, so concurrent heavy enemies never alter Boss warnings.
-function PlaneUnit:ShowAttackWarning(count, spread, length, progress, charge)
+function PlaneUnit:ShowAttackWarning(count, spread, length, progress, charge, bullets)
+    if not self.warningRoot then
+        local root=GameObject("EnemyWarnings",RectTransform)
+        root.transform:SetParent(self.go.transform.parent:Find("AttackWarnings") or self.go.transform.parent,false)
+        local rt=root:GetComponent(RectTransform)
+        rt.anchorMin,rt.anchorMax=Vector2(.5,0),Vector2(.5,0)
+        self.warningRoot,self.warningRt=root,rt
+    end
+    local x,y=self:GetLocalPos()
+    self.warningRt.anchoredPosition=Vector2(x,y)
     self.warningLines = self.warningLines or {}
     for i = 1, count do
         local line = self.warningLines[i]
         if not line then
             local go = GameObject("EnemyAttackWarning" .. i, RectTransform)
-            go.transform:SetParent(self.go.transform, false)
+            go.transform:SetParent(self.warningRoot.transform, false)
             local rt = go:GetComponent(RectTransform)
             rt.pivot = Vector2(.5, 1)
             local img = go:AddComponent(Image)
@@ -122,8 +133,15 @@ function PlaneUnit:ShowAttackWarning(count, spread, length, progress, charge)
         end
         local ratio = count == 1 and 0 or ((i - 1) / (count - 1) - .5)
         local angle = ratio * spread
+        local b = bullets and bullets[i]
+        local x, y = self:GetLocalPos()
         line.rt.anchoredPosition = Vector2(0, charge and -self.rt.sizeDelta.y * .5 or -28)
         line.rt.sizeDelta = Vector2(charge and self.collideRadius * 2 or 3, math.max(1, length) / math.cos(angle * math.pi / 180))
+        if b then
+            angle = b.angle
+            line.rt.anchoredPosition = Vector2(b.x - x, b.y - y)
+            line.rt.sizeDelta = Vector2(3, b.length)
+        end
         line.rt.localRotation = CS.UnityEngine.Quaternion.Euler(0, 0, angle)
         line.img.color = charge and Color(1, .22, .12, .025 + .035 * progress) or Color(1, .65, .18, .25 + .28 * progress)
         line.go:SetActive(true)
@@ -142,7 +160,7 @@ function PlaneUnit:_ShowChargeLane(length,progress)
         self.laneParts={}
         for i=1,14 do
             local go=GameObject("ChargeLanePart"..i,RectTransform)
-            go.transform:SetParent(self.go.transform,false)
+            go.transform:SetParent(self.warningRoot.transform,false)
             local rt=go:GetComponent(RectTransform)
             local img=go:AddComponent(Image);img.raycastTarget=false
             self.laneParts[i]={go=go,rt=rt,img=img}
@@ -174,11 +192,154 @@ function PlaneUnit:UpdateRoleVisual(dt)
     self.roleVisual:Update(dt,phase,progress)
 end
 
+function PlaneUnit:SetBossPhase(phaseId)
+    if self.kind ~= "boss" then return end
+    self.bossTheme = BossPresentation.Get(phaseId)
+    self.baseColor = BossPresentation.Color(self.bossTheme.body)
+    if self.img and self.hitFlashTime <= 0 and not self.wasFrozen then self.img.color = self.baseColor end
+end
+
+-- Small engine lights keep the phase readable between attacks. The large rings
+-- appear only during a cinematic or while the real damage-absorbing shield exists.
+function PlaneUnit:_UpdateBossAura(dt)
+    if not self.bossParts then
+        self.bossParts = {}
+        for i, name in ipairs({"EnergyRing", "ShieldShell", "LeftEngine", "RightEngine"}) do
+            local go = GameObject("Boss" .. name, RectTransform)
+            go.transform:SetParent(self.go.transform, false)
+            local rt = go:GetComponent(RectTransform)
+            local img = go:AddComponent(Image)
+            img.raycastTarget = false
+            img:LoadSprite("Assets/Main/Sprites/STG/CombatFx/" .. (i == 1 and "pulse_ring.png" or (i == 2 and "shield_hit.png" or "impact.png")))
+            self.bossParts[i] = {go = go, rt = rt, img = img}
+        end
+    end
+    self.bossVisualTime = (self.bossVisualTime or 0) + dt
+    local theme = self.bossTheme
+    local transition = self.phaseTransition
+    local p = transition and math.min(1, transition.age / transition.duration) or (self.entryProgress or 0)
+    local charge = transition and math.min(1, p / .55) or p
+    local energy, shield = self.bossParts[1], self.bossParts[2]
+    energy.go:SetActive(self.entryActive == true or transition ~= nil)
+    local size = transition and p >= .55 and (180 + (p - .55) / .45 * 150) or (300 - charge * 120)
+    energy.rt.sizeDelta = Vector2(size, size)
+    energy.img.color = BossPresentation.Color(theme.accent, transition and p >= .55 and (1 - p) * .8 or .12 + charge * .28)
+    local shieldRatio = math.max(0, math.min(1, (self.rageShield or 0) / math.max(1, self.rageShieldMax or 1)))
+    shield.go:SetActive(shieldRatio > 0)
+    local pulse = math.sin(self.bossVisualTime * 5)
+    shield.rt.sizeDelta = Vector2(238 + pulse * 3, 218 + pulse * 3)
+    shield.img.color = BossPresentation.Color(BossPresentation.Shield, .12 + shieldRatio * .12 + pulse * .025)
+    for i = 3, 4 do
+        local part = self.bossParts[i]
+        part.rt.anchoredPosition = Vector2(i == 3 and -56 or 56, 5)
+        part.rt.sizeDelta = Vector2(17 + charge * 7, 25 + charge * 7)
+        part.img.color = BossPresentation.Color(theme.accent, .45 + math.sin(self.bossVisualTime * 4) * .08)
+    end
+end
+
+-- A fixed set of small child particles follows the actual hull. No pooled world
+-- explosions, real-time timers, or per-frame allocations are needed.
+function PlaneUnit:_UpdateBossDamageVisual()
+    local level = BossPresentation.DamageLevel(self.hp,self.maxHp)
+    if self.entryActive then level = 0 end
+    self.bossDamageLevel = level
+    if level > 0 and not self.bossDamageParts then
+        self.bossDamageParts = {}
+        for i = 1,10 do
+            local go = GameObject("BossDamage"..i,RectTransform)
+            go.transform:SetParent(self.go.transform,false)
+            local rt = go:GetComponent(RectTransform)
+            local img = go:AddComponent(Image)
+            img.raycastTarget = false
+            img:LoadSprite("Assets/Main/Sprites/STG/CombatFx/"..(i <= 6 and "boss_smoke.png" or "energy_bolt.png"))
+            self.bossDamageParts[i] = {go=go,rt=rt,img=img}
+        end
+    end
+    if not self.bossDamageParts then return end
+    local time = self.bossVisualTime or 0
+    for i,part in ipairs(self.bossDamageParts) do
+        if i <= 6 then
+            local side = i <= 3 and -1 or 1
+            local p = (time / (level == 2 and .72 or 1.1) + (i-1)%3/3) % 1
+            local size = (level == 2 and 14 or 10) + p * (level == 2 and 32 or 23)
+            part.rt.anchoredPosition = Vector2(side*55 + math.sin(p*4+i)*4,18+p*(level == 2 and 48 or 34))
+            part.rt.sizeDelta = Vector2(size,size*.9)
+            part.rt.localRotation = CS.UnityEngine.Quaternion.Euler(0,0,side*p*70)
+            part.img.color = Color(.52,.56,.62,math.sin(p*math.pi)*(level == 2 and .42 or .28))
+            part.go:SetActive(level > 0)
+        else
+            local side = i <= 8 and -1 or 1
+            local segment = (i-7)%2
+            local pulse = (time*(level == 2 and 4.5 or 2.6) + (side == 1 and .43 or 0)) % 1
+            local on = level > 0 and pulse < (level == 2 and .32 or .17)
+            part.go:SetActive(on)
+            part.rt.anchoredPosition = Vector2(side*(49+segment*7),13+segment*9)
+            part.rt.sizeDelta = Vector2(3,level == 2 and 17 or 12)
+            part.rt.localRotation = CS.UnityEngine.Quaternion.Euler(0,0,side*(segment == 0 and 28 or -32))
+            part.img.color = segment == 0 and Color(.65,.9,1,.85) or Color(1,.75,.34,.8)
+        end
+    end
+    if level > 0 then
+        for i = 3,4 do
+            local engine = self.bossParts[i]
+            local flicker = .5+.5*math.sin(time*(level == 2 and 34 or 19)+i*2)
+            local intensity = level == 2 and (.12+.75*flicker) or (.45+.5*flicker)
+            engine.img.color = BossPresentation.Color(self.bossTheme.accent,intensity*.6)
+            engine.rt.sizeDelta = Vector2(14+intensity*6,18+intensity*10)
+        end
+    end
+end
+
+--- 炮口与锁定弹道同在机身中心下方；蓄能和齐射只改变表现节点。
+function PlaneUnit:UpdateBossWeaponVisual(dt)
+    if self.kind ~= "boss" or self.isDead or dt <= 0 then return end
+    if not self.bossTheme then self:SetBossPhase(self.phaseId) end
+    self:_UpdateBossAura(dt)
+    self:_UpdateBossDamageVisual()
+    if not self.cannonParts then
+        self.cannonParts = {}
+        for i = 1, 4 do
+            local go = GameObject("BossCannon" .. i, RectTransform)
+            go.transform:SetParent(self.go.transform, false)
+            local rt = go:GetComponent(RectTransform)
+            rt.anchoredPosition = Vector2(i >= 3 and (i == 3 and -26 or 26) or 0, -28)
+            local img = go:AddComponent(Image)
+            img.raycastTarget = false
+            img:LoadSprite("Assets/Main/Sprites/STG/CombatFx/" .. (i == 1 and "pulse_ring.png" or "impact.png"))
+            go:SetActive(false)
+            self.cannonParts[i] = { go = go, rt = rt, img = img }
+        end
+    end
+    self.cannonFireTime = math.max(0, (self.cannonFireTime or 0) - dt)
+    local shot = self.pendingShot
+    local charging = shot ~= nil and shot.remaining > 0 and not self.entryActive and not self.phaseTransition
+    local p = charging and math.max(0, math.min(1, 1 - shot.remaining / shot.duration)) or 0
+    local flash = self.cannonFireTime / .18
+    for i, part in ipairs(self.cannonParts) do
+        part.go:SetActive(charging or flash > 0)
+        if charging or flash > 0 then
+            local size = i == 1 and (58 - p * 28 + flash * 24) or (12 + p * 12 + flash * 30)
+            if i >= 3 then size = size * .55 end
+            part.rt.sizeDelta = Vector2(size, size)
+            local accent, core = self.bossTheme.accent, self.bossTheme.core
+            part.img.color = Color(accent[1] + (core[1] - accent[1]) * flash,
+                accent[2] + (core[2] - accent[2]) * flash, accent[3] + (core[3] - accent[3]) * flash,
+                math.min(.9, (i == 1 and .16 or .25) + p * .45 + flash * .55))
+        end
+    end
+end
+
+function PlaneUnit:PlayAttackFire()
+    if self.kind == "boss" then self.cannonFireTime = .18 end
+    if self.roleVisual then self.roleVisual:PlayFire() end
+end
+
 function PlaneUnit:SetLocalPos(x, y)
     if self.rt == nil or IsNull(self.rt) then
         return
     end
     self.rt.anchoredPosition = Vector2(x, y)
+    if self.warningRt then self.warningRt.anchoredPosition=Vector2(x,y) end
 end
 
 function PlaneUnit:GetLocalPos()
@@ -190,17 +351,18 @@ function PlaneUnit:GetLocalPos()
 end
 
 --- 敌机/boss 每帧向下推进（僚机的位置由编队逻辑在 View 里统一驱动，这里不管）
-function PlaneUnit:Update(dt)
+function PlaneUnit:Update(dt, holdPosition)
     if self.kind == "wingman" or self.isDead then
         return
     end
-    self.flightTime = (self.flightTime or 0) + dt
     self.hitFlashTime = math.max(0, self.hitFlashTime - dt)
     self.img.color = self.hitFlashTime > 0 and Color(1, 0.4, 0.25, 1) or self.baseColor or Color(1, 1, 1, 1)
     if self.healthBarGo ~= nil then
         self.healthBarTime = math.max(0, self.healthBarTime - dt)
         self.healthBarGo:SetActive(self.healthBarTime > 0)
     end
+    if holdPosition then return end
+    self.flightTime = (self.flightTime or 0) + dt
     local x, y = self:GetLocalPos()
     if self.stationY ~= nil and (self.stationEntered or y <= self.stationY) then
         self.stationEntered = true
@@ -304,6 +466,12 @@ function PlaneUnit:_ShowHealthBar()
 end
 
 function PlaneUnit:Destroy()
+    self.pendingShot, self.attackRecovery = nil, nil
+    self.cannonParts, self.cannonFireTime = nil, nil
+    self.bossParts, self.bossTheme, self.bossVisualTime = nil, nil, nil
+    self.bossDamageParts, self.bossDamageLevel = nil, nil
+    if self.warningRoot and not IsNull(self.warningRoot) then self.warningRoot:SetActive(false);self.warningRoot:Destroy() end
+    self.warningRoot,self.warningRt=nil,nil
     if self.go ~= nil and not IsNull(self.go) then
         self.go:Destroy()
     end

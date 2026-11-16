@@ -45,6 +45,7 @@ function GateChoicePanel.New(parent, requestFont, onChoice, onSkip)
     title.alignment, title.color = CS.TMPro.TextAlignmentOptions.Center, Color(0.75, 0.95, 1, 1)
     title.raycastTarget = false
     requestFont(title)
+    self.titleText = title
     local hintGo = node(panel.transform, "Hint", Vector2(0, 160), Vector2(650, 36))
     local hint = hintGo:AddComponent(TMPText)
     hint.text, hint.fontSize = "战场已暂停 · 选择后获得0.6秒保护", 22
@@ -125,6 +126,11 @@ function GateChoicePanel:Show(effectIds, effectTable, state)
     if effectIds == nil or #effectIds ~= 3 then return false end
     for _, id in ipairs(effectIds) do if effectTable[id] == nil then return false end end
     self.effects = { effectIds[1], effectIds[2], effectIds[3] }
+    local routeChoice = true
+    for _, id in ipairs(effectIds) do
+        if effectTable[id].type ~= 100 then routeChoice = false end
+    end
+    self.titleText.text = routeChoice and "航线构筑 · 选择一条航线" or "战术补给 · 选择一项"
     local colors = {
         Color(0.16, 0.72, 0.92, 1), Color(0.55, 0.38, 0.98, 1), Color(0.98, 0.58, 0.2, 1)
     }
@@ -143,7 +149,7 @@ function GateChoicePanel:Show(effectIds, effectTable, state)
         card.detail.text = preview.detail
         card.icon.color = Color(1, 1, 1, 1)
         card.icon:LoadSprite(ART .. preview.icon)
-        card.chooseText.text = preview.button
+        card.chooseText.text = routeChoice and preview.available and "选 择" or preview.button
         card.chooseBg.color = preview.available and Color(0.08, 0.57, 0.72, 1) or Color(0.24, 0.32, 0.4, 1)
         card.button.interactable, card.cardButton.interactable = preview.available, preview.available
         if preview.available then available = available + 1 end

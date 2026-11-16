@@ -9,6 +9,7 @@ local Color = CS.UnityEngine.Color
 local BOLT = "Assets/Main/Sprites/STG/CombatFx/energy_bolt.png"
 local IMPACT = "Assets/Main/Sprites/STG/CombatFx/impact.png"
 local MISSILE_INTERVAL, LASER_INTERVAL, LASER_DURATION = 1.8, 2.8, 0.45
+local LASER_CHARGE = 0.32
 
 local function imageNode(parent, name, width, height, color, sprite)
     local go = GameObject(name, RectTransform)
@@ -33,15 +34,20 @@ function SecondaryWeapon:__init(parent)
     self.missiles, self.free = {}, {}
     self.missileTimer, self.laserTimer, self.laserRemaining = 0, 0, 0
     self.level = 0
+    self.halo = imageNode(self.root.transform, "PulseLaserHalo", 36, 1, Color(0.15, 0.65, 1, 0))
     self.beam = imageNode(self.root.transform, "PulseLaser", 18, 1, Color(0.15, 0.65, 1, 0.3))
     self.core = imageNode(self.beam.go.transform, "Core", 3, 1, Color(0.8, 1, 1, 0.95))
     self.core.rt.anchorMin, self.core.rt.anchorMax = Vector2(0.5, 0.5), Vector2(0.5, 0.5)
     self.origin = imageNode(self.root.transform, "LaserEmitterFlare", 58, 68, Color(0.45, 0.85, 1, 0.9), IMPACT)
     self.contact = imageNode(self.root.transform, "LaserContactFlare", 65, 65, Color(0.6, 0.95, 1, 0.9), IMPACT)
+    self.charge = imageNode(self.root.transform, "LaserChargeRing", 62, 62, Color(0.25, 0.8, 1, 0),
+        "Assets/Main/Sprites/STG/CombatFx/pulse_ring.png")
+    self.charge.go:SetActive(false)
     self:_HideLaser()
 end
 
 function SecondaryWeapon:_HideLaser()
+    self.halo.go:SetActive(false)
     self.beam.go:SetActive(false)
     self.origin.go:SetActive(false)
     self.contact.go:SetActive(false)
@@ -51,6 +57,7 @@ function SecondaryWeapon:__delete()
     if self.root ~= nil and not IsNull(self.root) then self.root:Destroy() end
     self.root, self.beam, self.core = nil, nil, nil
     self.origin, self.contact = nil, nil
+    self.halo, self.charge = nil, nil
     self.missiles, self.free = nil, nil
     self.topY, self.level = nil, nil
     self.missileTimer, self.laserTimer, self.laserRemaining = nil, nil, nil
@@ -61,17 +68,20 @@ function SecondaryWeapon:Reset()
     for i = #self.missiles, 1, -1 do self:_Recycle(i) end
     self.missileTimer, self.laserTimer, self.laserRemaining = 0, 0, 0
     self.level = 0
+    self.charge.go:SetActive(false)
     self:_HideLaser()
 end
 
 function SecondaryWeapon:_FindTarget(enemies, x, y, minimumY)
-    local best, nearest = nil, math.huge
+    local best, nearest, bestPriority = nil, math.huge, -1
     for _, enemy in ipairs(enemies) do
         if not enemy.isDead and enemy.rt ~= nil and not IsNull(enemy.rt) then
             local ex, ey = enemy:GetLocalPos()
             local distance = (ex - x)^2 + (ey - y)^2
-            if ey > minimumY and ey < self.topY - 120 and math.abs(ex) < 400 and distance < nearest then
-                best, nearest = enemy, distance
+            local priority = (enemy.kind == "boss" or enemy.enemyRole == "armored") and 1 or 0
+            if ey > minimumY and ey < self.topY - 120 and math.abs(ex) < 400
+                and (priority > bestPriority or (priority == bestPriority and distance < nearest)) then
+                best, nearest, bestPriority = enemy, distance, priority
             end
         end
     end
@@ -135,12 +145,20 @@ function SecondaryWeapon:_UpdateTrail(m, dt, x, y)
     end
 end
 
-function SecondaryWeapon:MoveEmitter(x)
+function SecondaryWeapon:MoveEmitter(x, y)
+    if y ~= nil then self.charge.rt.anchoredPosition = Vector2(x, y + 46) end
     if self.beam.go.activeSelf then
         local p = self.beam.rt.anchoredPosition
-        self.beam.rt.anchoredPosition = Vector2(x, p.y)
         local op = self.origin.rt.anchoredPosition
-        self.origin.rt.anchoredPosition = Vector2(x, op.y)
+        local startY = y ~= nil and y + 46 or op.y
+        local endY = p.y + self.beam.rt.sizeDelta.y * 0.5
+        local length = math.max(1, endY - startY)
+        self.beam.rt.anchoredPosition = Vector2(x, startY + length * 0.5)
+        self.beam.rt.sizeDelta = Vector2(self.beam.rt.sizeDelta.x, length)
+        self.core.rt.sizeDelta = Vector2(3, length)
+        self.halo.rt.anchoredPosition = self.beam.rt.anchoredPosition
+        self.halo.rt.sizeDelta = Vector2(self.halo.rt.sizeDelta.x, length)
+        self.origin.rt.anchoredPosition = Vector2(x, startY)
         self.contact.go:SetActive(false) -- 拖动后的新命中点由下一帧碰撞计算确认。
     end
 end
@@ -192,7 +210,7 @@ function SecondaryWeapon:Update(dt, level, x, y, enemies, onHit)
         end
         if hit then
             self:_Recycle(i)
-            local stop = onHit(target, 10, nx, ny)
+            local stop = onHit(target, 10, nx, ny, "missile")
             if stop or self.resetVersion ~= resetVersion then return end
         elseif m.age >= 3.5 or ny > self.topY + 80 or ny < 0 or math.abs(nx) > 480 then
             self:_Recycle(i)
@@ -200,37 +218,69 @@ function SecondaryWeapon:Update(dt, level, x, y, enemies, onHit)
     end
     if level < 2 then return end
     self.laserTimer = math.min(LASER_INTERVAL, self.laserTimer + dt)
+    -- 蓄能只预告原有脉冲，不延后发射或提前造成伤害。
+    local charging = self.laserRemaining <= 0 and nearest ~= nil
+        and self.laserTimer >= LASER_INTERVAL - LASER_CHARGE and self.laserTimer < LASER_INTERVAL
+    self.charge.go:SetActive(charging)
+    if charging then
+        local p = math.max(0, math.min(1, (self.laserTimer - LASER_INTERVAL + LASER_CHARGE) / LASER_CHARGE))
+        local size = 64 - p * 38
+        self.charge.rt.anchoredPosition = Vector2(x, y + 46)
+        self.charge.rt.sizeDelta = Vector2(size, size)
+        self.charge.img.color = Color(.3, .85, 1, .12 + p * .5)
+    end
     if self.laserRemaining <= 0 and nearest ~= nil and self.laserTimer >= LASER_INTERVAL then
         self.laserRemaining, self.laserTimer = LASER_DURATION, 0
     end
     if self.laserRemaining <= 0 then self:_HideLaser(); return end
     local activeDt = math.min(dt, self.laserRemaining)
     self.laserRemaining = math.max(0, self.laserRemaining - dt)
+    if self.laserRemaining < 1e-7 then self.laserRemaining = 0 end
     self.beam.go:SetActive(self.laserRemaining > 0)
-    local startY, endY, first = y + 46, self.topY - 125, nil
+    local startY, endY = y + 46, self.topY - 125
+    local hits = {}
     for _, enemy in ipairs(enemies) do
         if not enemy.isDead then
             local ex, ey = enemy:GetLocalPos()
             local radius = (enemy.collideRadius or 35) + 6
             if ey > startY and ey < self.topY - 120 and math.abs(ex - x) <= radius then
                 local front = math.max(startY, ey - math.sqrt(radius^2 - (ex-x)^2))
-                if front < endY then first, endY = enemy, front end
+                if front < endY then hits[#hits + 1] = { enemy = enemy, front = front } end
             end
         end
     end
+    table.sort(hits, function(a, b) return a.front < b.front end)
+    -- 脉冲束最多贯穿三个目标；前排承受完整伤害，后排按七折递减。
+    local hitCount = math.min(3, #hits)
+    if hitCount > 0 then endY = hits[hitCount].front end
     local length = math.max(1, endY - startY)
     self.beam.rt.anchoredPosition = Vector2(x, startY + length * 0.5)
-    self.beam.rt.sizeDelta = Vector2(18 + math.sin(self.laserRemaining * 70) * 3, length)
-    self.core.rt.sizeDelta = Vector2(3, length)
     local visible = self.laserRemaining > 0
+    -- 外晕、束体、亮芯同时起落，末尾收窄，保留敌弹的清晰边界。
+    local envelope = math.max(0, math.min(1, (LASER_DURATION - self.laserRemaining) / .055,
+        self.laserRemaining / .12))
+    self.beam.rt.sizeDelta = Vector2((14 + math.sin(self.laserRemaining * 70) * 2) * (.35 + envelope * .65), length)
+    self.beam.img.color = Color(.15, .65, 1, .38 * envelope)
+    self.core.rt.sizeDelta = Vector2(2 + envelope * 2, length)
+    self.core.img.color = Color(.8, 1, 1, .95 * envelope)
+    self.halo.go:SetActive(visible)
+    self.halo.rt.anchoredPosition = self.beam.rt.anchoredPosition
+    self.halo.rt.sizeDelta = Vector2(24 + envelope * 16, length)
+    self.halo.img.color = Color(.15, .65, 1, .1 * envelope)
     self.origin.go:SetActive(visible)
     self.origin.rt.anchoredPosition = Vector2(x, startY)
     local pulse = 50 + math.sin(self.laserRemaining * 70) * 8
     self.origin.rt.sizeDelta = Vector2(pulse, pulse * 1.2)
-    self.contact.go:SetActive(visible and first ~= nil)
+    self.origin.img.color = Color(.45, .85, 1, .9 * envelope)
+    self.contact.go:SetActive(visible and hitCount > 0)
     self.contact.rt.anchoredPosition = Vector2(x, endY)
     self.contact.rt.sizeDelta = Vector2(pulse * 1.3, pulse * 1.3)
-    if first ~= nil then onHit(first, 24 * activeDt, x, endY) end
+    self.contact.img.color = Color(.6, .95, 1, .9 * envelope)
+    for i = 1, hitCount do
+        local hit = hits[i]
+        local stop = onHit(hit.enemy, 24 * activeDt * .7^(i - 1), x, hit.front, "laser")
+        if stop or self.resetVersion ~= resetVersion then return end
+    end
 end
 
 return SecondaryWeapon

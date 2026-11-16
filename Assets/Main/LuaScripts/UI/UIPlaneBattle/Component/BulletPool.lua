@@ -74,7 +74,8 @@ function BulletPool:_Acquire()
     haloRt.offsetMin, haloRt.offsetMax = Vector2(-6, -4), Vector2(6, 4)
     local halo = haloGo:AddComponent(Image)
     halo.color, halo.raycastTarget = Color(1, 0.14, 0.2, 0.7), false
-    halo:LoadSprite("Assets/Main/Sprites/STG/CombatFx/shield_hit.png")
+    -- Neutral source art preserves gold/red tints instead of multiplying blue into green.
+    halo:LoadSprite("Assets/Main/Sprites/STG/CombatFx/pulse_ring.png")
     haloGo:SetActive(false)
     return go
 end
@@ -86,7 +87,7 @@ end
 --- @param damage number 伤害
 --- faction: "player" | "enemy"；由 View 按阵营分别处理命中。
 --- vx: 横向速度，用于散射弹道。
-function BulletPool:Fire(x, y, dirY, damage, faction, vx, weaponLevel, primary, sourceId, heroSkill, weaponMode)
+function BulletPool:Fire(x, y, dirY, damage, faction, vx, weaponLevel, primary, sourceId, heroSkill, weaponMode, enemyVy, enemyTheme)
     if #self.active >= MAX_ACTIVE then
         return false -- 同屏子弹已达上限，直接丢弃这次开火请求
     end
@@ -99,7 +100,11 @@ function BulletPool:Fire(x, y, dirY, damage, faction, vx, weaponLevel, primary, 
     rt.anchoredPosition = Vector2(x, y)
     local img = go:GetComponent(Image)
     faction = faction or "player"
+    weaponMode = faction == "player" and not heroSkill and weaponMode or "spread"
     local vy = (faction == "enemy" and 310 or BULLET_SPEED) * (dirY or 1)
+    if faction == "player" and weaponMode == "pierce" then vy = 1200 end
+    if faction == "player" and weaponMode == "homing" then vy = 780 end
+    if faction == "enemy" and enemyVy ~= nil then vy = enemyVy end
     vx = vx or 0
     rt.localRotation = CS.UnityEngine.Quaternion.Euler(0, 0, math.atan(-vx, vy) * 180 / math.pi)
     img.color = faction == "enemy" and Color(1, 0.3, 0.22, 0.95) or Color(0.45, 0.9, 1, 1)
@@ -120,7 +125,15 @@ function BulletPool:Fire(x, y, dirY, damage, faction, vx, weaponLevel, primary, 
     if faction == "enemy" then
         rt.sizeDelta, img.color = Vector2(16, 26), Color(1, 0.18, 0.28, 1)
         core.color = Color(1, 0.85, 0.7, 1)
-        -- 敌弹优先画在友军火力上面，保留可躲避的红色轮廓。
+        local halo = haloGo:GetComponent(Image)
+        halo.color = Color(1, .14, .2, .7)
+        if enemyTheme then
+            local accent, bright = enemyTheme.accent, enemyTheme.core
+            img.color = Color(accent[1], accent[2], accent[3], 1)
+            core.color = Color(bright[1], bright[2], bright[3], 1)
+            halo.color = Color(accent[1], accent[2], accent[3], .7)
+        end
+        -- 敌弹优先画在友军火力上面，保留可躲避的阶段色轮廓。
         self.enemyLayer:SetAsLastSibling()
     else
         if not primary and not heroSkill then
@@ -133,12 +146,11 @@ function BulletPool:Fire(x, y, dirY, damage, faction, vx, weaponLevel, primary, 
         end
     end
 
-    weaponMode = faction == "player" and not heroSkill and weaponMode or "spread"
     if weaponMode == "pierce" then
-        img.color = Color(0.7, 0.4, 1, 1)
+        img.color = Color(0.7, 0.4, 1, primary and 1 or (sourceId and .85 or .6))
         rt.sizeDelta = Vector2(primary and 15 or 8, primary and 76 or 42)
     elseif weaponMode == "homing" then
-        img.color = Color(0.3, 1, 0.6, 1)
+        img.color = Color(0.3, 1, 0.6, primary and 1 or (sourceId and .85 or .6))
     end
     table.insert(self.active, {
         go     = go,

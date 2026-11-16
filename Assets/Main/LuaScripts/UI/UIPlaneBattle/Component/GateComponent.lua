@@ -374,12 +374,16 @@ function GateComponent:RefreshStgDisplay()
             goto continue_card
         end
         if g.IsChoiceGate ~= nil and g:IsChoiceGate() then
+            local routeChoice = true
+            for _, id in ipairs(g:GetChoicePool()) do
+                if not EffectTable[id] or EffectTable[id].type ~= 100 then routeChoice = false end
+            end
             card.bg.color = Color(0.08, 0.24, 0.42, 0.95)
             card.reward.text = "三选一"
             card.reward.color = Color(0.55, 0.88, 1, 1)
-            card.title.text = "战术补给"
+            card.title.text = routeChoice and "航线构筑" or "战术补给"
             card.title.color = Color(0.75, 0.92, 1, 1)
-            card.progress.text = "穿门后暂停战场"
+            card.progress.text = routeChoice and "编队 / 穿透 / 追踪" or "穿门后暂停战场"
             card.progress.color = Color(0.55, 0.8, 1, 1)
             card.icon.gameObject:SetActive(true)
             local choicePath = "Assets/Main/Sprites/HeroUI/HeroUI_skill_burst.png"
@@ -539,24 +543,30 @@ function GateComponent:Update(dt)
     end
 end
 
---- 检查是否与主机同高、且主机 x 落在本门范围内；命中后只触发一次
---- 门只有半个屏幕宽（除了 lock 门吃满全屏，语义上是"整条通道"的阈值判定，不分左右），
---- 必须主机飞到这一侧才算穿过这一扇门——这是"蓝门加/红门减"选边玩法的核心判定，
---- 不能只看 y 不看 x；但 lock 门不参与选边，命中只看 y。
---- @return boolean 本帧是否命中（命中后调用方应执行 context 效果）
-function GateComponent:CheckTrigger(playerX, playerY)
+--- 相对扫掠覆盖门的下落和主机四向移动；返回接触点，斜穿门也按实际接触侧结算。
+--- lock 门代表整条通道，只检查纵向穿越；每扇门仍然只触发一次。
+function GateComponent:CheckTrigger(playerX, playerY, previousPlayerX, previousPlayerY)
     if self.hasTriggered or self.rt == nil or IsNull(self.rt) then
         return false
     end
     local gateX, gateY = self:GetLocalPos()
-    local inX = self.kind == "lock" or math.abs(playerX - gateX) < self.sizeX / 2
-    local previousY = self.previousY or gateY
-    local crossed = previousY >= playerY and gateY <= playerY
-    if (math.abs(gateY - playerY) < TRIGGER_HALF_H or crossed) and inX then
-        self.hasTriggered = true
-        return true
+    local ax = (previousPlayerX or playerX) - (self.previousX or gateX)
+    local ay = (previousPlayerY or playerY) - (self.previousY or gateY)
+    local bx, by = playerX - gateX, playerY - gateY
+    local low, high = 0, 1
+    local function clip(a, b, extent)
+        local delta = b - a
+        if math.abs(delta) < 0.0001 then return math.abs(a) <= extent end
+        local first, last = (-extent - a) / delta, (extent - a) / delta
+        if first > last then first, last = last, first end
+        low, high = math.max(low, first), math.min(high, last)
+        return low <= high
     end
-    return false
+    if not clip(ay, by, TRIGGER_HALF_H) then return false end
+    if self.kind ~= "lock" and not clip(ax, bx, self.sizeX * 0.5) then return false end
+    self.hasTriggered = true
+    -- IsLeftAt 使用当前门坐标；将相对接触点转换到同一坐标系。
+    return true, gateX + ax + (bx - ax) * low
 end
 
 --- 是否已经飞出屏幕下方，可以回收

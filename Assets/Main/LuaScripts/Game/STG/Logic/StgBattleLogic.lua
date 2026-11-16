@@ -32,6 +32,7 @@ function StgBattleLogic.New()
     self.routeChoice = "balanced"
     self.gold = 0
     self.timedBuffs = {}
+    self.combatUpgrades = { primary = 1, secondary = 1, heroSkillCooldown = 1 }
     self.pendingGateChoices = nil
     self.elapsed = 0
     self.activeBossCount = 0
@@ -242,6 +243,24 @@ function StgBattleLogic:UpgradeWeapon(count)
     if self.callbacks.OnWeaponChanged then self.callbacks.OnWeaponChanged(self.weaponLevel, before) end
 end
 
+function StgBattleLogic:UpgradePrimary(multiplier)
+    local before = self.combatUpgrades.primary or 1
+    self.combatUpgrades.primary = math.min(2, before * math.max(1, tonumber(multiplier) or 1))
+    if self.callbacks.OnCombatUpgradeChanged then self.callbacks.OnCombatUpgradeChanged("primary", self.combatUpgrades.primary, before) end
+end
+
+function StgBattleLogic:UpgradeSecondary(multiplier)
+    local before = self.combatUpgrades.secondary or 1
+    self.combatUpgrades.secondary = math.min(2, before * math.max(1, tonumber(multiplier) or 1))
+    if self.callbacks.OnCombatUpgradeChanged then self.callbacks.OnCombatUpgradeChanged("secondary", self.combatUpgrades.secondary, before) end
+end
+
+function StgBattleLogic:UpgradeHeroSkill(multiplier)
+    local before = self.combatUpgrades.heroSkillCooldown or 1
+    self.combatUpgrades.heroSkillCooldown = math.max(0.45, before * math.min(1, tonumber(multiplier) or 1))
+    if self.callbacks.OnCombatUpgradeChanged then self.callbacks.OnCombatUpgradeChanged("heroSkillCooldown", self.combatUpgrades.heroSkillCooldown, before) end
+end
+
 function StgBattleLogic:SetWeaponMode(mode)
     if mode ~= "spread" and mode ~= "pierce" and mode ~= "homing" then return false end
     local before = self.weaponMode
@@ -283,6 +302,9 @@ function StgBattleLogic:ExecuteEffect(effectId, source)
         UpgradeWeapon  = function(n) self:UpgradeWeapon(n) end,
         SetWeaponMode  = function(mode) self:SetWeaponMode(mode) end,
         SetRouteChoice = function(route) self:SetRouteChoice(route) end,
+        UpgradePrimary  = function(multiplier) self:UpgradePrimary(multiplier) end,
+        UpgradeSecondary= function(multiplier) self:UpgradeSecondary(multiplier) end,
+        UpgradeHeroSkill= function(multiplier) self:UpgradeHeroSkill(multiplier) end,
         RepairHull     = function(n)
             if self.callbacks.OnRepairHull then self.callbacks.OnRepairHull(n) end
         end,
@@ -334,6 +356,10 @@ function StgBattleLogic:GetWingmanCount() return self.wingmanCount end
 function StgBattleLogic:GetWeaponLevel() return self.weaponLevel end
 function StgBattleLogic:GetWeaponMode() return self.weaponMode or "spread" end
 function StgBattleLogic:GetRouteChoice() return self.routeChoice or "balanced" end
+function StgBattleLogic:GetPrimaryDamageMultiplier() return (self.combatUpgrades and self.combatUpgrades.primary) or 1 end
+function StgBattleLogic:GetPrimaryFireRateMultiplier() return (self.combatUpgrades and self.combatUpgrades.primary) or 1 end
+function StgBattleLogic:GetSecondaryDamageMultiplier() return (self.combatUpgrades and self.combatUpgrades.secondary) or 1 end
+function StgBattleLogic:GetHeroSkillCooldownMultiplier() return (self.combatUpgrades and self.combatUpgrades.heroSkillCooldown) or 1 end
 function StgBattleLogic:GetGold() return self.gold end
 function StgBattleLogic:GetConfig() return self.cfg end
 function StgBattleLogic:GetLevelId() return self.levelId end
@@ -365,6 +391,7 @@ function StgBattleLogic:Destroy()
     self.weaponMode = nil
     self.routeChoice = nil
     self.timedBuffs = nil
+    self.combatUpgrades = nil
     self.pendingGateChoices = nil
 end
 
