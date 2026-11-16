@@ -25,7 +25,8 @@ if CS ~= nil then
     for _, dt in ipairs({.01,.02,.05,.1}) do
         local counts, damage, peak, frameShots = {}, 0, 0, 0
         local v = setmetatable({ primaryFireTimer=0, wingmen={}, heroEscorts={}, battleHero={id=1002},
-            logic={GetFireRateMultiplier=function() return 1 end, GetWingmanCount=function() return 22 end},
+            logic={GetFireRateMultiplier=function() return 1 end, GetWingmanCount=function() return 22 end,
+                GetWeaponMode=function() return "spread" end},
             _GetBattleWeaponLevel=function() return 2 end, GetPlayerPlanePos=function() return 0,200 end,
             bulletPool={Fire=function(_,x,y,dir,amount,faction,vx,level,primary)
                 if not primary then
@@ -45,7 +46,7 @@ if CS ~= nil then
             v:_UpdateWingmanFire(dt)
             peak=math.max(peak,frameShots)
         end
-        for i=1,12 do check(math.abs((counts[i] or 0)-60)<=3, "each support aircraft retains two triple volleys/second") end
+        for i=1,12 do check(math.abs((counts[i] or 0)-20)<=1, "each support aircraft fires two concentrated support shots/second") end
         check(math.abs(damage-6600)<331, "logical 22-aircraft total damage retained within one volley")
         check(peak<=12, "support fire distributed across three batches")
     end

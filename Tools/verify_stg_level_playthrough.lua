@@ -8,6 +8,7 @@ routeSide = routeSide or 0
 assert(routeSide == 0 or routeSide == 1 or routeSide == 2, "route side must be 0, 1 or 2")
 captureDir = captureDir or (CS.UnityEngine.Application.dataPath .. "/../Captures")
 if STGPlaythrough and STGPlaythrough.running then error("playthrough already running") end
+assert(CS.UnityEngine.Time.timeScale>0,"Lua 时间仍处于暂停，请先恢复时间再启动走位验证")
 local v = assert(UIManager:GetInstance():GetWindow(UIWindowNames.UIPlaneBattle), "battle window missing").View
 local mgr = DataCenter.PlaneBattleDataManager
 assert(mgr:GetFormation()[1] ~= 0, "主机未上阵英雄，请先在探险配置阵容后重试")
@@ -66,7 +67,8 @@ function r:Describe()
         "route="..tostring(self.route).."\nrouteWaves="..table.concat(self.routeWaves,","),
         string.format("totalDamage=%.1f\ntotalTaken=%.1f\nbossCombatSeconds=%.3f",self.totalDamage,self.totalTaken,
             self.bossDeadAt and self.bossSpawnAt and self.bossDeadAt-self.bossSpawnAt or -1),
-        "bossWeapon="..tostring(self.bossWeapon).."\ncomparisonMovingGate="..(routeSide>0 and "left/pierce" or "auto"),
+        "bossWeapon="..tostring(self.bossWeapon).."\nmovingGateWeapon="..tostring(self.movingGateWeapon),
+        string.format("primaryMultiplier=%.2f\nsecondaryMultiplier=%.2f",self.primaryMultiplier or 1,self.secondaryMultiplier or 1),
         "persistentOverridesRestored="..tostring(self.restored),
         "error="..tostring(self.error),
         "[timeline: scheduled -> actual runner seconds]",
@@ -91,6 +93,8 @@ function r:Stop(reason)
     self.running=false
     self.time, self.result, self.hp = v.battleTime, logic and logic.result, v.playerHull
     self.route=logic and logic.GetRouteChoice and logic:GetRouteChoice() or "balanced"
+    self.primaryMultiplier=logic and logic:GetPrimaryDamageMultiplier() or 1
+    self.secondaryMultiplier=logic and logic:GetSecondaryDamageMultiplier() or 1
     self.resultVisible = v.resultPanelGo and v.resultPanelGo.activeSelf or false
     for _,value in pairs(v.battleStats and v.battleStats.damage or {}) do self.totalDamage=self.totalDamage+value end
     for _,value in pairs(v.battleStats and v.battleStats.taken or {}) do self.totalTaken=self.totalTaken+value end
@@ -104,9 +108,16 @@ function r:Stop(reason)
         self:Check(self.result==1,"battle did not win; this run did not cover all victory checks")
         self:Check(self.resultVisible,"result panel not visible")
         self:Check(math.abs(self.totalDamage-expectedDamage)<.01,"damage ledger differs from enemy/boss actual HP loss")
-        if self.hasRouteEvents and routeSide > 0 then
+        if self.hasRouteEvents and (routeSide > 0 or self.routeChoiceRequested) then
             self:Check(self.expectedRoute ~= nil and self.route == self.expectedRoute, "requested route side was not crossed")
             self:Check(#self.routeWaves > 0, "selected route did not dispatch its wave")
+        end
+        if levelId==1002 and self.routeChoiceRequested then
+            local effects=require("Game.STG.Trigger.StgTriggerEnum").EffectTable
+            local expectedPrimary=self.route=="pierce" and effects.eff_primary_boost.para or 1
+            local expectedSecondary=self.route=="homing" and effects.eff_secondary_boost.para or 1
+            self:Check(math.abs(self.primaryMultiplier-expectedPrimary)<.001,"route primary supply was missed or granted to the wrong route")
+            self:Check(math.abs(self.secondaryMultiplier-expectedSecondary)<.001,"route secondary supply was missed or granted to the wrong route")
         end
         for index,event in ipairs(runner and runner.events or {}) do
             if event.time <= runner.time and not self.dispatched[event] then
@@ -169,6 +180,11 @@ local ok, err = xpcall(function()
                 r:Check(enemy.enemyRole==role,"enemy role differs: "..request.templateId)
                 r:Check(enemy.shotCount==wave.behavior.shotCount,"enemy volley count differs: "..request.templateId)
                 r:Check(enemy.spreadAngle==wave.behavior.spreadAngle,"enemy spread differs: "..request.templateId)
+                local expectedPattern=wave.behavior.attackPattern or "spread_shot"
+                r:Check(enemy.attackPattern==expectedPattern,"enemy attack pattern differs: "..request.templateId)
+                if wave.behavior.warningDuration ~= nil then
+                    r:Check(math.abs((enemy.warningDuration or 0)-wave.behavior.warningDuration)<.001,"enemy warning duration differs: "..request.templateId)
+                end
                 r:Check(enemy.maxHp==wave.hp,"wave HP differs: "..request.templateId)
                 r:Check(math.abs(enemy.speed-wave.entryPath.speed)<0.001,"wave speed differs: "..request.templateId)
             end
@@ -217,6 +233,7 @@ local ok, err = xpcall(function()
             local skill=selected.skills and selected.skills[1]
             if skill then
                 r:Check(boss.fireInterval==skill.interval,"boss fire interval differs")
+                r:Check(boss.attackPattern==skill.skillId,"boss attack pattern differs")
                 local counterplay = logic.cfg.bossCounterplay and boss.counterLargeFormation and selected.phaseId >= 2
                 r:Check(counterplay and boss.shotCount==skill.bulletCount+2 or boss.shotCount==skill.bulletCount,"boss bullet count differs")
             end
@@ -228,7 +245,7 @@ local ok, err = xpcall(function()
         local boss=self.boss
         r.bossTarget=boss
         r.bossWeapon=boss and boss.counterMode
-        if routeSide>0 then r:Check(r.bossWeapon=="pierce","comparison run did not keep common moving-gate weapon") end
+        if r.movingGateWeapon then r:Check(r.bossWeapon==r.movingGateWeapon,"moving gate did not equip requested weapon") end
         r:Check(boss and boss.maxHp==self.logic.cfg.bossById[id].totalHp,"boss visual HP differs")
         r.events[#r.events+1]=string.format("boss@%.2f %s",self.battleTime,id)
         CS.UnityEngine.ScreenCapture.CaptureScreenshot(captureDir.."/stg_full_run_boss.png")
@@ -355,7 +372,11 @@ local ok, err = xpcall(function()
         r:Check(self.time>=event.time and self.time-event.time<=math.max(0.1,CS.UnityEngine.Time.deltaTime+0.01),"event late: "..event.type)
         local before=#r.waveCalls
         local bannersBefore=#r.routeBanners
+        local gatesBefore=r.gatesCreated
         local result=dispatch(self,event)
+        if gated and event.type=="spawn_trap" then
+            r:Check(r.gatesCreated-gatesBefore==(allowed and 1 or 0),"route filter dispatched wrong supply: "..event.trapId)
+        end
         if gated and event.type=="show_banner" then
             r:Check(#r.routeBanners-bannersBefore==(allowed and 1 or 0),"route banner filter differs")
             if allowed then
@@ -377,9 +398,21 @@ local ok, err = xpcall(function()
         local frameOk,frameErr=xpcall(function()
             if self.isInLevelSelect or self.logic~=logic or not self.gameObject.activeInHierarchy then r:Stop("cancelled"); return end
             if self.isChoicePaused then
-                r.choices=r.choices+1
                 local panel = self.gateChoicePanel
                 local selected = choiceIndex
+                local effects = require("Game.STG.Trigger.StgTriggerEnum").EffectTable
+                local meta = effects[panel.effects[1]]
+                local routeChoice = meta and meta.type == 100
+                if routeChoice then
+                    selected = routeSide > 0 and routeSide or choiceIndex
+                    r.routeChoiceRequested, r.expectedRoute = true, effects[panel.effects[selected]].para
+                    if not r.choiceCaptured then
+                        r.choiceCaptured = true
+                        CS.UnityEngine.ScreenCapture.CaptureScreenshot(captureDir.."/stg_route_choice.png")
+                        return
+                    end
+                end
+                r.choices=r.choices+1
                 if panel.cards and not panel.cards[selected].button.interactable then
                     selected = nil
                     for i, card in ipairs(panel.cards) do if card.button.interactable then selected = i; break end end
@@ -389,7 +422,7 @@ local ok, err = xpcall(function()
             end
             if not self.isBattleOver and self.bossDefeat==nil then
                 local px,py=self:GetPlayerPlanePos()
-                local target,nearest=0,math.huge
+                local target,targetY,nearest=0,py,math.huge
                 for _,enemy in ipairs(self.enemies) do
                     local ex,ey=enemy:GetLocalPos()
                     if not enemy.isDead and ey>py+100 and ey<nearest then target,nearest=ex,ey end
@@ -404,13 +437,13 @@ local ok, err = xpcall(function()
                         target=p.x>0 and p.x-80 or p.x+80
                     end
                 end
-                if routeSide>0 then
+                if routeSide>0 or r.routeChoiceRequested then
                     for _,gate in ipairs(self.gates) do
                         local g=gate.stgGate
                         local gx,gy=gate:GetLocalPos()
                         local id=g and (routeSide==1 and g.leftEffectId or g.rightEffectId)
                         local meta=id and require("Game.STG.Trigger.StgTriggerEnum").EffectTable[id]
-                        if not gate.hasTriggered and meta and meta.type==100 and gy>py and gy<py+850 then
+                        if not gate.hasTriggered and meta and meta.type==100 and g.gateType=="gate_duet" and gy>py and gy<py+850 then
                             target=gx+gate.cards[routeSide].rt.anchoredPosition.x
                             r.expectedRoute=meta.para
                             if not r.routeCaptured and gy<py+550 then
@@ -420,14 +453,103 @@ local ok, err = xpcall(function()
                             break
                         elseif not gate.hasTriggered and g and g.gateType=="gate_duet"
                             and g.trapConfig.moveMode=="horizontal_sine" and gy>py and gy<py+850 then
-                            -- Compare route rewards with the same later weapon selection.
-                            target=gx+gate.cards[1].rt.anchoredPosition.x
+                            -- Keep each selected route's weapon; mass takes the straight piercing option.
+                            local side = logic:GetRouteChoice()=="homing" and 2 or 1
+                            local effect = require("Game.STG.Trigger.StgTriggerEnum").EffectTable
+                            local weapon = effect[side==1 and g.leftEffectId or g.rightEffectId]
+                            r.movingGateWeapon=weapon and weapon.para
+                            target=gx+gate.cards[side].rt.anchoredPosition.x
                             break
                         end
                     end
                 end
-                local step=math.max(-8,math.min(8,target-px))
-                self:_OnDragPlayerPlane({delta=CS.UnityEngine.Vector2(step*(self.inputCanvas and self.inputCanvas.scaleFactor or 1),0)})
+                -- Tactical attacks require both input axes; use the same public drag handler.
+                local left,right,bottom,top=self:_GetPlayerMoveBounds()
+                for _,enemy in ipairs(self.enemies) do
+                    local shot=enemy.pendingShot
+                    if shot and shot.pattern=="gap_shot" then target=shot.gapCenter end
+                    if shot and shot.pattern=="aimed_shot" and math.abs(target-px)<40 then
+                        target=px>0 and left or right
+                    end
+                    if shot and shot.pattern=="aimed_shot" and r.lastAim~=shot then
+                        r.lastAim=shot
+                        local b=shot.bullets[math.ceil(#shot.bullets/2)]
+                        local travel=math.max(0,(py-b.y)/b.vy)
+                        local crossing=b.x+b.vx*travel
+                        r.dodgeX=crossing<0 and right or left
+                        r.dodgeUntil=self.battleTime+shot.remaining+travel+.25
+                    end
+                    if shot and shot.pattern=="sweep_shot" then
+                        targetY=shot.targetY+155<=top and shot.targetY+155 or math.max(bottom,shot.targetY-155)
+                    end
+                end
+                for _,b in ipairs(self.bulletPool:GetActiveList()) do
+                    local p=b.rt.anchoredPosition
+                    if b.faction=="enemy" and b.vy==0 and math.abs(p.y-py)<100 then
+                        targetY=p.y+150<=top and p.y+150 or math.max(bottom,p.y-150)
+                    end
+                end
+                if r.dodgeUntil and self.battleTime<r.dodgeUntil then target=r.dodgeX end
+                -- Score future intersections, including locked shots still winding up.
+                -- Looking only at the bullet's current X fails against aimed diagonals.
+                local threats={}
+                for _,b in ipairs(self.bulletPool:GetActiveList()) do
+                    if b.faction=="enemy" and b.vy<0 then
+                        local p=b.rt.anchoredPosition
+                        threats[#threats+1]={x=p.x,y=p.y,vx=b.vx,vy=b.vy,delay=0}
+                    end
+                end
+                for _,enemy in ipairs(self.enemies) do
+                    local shot=enemy.pendingShot
+                    if shot then
+                        for _,b in ipairs(shot.bullets or {}) do
+                            if b.vy<0 then threats[#threats+1]={x=b.x,y=b.y,vx=b.vx,vy=b.vy,delay=shot.remaining} end
+                        end
+                    end
+                end
+                local bestX,bestScore=target,math.huge
+                local candidates={target,px,left,right,0}
+                for x=left,right,35 do candidates[#candidates+1]=x end
+                for _,x in ipairs(candidates) do
+                    x=math.max(left,math.min(right,x))
+                    local score=math.abs(x-target)*.2+math.abs(x-px)*.05
+                    for _,b in ipairs(threats) do
+                        for _,member in ipairs(self.heroCombat.state.members) do
+                            if not member.dead then
+                                local p=member.rt.anchoredPosition
+                                local offX,offY=p.x-px,p.y-py
+                                local t=(targetY+offY-b.y)/b.vy
+                                local arrival=t+b.delay
+                                if t>=0 and arrival>=0 and arrival<3.5 then
+                                    local bx=b.x+b.vx*t
+                                    local clearance=math.abs(x+offX-bx)-(member.radius+24)
+                                    if clearance<0 then score=score+1200-clearance*4 end
+                                    local reachable=math.min(1,arrival*480/math.max(1,math.abs(x-px)))
+                                    local transitX=px+(x-px)*reachable+offX
+                                    if math.abs(transitX-bx)<member.radius+15 then score=score+1800 end
+                                end
+                            end
+                        end
+                    end
+                    if score<bestScore then bestX,bestScore=x,score end
+                end
+                target=bestX
+                local speed=480*CS.UnityEngine.Time.deltaTime
+                local step=math.max(-speed,math.min(speed,target-px))
+                local vertical=math.max(-speed,math.min(speed,targetY-py))
+                local scale=self.inputCanvas and self.inputCanvas.scaleFactor or 1
+                self:_OnDragPlayerPlane({delta=CS.UnityEngine.Vector2(step*scale,vertical*scale)})
+                -- Exercise the same cooldown/target checks as the player's skill buttons.
+                local combat=self.heroCombat
+                for _,member in ipairs(combat.state.members) do
+                    if combat.state:CanCast(member.hero.id) and combat:FindTarget(member) then
+                        if combat:Cast(member.hero.id) then
+                            r.skillCasts=(r.skillCasts or 0)+1
+                            r.events[#r.events+1]=string.format("skill@%.2f hero=%s kind=%s",self.battleTime,
+                                tostring(member.hero.id),tostring(member.hero.activeKind))
+                        end
+                    end
+                end
             end
             update(self)
             r.wingmanPeak=math.max(r.wingmanPeak,logic:GetWingmanCount() or 0)

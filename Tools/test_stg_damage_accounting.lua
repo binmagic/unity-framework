@@ -2,7 +2,9 @@
 local f=assert(io.open("Assets/Main/LuaScripts/UI/UIPlaneBattle/View/UIPlaneBattleView.lua","r"))
 local source=f:read("*a"); f:close()
 local methods=assert(source:match("(function UIPlaneBattleView:_TakeBattleTargetDamage.-)\nfunction UIPlaneBattleView:_OnEnemyDead"))
-local View=assert(load("local UIPlaneBattleView={}\nlocal Color=function() end\n"..methods.."\nreturn UIPlaneBattleView"))()
+package.path = "Assets/Main/LuaScripts/?.lua;" .. package.path
+CS = {UnityEngine = {Color = function() end}}
+local View=assert(load("local UIPlaneBattleView={}\nlocal Color=function() end\nlocal BossPresentation=require 'UI.UIPlaneBattle.Logic.BossPresentation'\n"..methods.."\nreturn UIPlaneBattleView"))()
 local checks=0
 local function check(ok,msg) assert(ok,msg); checks=checks+1 end
 local function target(hp,shield,kind)
@@ -11,7 +13,7 @@ local function target(hp,shield,kind)
         TakeDamage=function(self,n) self.hp=math.max(0,self.hp-n); self.isDead=self.hp==0; return self.isDead end}
 end
 local v=setmetatable({battleTime=0,battleStats={damage={}},
-    _SpawnCombatFx=function() end,_ShowBossPhaseNotice=function() end},{__index=View})
+    _SpawnCombatFx=function() end,_ShowBossPhaseNotice=function() end,_PlayBossSound=function() end},{__index=View})
 local e=target(7)
 check(v:_TakeBattleTargetDamage(e,20),"lethal hit kills")
 check(v._lastDamageApplied==7,"overkill capped at pre-hit HP")
