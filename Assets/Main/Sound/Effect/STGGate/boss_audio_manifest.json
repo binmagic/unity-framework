@@ -1,0 +1,11 @@
+{
+  "method": "Original procedural synthesis; deterministic oscillators and filtered noise; mono PCM16 44100Hz",
+  "durations": {
+    "entry": 0.48,
+    "charge": 0.48,
+    "volley": 0.19,
+    "phase": 0.55,
+    "shield_break": 0.36,
+    "defeat": 0.82
+  }
+}
