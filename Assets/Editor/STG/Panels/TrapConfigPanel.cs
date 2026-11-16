@@ -172,6 +172,8 @@ public class TrapConfigPanel : IStgPanel
                 AddPopupField(box, "初始状态 initialState", GateInitialStates, t.paramInitialState, v => t.paramInitialState = v);
                 AddFloatField(box, "伤害 damage", t.paramDamage, v => t.paramDamage = v);
                 AddFloatField(box, "宽度 width", t.paramWidth, v => t.paramWidth = v);
+                AddFloatField(box, "安全缝隙 safeGap", t.paramSafeGap, v => t.paramSafeGap = v);
+                box.Add(StgUiUtil.HintLabel("width 为激光厚度；safeGap 为最小安全缝宽度，实战会为当前英雄编队预留空间。熄灭阶段不造成伤害。"));
                 break;
             case "destructible":
                 var hint = StgUiUtil.HintLabel("可破坏物没有专属 params 字段，血量/掉落表走上方通用字段 hp / dropTableId。");

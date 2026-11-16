@@ -176,6 +176,10 @@ public class WaveTemplatePanel : IStgPanel
         var bulletType = new TextField("子弹类型 bulletType") { value = t.behaviorBulletType };
         bulletType.RegisterValueChangedCallback(evt => { t.behaviorBulletType = evt.newValue; m_Context.MarkDirty(); });
         box.Add(bulletType);
+        var attacks = new List<string> { "spread_shot", "aimed_shot", "gap_shot", "sweep_shot" };
+        var attack = new PopupField<string>("弹道 attackPattern", attacks, Mathf.Max(0, attacks.IndexOf(t.behaviorAttackPattern)));
+        attack.RegisterValueChangedCallback(evt => { t.behaviorAttackPattern = evt.newValue; m_Context.MarkDirty(); });
+        box.Add(attack);
         box.Add(SectionLabel("敌机分工（运行时生效）"));
         var roles = new List<string> { "standard", "swarm", "armored", "charger" };
         var role = new PopupField<string>("分工 role", roles, Mathf.Max(0, roles.IndexOf(t.behaviorRole)));

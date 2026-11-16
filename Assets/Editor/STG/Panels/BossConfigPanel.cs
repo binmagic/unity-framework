@@ -14,13 +14,15 @@ public class BossConfigPanel : IStgPanel
 
     static readonly string[] EntryAnimations = { "fly_in_from_top", "fly_in_from_left", "fly_in_from_right", "rise_from_bottom", "teleport_in" };
     static readonly string[] MovePatterns = { "horizontal_patrol", "vertical_patrol", "figure_eight", "stationary_center", "chase_player" };
-    static readonly string[] SkillIds = { "spread_shot", "aimed_shot", "laser_beam", "bullet_hell", "summon_minions", "missile_volley", "shield_up" };
+    static readonly string[] SkillIds = { "spread_shot", "aimed_shot", "sweep_shot", "gap_shot", "laser_beam", "bullet_hell", "summon_minions", "missile_volley", "shield_up" };
 
     // 技能类型 -> 该类型专属需要显示的字段名（对齐设计文档 3.2 节技能类型枚举表）
     static readonly Dictionary<string, string[]> SkillFieldMap = new Dictionary<string, string[]>
     {
         { "spread_shot", new[] { "bulletCount", "spreadAngle" } },
         { "aimed_shot", new[] { "bulletCount" } },
+        { "sweep_shot", new string[0] },
+        { "gap_shot", new string[0] },
         { "laser_beam", new[] { "duration", "width" } },
         { "bullet_hell", new[] { "bulletCount", "rings" } },
         { "summon_minions", new[] { "waveTemplateId", "count" } },
@@ -254,6 +256,19 @@ public class BossConfigPanel : IStgPanel
         var interval = new FloatField("触发间隔 interval") { value = skill.interval };
         interval.RegisterValueChangedCallback(evt => { skill.interval = evt.newValue; m_Context.MarkDirty(); });
         box.Add(interval);
+
+        var bursts = new IntegerField("连续轮数 [1,3]") { value = skill.burstCount };
+        bursts.RegisterValueChangedCallback(evt => { skill.burstCount = Mathf.Clamp(evt.newValue, 1, 3); m_Context.MarkDirty(); });
+        box.Add(bursts);
+        var burstInterval = new FloatField("轮间隔（秒，≥0.2）") { value = skill.burstInterval };
+        burstInterval.RegisterValueChangedCallback(evt => { skill.burstInterval = Mathf.Max(0.2f, evt.newValue); m_Context.MarkDirty(); });
+        box.Add(burstInterval);
+        var recovery = new FloatField("弹幕通过后输出窗口（秒）") { value = skill.recoveryDuration };
+        recovery.RegisterValueChangedCallback(evt => { skill.recoveryDuration = Mathf.Max(0f, evt.newValue); m_Context.MarkDirty(); });
+        box.Add(recovery);
+        var multiplier = new FloatField("窗口受伤倍率 [1,2]") { value = skill.recoveryMultiplier };
+        multiplier.RegisterValueChangedCallback(evt => { skill.recoveryMultiplier = Mathf.Clamp(evt.newValue, 1f, 2f); m_Context.MarkDirty(); });
+        box.Add(multiplier);
 
         var dynamicFields = new VisualElement();
         box.Add(dynamicFields);

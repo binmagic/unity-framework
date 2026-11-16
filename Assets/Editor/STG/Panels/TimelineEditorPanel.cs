@@ -417,9 +417,9 @@ public class TimelineEditorPanel : IStgPanel
     {
         var model = m_Context.Model;
         string[] waves = { "w_intro_swarm", "w_scout_column", "w_intro_armored", "w_enemy_trio",
-            "w_intro_charger", "w_scout_v", "w_enemy_advanced_pair" };
+            "w_intro_charger", "w_scout_v", "w_enemy_advanced_pair", "w_elite_guard" };
         string[] traps = { "gate_plus2_left", "gate_minus1_right", "barrel_hp15", "gate_target_bonus",
-            "gate_tactical_choice", "gate_charge_center", "gate_hero_charge", "gate_choice_double", "gate_weapon_repair" };
+            "gate_tactical_choice", "gate_charge_center", "gate_hero_charge", "gate_choice_double", "gate_weapon_repair", "laser_lane_intro" };
         string[] bosses = { "boss_9001" };
         var missing = new List<string>();
         var waveIds = new HashSet<string>(model.enemyWaveTemplates.Select(x => x.templateId));
@@ -439,11 +439,12 @@ public class TimelineEditorPanel : IStgPanel
         model.timeline.duration = 90f;
         model.timeline.events = new List<StgTimelineEvent>
         {
-            Banner(0f, "拖动战机选择航线 · 蓝门增援，红门减员", 2.8f),
+            Banner(0f, "上下左右拖动战机 · 选择航线，躲避敌弹", 2.8f),
             Wave(3f, "w_intro_swarm", 0f),
             Trap(7f, "gate_plus2_left"), Trap(7f, "gate_minus1_right"),
             Wave(12f, "w_scout_column", .42f),
 
+            Banner(16f, "重装锁定当前位置 · 预警后移开躲弹", 2.8f),
             Wave(17f, "w_intro_armored", -.34f),
             Banner(20f, "击破补给目标 · 解锁前方增援门", 2.4f),
             Trap(21f, "barrel_hp15", 0f, 900f), Trap(24f, "gate_target_bonus"),
@@ -459,13 +460,16 @@ public class TimelineEditorPanel : IStgPanel
             Trap(59f, "gate_choice_double"),
             Wave(64f, "w_enemy_advanced_pair", 0f),
             Trap(69f, "gate_weapon_repair"),
+            Wave(70f, "w_elite_guard", .18f),
             Wave(74f, "w_scout_column", .42f),
             Wave(78f, "w_enemy_advanced_pair", -.22f),
+            Banner(78.5f, "激光航道 · 进入绿色安全缝，熄灭时可穿越", 2.5f),
+            Trap(79f, "laser_lane_intro"),
 
-            Banner(82f, "首领接近 · 保持火力，准备英雄技能", 2.5f),
+            Banner(82f, "首领接近 · 追瞄移开，横扫上下躲避", 2.5f),
             Boss(85f, "boss_9001")
         };
-        model.description = "首关完整节奏：增援选路教学、目标解锁、三选一战术补给、火力与英雄充能、精英压迫和首领战；全部由关卡编辑器时间轴配置。";
+        model.description = "首关完整节奏：增援选路教学、目标解锁、战术补给、精英缺口弹幕、激光航道和双阶段首领战；由关卡编辑器时间轴配置。";
         m_Context.MarkDirty();
         m_MultiSelected.Clear();
         m_SingleSelected = null;

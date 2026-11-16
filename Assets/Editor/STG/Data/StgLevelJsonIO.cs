@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using UnityEngine;
 using JsonData = StgJsonValue;
 
 // StgLevelEditorModel <-> JSON 读写，字段结构对齐 Docs/STG 关卡生成工具设计.md 第四节完整 JSON 示例
@@ -221,6 +222,7 @@ public static class StgLevelJsonIO
         behavior["type"] = t.behaviorType;
         behavior["fireInterval"] = t.behaviorFireInterval;
         behavior["bulletType"] = t.behaviorBulletType;
+        behavior["attackPattern"] = t.behaviorAttackPattern;
         behavior["role"] = t.behaviorRole;
         behavior["shotCount"] = t.behaviorShotCount;
         behavior["spreadAngle"] = t.behaviorSpreadAngle;
@@ -267,6 +269,10 @@ public static class StgLevelJsonIO
         j["interval"] = s.interval;
         j["bulletCount"] = s.bulletCount;
         j["spreadAngle"] = s.spreadAngle;
+        j["burstCount"] = s.burstCount;
+        j["burstInterval"] = s.burstInterval;
+        j["recoveryDuration"] = s.recoveryDuration;
+        j["recoveryMultiplier"] = s.recoveryMultiplier;
         j["duration"] = s.duration;
         j["width"] = s.width;
         j["rings"] = s.rings;
@@ -318,6 +324,7 @@ public static class StgLevelJsonIO
                 p["initialState"] = t.paramInitialState;
                 p["damage"] = t.paramDamage;
                 p["width"] = t.paramWidth;
+                p["safeGap"] = t.paramSafeGap;
                 break;
             case "destructible":
                 // hp/dropTableId 走通用字段
@@ -700,6 +707,7 @@ public static class StgLevelJsonIO
             t.behaviorType = GetString(j["behavior"], "type", "straight_down");
             t.behaviorFireInterval = GetFloat(j["behavior"], "fireInterval", 2.0f);
             t.behaviorBulletType = GetString(j["behavior"], "bulletType", "");
+            t.behaviorAttackPattern = GetString(j["behavior"], "attackPattern", "spread_shot");
             t.behaviorRole = GetString(j["behavior"], "role", "standard");
             t.behaviorShotCount = GetInt(j["behavior"], "shotCount", 1);
             t.behaviorSpreadAngle = GetFloat(j["behavior"], "spreadAngle", 0f);
@@ -746,6 +754,10 @@ public static class StgLevelJsonIO
         s.interval = GetFloat(j, "interval", 2.0f);
         s.bulletCount = GetInt(j, "bulletCount", 5);
         s.spreadAngle = GetFloat(j, "spreadAngle", 60f);
+        s.burstCount = Mathf.Clamp(GetInt(j, "burstCount", 1), 1, 3);
+        s.burstInterval = Mathf.Max(0.2f, GetFloat(j, "burstInterval", 0.4f));
+        s.recoveryDuration = Mathf.Max(0f, GetFloat(j, "recoveryDuration", 0f));
+        s.recoveryMultiplier = Mathf.Clamp(GetFloat(j, "recoveryMultiplier", 1f), 1f, 2f);
         s.duration = GetFloat(j, "duration", 0f);
         s.width = GetFloat(j, "width", 0f);
         s.rings = GetInt(j, "rings", 0);
@@ -791,6 +803,7 @@ public static class StgLevelJsonIO
             t.paramOffDuration = GetFloat(p, "offDuration", 0f);
             t.paramInitialState = GetString(p, "initialState", "on");
             t.paramWidth = GetFloat(p, "width", 0f);
+            t.paramSafeGap = GetFloat(p, "safeGap", 180f);
             t.paramPathType = GetString(p, "pathType", "");
             t.paramSpeed = GetFloat(p, "speed", 0f);
             t.paramSlowFactor = GetFloat(p, "slowFactor", 0f);

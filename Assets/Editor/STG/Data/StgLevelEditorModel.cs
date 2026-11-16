@@ -161,6 +161,7 @@ public class StgWaveTemplate
     public string behaviorType = "straight_down";
     public float behaviorFireInterval = 2.0f;
     public string behaviorBulletType = "";
+    public string behaviorAttackPattern = "spread_shot";
     public string behaviorRole = "standard";
     public int behaviorShotCount = 1;
     public float behaviorSpreadAngle = 0f;
@@ -201,6 +202,10 @@ public class StgBossSkill
     public float interval = 2.0f;
     public int bulletCount = 5;
     public float spreadAngle = 60f;
+    public int burstCount = 1;
+    public float burstInterval = 0.4f;
+    public float recoveryDuration = 0f;
+    public float recoveryMultiplier = 1f;
     public float duration = 0f;
     public float width = 0f;
     public int rings = 0;
@@ -241,6 +246,7 @@ public class StgTrapConfig
     public float paramOffDuration = 0f;
     public string paramInitialState = "on";
     public float paramWidth = 0f;
+    public float paramSafeGap = 180f;
     public string paramPathType = "";
     public float paramSpeed = 0f;
     public float paramSlowFactor = 0f;

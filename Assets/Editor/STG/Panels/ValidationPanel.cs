@@ -273,7 +273,8 @@ public class ValidationPanel : IStgPanel
                     issues.Add(new Issue { Severity = Severity.Error, Message = $"数字门「{t.trapId}」三选一必须配置恰好 3 个不同的 effectId" });
                 var supportedEffects = new HashSet<string> {
                     "eff_zero", "eff_plus1", "eff_plus2", "eff_plus5", "eff_double", "eff_weapon", "eff_repair",
-                    "eff_minus1", "eff_minus2", "eff_haste", "eff_freeze", "eff_pierce", "eff_homing", "eff_route_mass", "eff_route_pierce", "20001", "20002", "20003", "20004", "20005"
+                    "eff_minus1", "eff_minus2", "eff_haste", "eff_freeze", "eff_pierce", "eff_homing", "eff_route_mass", "eff_route_pierce", "eff_route_homing",
+                    "eff_primary_boost", "eff_secondary_boost", "eff_skill_boost", "20001", "20002", "20003", "20004", "20005"
                 }; // 与 StgTriggerEnum.EffectTable 同步。
                 foreach (var id in choices.Where(id => !supportedEffects.Contains(id)))
                     issues.Add(new Issue { Severity = Severity.Error, Message = $"数字门「{t.trapId}」三选一效果「{id}」不存在" });
