@@ -252,6 +252,14 @@ public sealed class UIRecognizeWindow : EditorWindow
                 }
             }
 
+            using (new EditorGUI.DisabledScope(!CanSlice()))
+            {
+                if (GUILayout.Button("切图", GUILayout.Width(60f)))
+                {
+                    Slice();
+                }
+            }
+
             note = EditorGUILayout.TextField(note);
             using (new EditorGUI.DisabledScope(busy || tree.Nodes.Count <= 1))
             {
@@ -311,6 +319,30 @@ public sealed class UIRecognizeWindow : EditorWindow
         }
 
         StyleReferenceWindow.Open(snapshot);
+    }
+
+    bool CanSlice()
+    {
+        return image != null && !busy && SlicePlan.Build(tree.Nodes, imageWidth, imageHeight, "Assets", "image").Count > 0;
+    }
+
+    void Slice()
+    {
+        var source = SliceWriter.LoadSource(image);
+        if (source == null)
+        {
+            status = "原图无法读取";
+            return;
+        }
+
+        var directory = string.IsNullOrEmpty(imageGuid) ? "Assets" : Path.GetDirectoryName(AssetDatabase.GUIDToAssetPath(imageGuid));
+        var items = SlicePlan.Build(tree.Nodes, source.width, source.height, directory, image.name);
+        var writer = new SliceWriter(items, source, message =>
+        {
+            status = message;
+            Repaint();
+        });
+        writer.Run();
     }
 
     void DrawImage(Rect area)

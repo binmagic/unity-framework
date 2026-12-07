@@ -43,7 +43,13 @@ StylePrompt.cs: 风格生图提示词,布局、风格、文案三段固定在前
 StyleImageRequest.cs: 组装 /v1/images/edits 的 multipart,协议只作闸,只构造不发送
 StyleImageResponse.cs: 从响应正文取 b64_json,失败不抛异常
 StyleReferenceWindow.cs: 风格参考生图窗口,自持请求与泵,不走 EditorHttpPump;「写回识别界面」把生成图存成同目录新 png,识图窗口换图并清空标注
-UIRecognizeWindow.cs: 左栏原图与绿框,选中后可拖动/缩放;未知类型用虚线;右栏可增加/删除节点、拖拽层级;工具栏「模型」后是「参考图」,无原图、识别中或只有根时灰掉;ReplaceImage 接受风格图写回,换图时清空框;「清空」只留 root,置脏不写盘
+SliceKind.cs: 切图分组,typeId 决定九宫格、整图、RawImage 或不切;内部文字与模板节点不切
+SliceRect.cs: 宿主框收紧,探进阴影的边收到阴影内侧,收完不足 1 像素则放弃
+SlicePlan.cs: 由当前树算出每张切图的矩形、路径和边距,不改节点坐标
+SliceRedraw.cs: 单张重绘的请求组装,只发这一张切图,不发风格参考图
+SliceWriter.cs: 读原图、裁剪、逐张重绘并写 png,自持请求排队,重绘失败用切图原样落盘
+UIRecognizeWindow.cs: 左栏原图与绿框,选中后可拖动/缩放;未知类型用虚线;右栏可增加/删除节点、拖拽层级;工具栏「模型」后是「参考图」和「切图」,无原图、识别中或没有可切节点时灰掉;ReplaceImage 接受风格图写回,换图时清空框;「清空」只留 root,置脏不写盘
+Tests/SliceTests.cs: 切图分组、收紧、阴影文件名、重绘单图报文,以及切完节点坐标不变
 Tests/StyleReferenceTests.cs: 快照过滤、像素换算、提示词、multipart 与失败不覆盖
 Tests/RecognizeTreeTests.cs: 建树、拖拽、命中、TryAddChild、TrySetRect/边线命中、项目文件往返
 Tests/: EditMode 测试，与工具同在 Assembly-CSharp-Editor

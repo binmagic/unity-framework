@@ -20,6 +20,10 @@ unity-style-reference-generate-functional-design.md: 风格参考生图功能设
 
 unity-style-reference-generate-technical-design.md: 上者的技术实现。新窗口自持请求，打 OpenAI `/v1/images/edits`（两张 png + 提示词），不走 `EditorHttpPump`（全局单请求，关窗会掐掉别人）也不走 `IVisionProvider`。节点框是 0–1 归一化，进清单前换算成像素。Endpoint、Model、ApiKey 取生图配置；Protocol 只作闸，不换实现，非 OpenAI 拒绝发送。
 
+unity-slice-ui-assets-functional-design.md: 切 UI 组件图片资源的功能设计。识图窗口增加「切图」，先按框切出组件，再逐张重绘成去掉边缘杂物和残留投影的资源。按组件会不会被拉伸决定九宫格或整图；阴影单独识别、单独切、单独重绘，宿主框裁剪时收紧。文字不提取。不改原图，不改 .uirecognize，不生成 prefab。只写设计，不写代码。
+
+unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` 加进 catalog 即进识别提示词。分组、收紧、文件名是纯函数，不改 `RecognizeNode`；`RecognizeTree.Contains` 是私有的，宿主关系改走 `parentId`。原图不可读，切图侧自己读源文件。重绘复用 `/v1/images/edits` 但只发一张切图，自有泵逐张排队，失败回退到切图原样。Sprite 与 RawImage 的导入设置分开写。
+
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
 法则: 成员完整·一行一文件·父级链接·技术词前置

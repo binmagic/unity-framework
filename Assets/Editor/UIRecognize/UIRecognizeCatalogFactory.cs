@@ -62,6 +62,7 @@ public static class UIRecognizeCatalogFactory
             Dropdown(),
             ScrollView(),
             Panel(),
+            Shadow(),
             VerticalGroup(),
             HorizontalGroup(),
             GridGroup(),
@@ -244,6 +245,14 @@ public static class UIRecognizeCatalogFactory
             "成片的背景区域,里面还装着别的控件;导航栏、标签栏、卡片都归这里",
             "panel", "card", "container", "面板", "卡片", "navbar", "nav", "header", "顶栏", "导航栏",
             "tabbar", "bottomnav", "标签栏", "底栏", "tabs", "tab", "页签", "选项卡", "divider", "分割线");
+    }
+
+    static UiRecognizeEntry Shadow()
+    {
+        return Entry("ui-shadow", "阴影", 200, 200, false, string.Empty, string.Empty,
+            Kinds(), true,
+            "只有模糊的深色或半透明边缘,没有文字、没有图标,贴在按钮或面板外侧。不要把它算进按钮或面板的框",
+            "shadow", "阴影", "投影");
     }
 
     static UiRecognizeEntry VerticalGroup()
