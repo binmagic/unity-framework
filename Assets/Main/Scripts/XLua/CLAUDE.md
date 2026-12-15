@@ -17,10 +17,10 @@ Support/: 互操作支撑子目录
   UIEventTrigger.cs: UI 输入扩展，补长按判定并以委托暴露给 Lua 订阅
   UnityEngineObjectExtention.cs: Unity 对象判空适配，规避 Lua 感知不到假空对象的坑
   SFSObjectExtention.cs: 网络消息桥，让 Lua 高效消费 SmartFox SFSObject
-  BuildInInit.cs: 内建 C 扩展注册（rapidjson/lpeg 等 luaopen 入口）
-  UnitySystemProfilerApi.cs: 原生互操作层（CFuncUtils），P/Invoke 访问 C 导出接口与 Profiler
+  BuildInInit.cs: 内建 C 扩展注册（rapidjson/lpeg 等 luaopen 入口）；P/Invoke 签名与 native 对齐（luaL_traceback 为 void，WriteBufferToFile 用 int 长度）
+  UnitySystemProfilerApi.cs: 原生互操作层（CFuncUtils），P/Invoke 访问 C 导出接口与 Profiler；WriteBufferToFile 使用 int 长度，避免与 BuildInInit 的重复符号签名冲突
 Editor/: 编辑器工具子目录
-  GenConfig.cs: 代码生成配置，声明 CSharpCallLua 类型白名单与生成路径
+  GenConfig.cs: 代码生成配置，声明 CSharpCallLua 类型白名单、生成路径与 WebGL 专用 BlackList（屏蔽 Editor 有、player 无的 Material/QualitySettings/Spine 成员）
   XLuaMenu.cs: 编辑器菜单，把 Lua 源码导出为运行时可加载的 LuaTxt
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

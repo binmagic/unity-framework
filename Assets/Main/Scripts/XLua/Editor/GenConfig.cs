@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 XLua 的 [CSharpCallLua]/[GenPath] 特性与 CSObjectWrapEditor 生成器(编辑器期)
- * [OUTPUT]: 对外提供 GenConfig,声明需生成 wrap 代码的类型白名单与生成输出路径(XLuaGen)
- * [POS]: XLua/Editor 的代码生成配置源,决定 Lua 可调用哪些 C# 类型,是 xLua 静态导出的清单
+ * [OUTPUT]: 对外提供 GenConfig,声明需生成 wrap 代码的类型白名单、生成输出路径(XLuaGen) 与 WebGL 专用 BlackList
+ * [POS]: XLua/Editor 的代码生成配置源,决定 Lua 可调用哪些 C# 类型; WebGL 下额外屏蔽 Editor 有、player 无的 Material/QualitySettings/Spine 成员
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System.Collections.Generic;
@@ -776,6 +776,28 @@ public static class GenConfig
 		new List<string>(){ "UnityEngine.Input", "GetJoystickNames"},
 		new List<string>(){ "UnityEngine.QualitySettings", "GetAllRenderPipelineAssetsForPlatform"},
 		new List<string>(){ "UnityEngine.QualitySettings", "streamingMipmapsRenderersPerFrame"},
+
+#if UNITY_WEBGL
+		// WebGL player 的 UnityEngine.CoreModule API 面比 Editor 小；以下成员在 Editor 存在、player 不存在。
+		// 不屏蔽会在 WebGL 构建时生成非法包装（CS1061/CS0117）。
+		new List<string>(){ "UnityEngine.Material", "IsChildOf"},
+		new List<string>(){ "UnityEngine.Material", "RevertAllPropertyOverrides"},
+		new List<string>(){ "UnityEngine.Material", "IsPropertyOverriden"},
+		new List<string>(){ "UnityEngine.Material", "IsPropertyLocked"},
+		new List<string>(){ "UnityEngine.Material", "IsPropertyLockedByAncestor"},
+		new List<string>(){ "UnityEngine.Material", "SetPropertyLock"},
+		new List<string>(){ "UnityEngine.Material", "ApplyPropertyOverride"},
+		new List<string>(){ "UnityEngine.Material", "RevertPropertyOverride"},
+		new List<string>(){ "UnityEngine.Material", "parent"},
+		new List<string>(){ "UnityEngine.Material", "isVariant"},
+		new List<string>(){ "UnityEngine.QualitySettings", "IsPlatformIncluded"},
+		new List<string>(){ "UnityEngine.QualitySettings", "TryIncludePlatformAt"},
+		new List<string>(){ "UnityEngine.QualitySettings", "TryExcludePlatformAt"},
+		new List<string>(){ "UnityEngine.QualitySettings", "GetActiveQualityLevelsForPlatform"},
+		new List<string>(){ "UnityEngine.QualitySettings", "GetActiveQualityLevelsForPlatformCount"},
+		new List<string>(){ "Spine.Unity.SkeletonUtilityBone", "IncompatibleTransformMode"},
+		new List<string>(){ "Spine.Unity.SkeletonAnimation", "UpgradeTo43"},
+#endif
 		
 		new List<string>(){ "UnityEngine.UI.Graphic", "OnRebuildRequested"},
 		new List<string>(){ "UnityEngine.UI.Graphic", "OnValidate"},

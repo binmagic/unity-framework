@@ -236,5 +236,6 @@ Unity 菜单：
 | 工程有线程/文件 IO | WebGL 运行时报错 | Step 0 只扫描，Step 8 处理 |
 | 抖音 TTSDK 版本未知 | 新格式可能不兼容 | 安装 6.6.3+ 后实测 |
 | TapTap 插件版本未知 | 可能不支持 Unity 2022.3 | 记录插件版本，必要时换团结引擎 |
+| 自定义 XLua C 扩展源码缺失 | WebGL 链接报 undefined symbol | 从母工程/原 xLua 构建工程补入 `WebGLPlugins/` |
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

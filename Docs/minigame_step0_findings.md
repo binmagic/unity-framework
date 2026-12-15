@@ -131,7 +131,49 @@ UnityEngine_QualitySettingsWrap.cs: IsPlatformIncluded / TryIncludePlatformAt ..
 
 ---
 
-## 4. 已完成的自动化
+### 3.4 进入原生链接阶段后：自定义 XLua 扩展源码缺失
+
+完成以下修复后，C# 编译已经通过，构建推进到 WebGL 原生链接：
+
+- 以 WebGL 为目标重新生成 XLua 包装，`NetProxy` 包装不再生成，`NetworkManager` 使用 WebGL 分支签名。
+- 在 `GenConfig` 的 `[BlackList]` 中按 `UNITY_WEBGL` 屏蔽 `Material`/`QualitySettings`/Spine 的 Editor-only API。
+- `UnityPing` 在 WebGL 下回退回调 `-1`，不再引用 `System.Net.NetworkInformation.Ping`。
+- 从 XLua 上游补入 `WebGLPlugins/`，修复 Lua 核心 `lapi.c` 缺失。
+- 统一 `luaL_traceback` / `WriteBufferToFile` 的 P/Invoke 签名，消除 wasm-ld 的签名冲突。
+
+当前失败点：
+
+```text
+undefined symbol: BinToStackTable
+undefined symbol: CopyAndFreeStackTopBuf
+undefined symbol: GetStackTopBufLen
+undefined symbol: StackTopToBin
+undefined symbol: WriteBufferToFile
+undefined symbol: ZLibCompress / ZLibCompressBound / ZLibUnCompress
+undefined symbol: InitProfileDelegate
+undefined symbol: RegisterUnityLogger
+undefined symbol: loadPbSchemeBinary / pbn_* / luaopen_pb / luaopen_pbnode
+undefined symbol: luaopen_rapidjson / luaopen_lpeg / luaopen_mpack / luaopen_split / luaopen_native
+undefined symbol: xluaL_loadfile
+```
+
+这些符号来自项目自定义的 XLua C 扩展（cutils、protobuf/pbnode、rapidjson、lpeg、mpack、split、native 等），当前仓库只有 `xlua_webgl.cpp` 的 include 列表和 Android/iOS 预编译库，**没有对应的 C 源码**。WebGL 需要把这些源码补进 `WebGLPlugins/` 并在 `xlua_webgl.cpp` 中 include，不能靠空实现糊过去——否则 Lua 侧 JSON/Protobuf/压缩等能力会在运行时缺失。
+
+---
+
+## 3.5 当前构建阶段
+
+| 阶段 | 状态 |
+|---|---|
+| C# 编译 | **通过** |
+| IL2CPP 生成 | 通过 |
+| Lua 核心源码链接 | 通过（补入 `WebGLPlugins/` 后） |
+| 自定义 XLua 扩展链接 | **失败：源码缺失** |
+| 最终 WebGL 产物 | 未产出 |
+
+这次失败比之前更靠后，说明 XLua 目标一致性问题和 `UnityPing` 已经解决；剩下的是原生扩展资产问题，不是 C# 代码问题。
+
+
 
 | 能力 | 位置 | 状态 |
 |---|---|---|
@@ -148,10 +190,15 @@ UnityEngine_QualitySettingsWrap.cs: IsPlatformIncluded / TryIncludePlatformAt ..
 
 ### P0：先恢复“可构建”
 
-1. **建立 WebGL-safe 的 XLua 生成流程（不是简单重跑）**
+1. **补齐自定义 XLua C 扩展源码**
+   - 从母工程/原 xLua 构建工程取得 cutils、pbnode、protobuf、rapidjson、lpeg、mpack、split、native 等 C 源码。
+   - 放入 `WebGLPlugins/`，在 `Assets/Plugins/WebGL/xlua_webgl.cpp` 中 include。
+   - 不要用空实现绕过；Lua 侧会缺能力。
+   - 补齐后重跑 base WebGL 构建，目标：`Docs/minigame_step0_build.md` 结果变为 `Succeeded`。
+
+2. **保持 WebGL-safe 的 XLua 生成流程**
    - `Assets/Main/Scripts/XLuaGen/*` 被 `.gitignore:79` 忽略，构建机必须本地生成。
-   - 在 `GenConfig` 中用 `#if UNITY_WEBGL` 排除 `NetProxy`、`Material`、`QualitySettings` 等 target-specific 类型，或维护独立的 WebGL GenConfig。
-   - 生成后先跑 base WebGL 构建，确认 `NetProxy`/`NetworkManager`/Material/QualitySettings/Spine 错误消失。
+   - 生成前把 Active Build Target 切到 WebGL；`GenConfig` 已按 `#if UNITY_WEBGL` 屏蔽 Material/QualitySettings/Spine 的 Editor-only API。
    - 不要手改 `XLuaGenAutoRegister.cs` 和 `*Wrap.cs`。
 
 2. **处理 `UnityPing`**
@@ -195,6 +242,6 @@ UnityEngine_QualitySettingsWrap.cs: IsPlatformIncluded / TryIncludePlatformAt ..
 | TapTap game.zip 可启动/登录探测 | **未完成** |
 | 三端产物结构与大小记录 | **未完成** |
 
-**Step 0 当前结论：工具链和基线已落地，但工程被 XLua 生成代码与 WebGL 不支持 API 挡住，尚未进入三端平台包验证。**
+**Step 0 当前结论：C# 编译、IL2CPP 和 Lua 核心链接已经打通，构建卡在项目自定义 XLua C 扩展源码缺失；补齐源码前无法产出三端平台包。**
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

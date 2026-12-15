@@ -269,6 +269,8 @@ ai, androidjni, animation, assetbundle, audio, cloth, director, imageconversion,
 | **DOTween** | 动画缓动库 |
 | **Odin Inspector** | Unity 编辑器增强 |
 
+**WebGL 原生 Lua 源码**：工程根 `WebGLPlugins/` 提供 XLua WebGL 构建所需的 Lua 5.3.4 核心与 i64/perf/xlua 源码，由 `Assets/Plugins/WebGL/xlua_webgl.cpp` include；项目自定义 C 扩展（cutils/pbnode/rapidjson/lpeg/mpack/split/native）仍需补齐。
+
 ---
 
 ## 国际化

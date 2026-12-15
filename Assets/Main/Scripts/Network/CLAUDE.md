@@ -12,7 +12,7 @@
 - `FcmTokenMessage.cs`: 推送寻址上报（change.user.parseid），上报 Firebase 推送 token 与 appId。
 - `PushRecordMessage.cs`: 推送效果回收（push.record），上报推送到达/点击埋点并在回执后清缓存。
 - `FutureManager.cs`: 请求追踪中枢，为每条请求分配自增 futureId、登记发送时刻、结算应用层 RTT 与超时监测，是延迟统计唯一来源。
-- `UnityPing.cs`: 底层链路测速组件（MonoBehaviour），协程对 IP 发起 ICMP 探测回调耗时，服务选服/网络质量检测，独立于消息体系。
+- `UnityPing.cs`: 底层链路测速组件（MonoBehaviour），协程对 IP 发起 ICMP 探测回调耗时，服务选服/网络质量检测，独立于消息体系；WebGL 下 `System.Net.Ping` 不可用，直接回调 -1。
 - `BypassCertificate.cs`: HTTP 传输辅助，放行 HTTPS 证书校验供 UnityWebRequest 挂载，解决自签名/测试环境证书问题。
 - `protobuf/`: 预留空目录，规划承接 Protobuf 序列化协议，当前为空。
 
