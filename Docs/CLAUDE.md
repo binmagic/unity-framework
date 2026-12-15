@@ -26,6 +26,10 @@ unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` �
 
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
+minigame_plan.md: 多平台小游戏总计划（微信/抖音/TapTap）。锁定三平台构建矩阵、微信 Unity 转换/WX SDK/WASM 分包/网络适配、TapTap 官方硬约束（插件不可与 wx/minihost 共存、Unity 2022.3+、首包 60MB、Wasm 分包阈值、无多线程/原生插件/System.Net）、抖音 Native vs WebGL 方案与 TTSDK 6.6.3+ 新包体格式（旧 zip 不再维护、35.0.0+ 客户端）、登录账号契约、本仓库改造清单、构建隔离、CI/合规/测试/里程碑。是后续功能设计/技术设计的父计划。
+
+minigame_technical_design.md: 上者的客户端技术实现（无服务器版）。范围锁定为真实平台 SDK 探测 + Mock 登录/会话/PushInit/网络，不接 code2Session、openid、SmartFox、支付/广告/云存档；定义 PlatformServices、IPlatformRuntime、IAuthProvider/IAuthBackend、MockAuthBackend、AuthService、MiniGameBridge、启动状态机改造、登录 UI、构建隔离与产物校验，并给出 Step 0–12 的开发步骤、验收标准、风险回退和后续接服务端的替换点。
+
 法则: 成员完整·一行一文件·父级链接·技术词前置
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
