@@ -30,6 +30,10 @@ minigame_plan.md: 多平台小游戏总计划（微信/抖音/TapTap）。锁定
 
 minigame_technical_design.md: 上者的客户端技术实现（无服务器版）。范围锁定为真实平台 SDK 探测 + Mock 登录/会话/PushInit/网络，不接 code2Session、openid、SmartFox、支付/广告/云存档；定义 PlatformServices、IPlatformRuntime、IAuthProvider/IAuthBackend、MockAuthBackend、AuthService、MiniGameBridge、启动状态机改造、登录 UI、构建隔离与产物校验，并给出 Step 0–12 的开发步骤、验收标准、风险回退和后续接服务端的替换点。
 
+minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。
+
+minigame_step0_findings.md: Step 0 实测发现。记录本次基线的两次构建：含微信 SDK 时卡在 `Wx` 程序集的 `WebGLInput` 缺失；切 base 包集合后卡在 `XLuaGen` 过期包装（NetProxy/NetworkManager/Material/QualitySettings/Spine）与 `UnityPing` 的 `System.Net`。给出先重生成 XLua、再处理 WebGL 阻塞、最后做三端 spike 的顺序。
+
 法则: 成员完整·一行一文件·父级链接·技术词前置
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
