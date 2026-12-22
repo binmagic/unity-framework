@@ -195,7 +195,7 @@ local scroll_view_path = "BgGo/MiddleBg/ScrollView"
 ```lua
 -- 方式一：闭包（简单逻辑）
 self.close_btn:SetOnClick(function()
-    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Button)
+    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Button)
     self:CloseSelf()
 end)
 

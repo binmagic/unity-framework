@@ -459,6 +459,42 @@ LuaScripts/
 - 相关窗口 ≥ 3 个 → 用分组目录聚合
 - 不是独立窗口 → 公共组件目录（不注册 UIConfig）
 
+## 美术资源目录规范（`Assets/_Art_{命名空间}/`）
+
+**所有美术资源一律放在 `Assets/_Art_{命名空间}/...` 下，不限于 UI 目录。**
+现有实证：`Assets/_Art_LianLian/`（png/jpg/plist，按 `ItemSprites/`、`Direction/`、`Line/`、`Skin/`、`Audio/` 等用途分子目录）、`Assets/_Art_LastDay/`、`Assets/_Art_Barrel/`。
+
+### 目录格式
+
+- 顶层目录固定为 `Assets/_Art_{命名空间}/`，`{命名空间}` 用 PascalCase 的模块/项目标识（如 `LianLian`、`Mahjong`、`LastDay`、`Barrel`）。
+- 一个模块/项目一个 `_Art_` 目录，内部按资源用途分子目录，不按 UI/非 UI 划分。
+- 目录需带标准 folder `.meta`（`folderAsset: yes`）。
+
+### 归属资源
+
+以下资源必须归入 `Assets/_Art_{命名空间}/`：
+
+- 各类 `.png`、`.jpg`、`.psd`、`.tga` 等图片源文件
+- 精灵图（Sprite）及精灵图集（SpriteAtlas / `.spriteatlasv2`）
+- 由上述图片衍生的贴图、材质、美术字体、plist 等美术资产
+- 特效 prefab / 模型 prefab 等美术产物（沿用 `.../Effect/Prefab/...` 等既有子目录惯例）
+
+### 路径引用
+
+- 代码中一律用 `Assets/_Art_{命名空间}/...` 完整路径字符串，配合 `LoadSprite`、`UIAssets`、`VFXAssets` 等机制使用。
+- `ui-components-reference.md` 的 `LoadSprite` 路径以 `.png` 结尾，且必须位于 `_Art_{命名空间}/` 下。
+- `UIAssets` / `VFXAssets` 常量中指向美术目录的路径前缀统一为 `Assets/_Art_{命名空间}/...`。
+
+### 禁止事项
+
+1. **禁止把 png / 精灵图 / 图集等美术资源放在非 `Assets/_Art_{命名空间}/` 目录**（如 `Assets/Main/Prefabs/`、`Assets/Main/Sprites/`、`Assets/{模块}/Sprites/`）
+2. **禁止新建不带 `_Art_` 前缀的美术顶层目录**
+3. **禁止 `{命名空间}` 用小写、下划线或自创缩写**（统一 PascalCase）
+4. **禁止硬编码绕过 `_Art_` 目录的美术路径**（资源路径统一走 `UIAssets` / `VFXAssets` / `LoadSprite`）
+
+> **音效例外**：框架 `SoundAssets` 播放的音效仍按 `SoundAssets` 规则放 `Assets/Main/Sound/`；模块自带音频可随美术包放 `Audio/`（如 `_Art_LianLian/Audio/`）。
+> **边界**：UI 窗口 prefab 仍按 `UIConfig.PrefabPath` 放 `Assets/Main/Prefabs/UI/`（与 Lua 目录镜像），不受本规范约束；本规范管的是图片/精灵图/图集等美术源资源，以及美术目录下的特效/模型 prefab。
+
 ## UIAssets 资源路径注册规则
 
 文件路径：`Assets/Main/LuaScripts/Global/EnumType.lua`（全局表 `UIAssets`，约 547 行起）
@@ -489,7 +525,7 @@ UIAssets =
 - 缩进：4 空格
 - 逻辑名：PascalCase，通常与 prefab 文件名一致
 - 路径：必须是 `Assets/` 开头的完整路径，以 `.prefab` 结尾
-- 路径前缀允许 `Assets/Main/Prefabs/...` 或 `Assets/_Art_LastDay/...` 等实际美术目录（不限于 UI 目录）
+- 路径前缀允许 `Assets/Main/Prefabs/...` 或 `Assets/_Art_{命名空间}/...`；**美术资源统一放后者**（见「美术资源目录规范」），不限于 UI 目录
 
 ### 带格式化参数的路径
 
@@ -558,7 +594,7 @@ VFXAssets =
 - 格式为 `逻辑名 = '完整特效路径',`（注意现有代码用**单引号**，保持一致）
 - 缩进：4 空格
 - 逻辑名：PascalCase，建议以 `Eff` 结尾（如 `UITopLevelUpEff`、`UISonBuildCellEff`）
-- 路径：特效 prefab 一般在美术特效目录下，如 `Assets/_Art_LastDay/Effect/Prefab/...` 或 `Assets/_Art_Barrel/Effect/Prefab/...`，以 `.prefab` 结尾
+- 路径：特效 prefab 位于 `Assets/_Art_{命名空间}/Effect/Prefab/...`（如 `_Art_LastDay`、`_Art_Barrel`），以 `.prefab` 结尾；见「美术资源目录规范」
 - 特效 prefab 命名通常以 `Eff_` / `VFX_` 开头（美术规范）
 - 带运行时拼接的路径用 `%s` 占位（如 `UIMainNewPath = '.../UIPVEMain/%s.prefab'`）
 
@@ -602,7 +638,7 @@ self:RemoveUIEffect(VFXAssets.UITopLevelUpEff)
 
 ### 用途
 
-`SoundAssets` 是**音效路径常量表**，把逻辑名映射到音效资源路径，配合 `SUSoundUtil` 播放接口使用。
+`SoundAssets` 是**音效路径常量表**，把逻辑名映射到音效资源路径，配合 `SoundUtil` 播放接口使用。
 涵盖：界面音效、收取/建造音效、按钮音效、英雄/科技音效、场景音效、活动音效等。
 
 ### 格式规则
@@ -645,16 +681,16 @@ SoundAssets =
 
 ```lua
 -- 播放普通音效
-SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Button)
+SoundUtil.PlayEffect(SoundAssets.Music_Effect_Button)
 
 -- 播放循环音效（播放后需 stop）
-SUSoundUtil.PlayLoopEffect(SoundAssets.XXX)
+SoundUtil.PlayLoopEffect(SoundAssets.XXX)
 
 -- 播放背景音乐
-SUSoundUtil.PlaySound(SoundAssets.XXX)
+SoundUtil.PlaySound(SoundAssets.XXX)
 
 -- 拼接动态后缀（同类多个音效）
-SUSoundUtil.PlayEffect(SoundAssets.Click_Monster_Female .. tostring(index))
+SoundUtil.PlayEffect(SoundAssets.Click_Monster_Female .. tostring(index))
 
 -- 也可直接调 C# 接口
 CS.GameEntry.Sound:PlayEffect(SoundAssets.Music_Effect_Click_Enemy1)
@@ -667,7 +703,7 @@ CS.GameEntry.Sound:PlayEffect(SoundAssets.Music_Effect_Click_Enemy1)
 | `OpenWindow` 打开的独立窗口 | `UIConfig` + `UIWindowNames` | `UIManager:OpenWindow` |
 | 直接实例化的 cell / item / 子组件 | `UIAssets` | `InstantiateAsync` / `AddComponent` |
 | 挂在 UI 节点上的粒子/动效特效 | `VFXAssets` | `AddUIEffect` / `RemoveUIEffect` |
-| 音效 / 音乐 | `SoundAssets` | `SUSoundUtil.PlayEffect` / `PlaySound` |
+| 音效 / 音乐 | `SoundAssets` | `SoundUtil.PlayEffect` / `PlaySound` |
 
 ### 禁止事项
 
