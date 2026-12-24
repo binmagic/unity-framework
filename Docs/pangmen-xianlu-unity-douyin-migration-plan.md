@@ -27,7 +27,7 @@
 | 逻辑/界面 | `core/` 约 4170 行、`game/` 约 2424 行、`ui/` 约 6460 行、`main.js` 约 160 行 |
 | 配置 | 15 张 xlsx：bag / building / const / dungeon / item / job / level / merge / monster / player / plot / realm / resource / shop / skill |
 | 美术 | 95 张 PNG + 1 张 JPG，约 115MB；无音频素材，音效由 WebAudio 现场合成 |
-| 存档 | `localStorage`，当前结构 v6（含 `bagLayout`、坊市、暂存架、临时背包、设置等） |
+| 存档 | `localStorage`，当前结构 v7（含 `bagLayout`、坊市、暂存架、临时背包、设置等） |
 | 测试 | `npm run check`（配置校验 + 假 DOM 冒烟），文档记录 228 项 |
 | 平台能力 | 无真实广告/登录/分享调用；仅有广告购买计数和配额逻辑，以及“无广告 SDK”的旧隐私文案 |
 
@@ -167,7 +167,7 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 ### 5.2 存档与数据迁移
 
 - 存档 JSON 由 Lua `Profile` 序列化，经 C# `SaveService` 落到平台存储；Editor 用本地文件，抖音用 `tt.setStorageSync`/文件系统能力，避免直接依赖 `PlayerPrefs` 的大尺寸限制。
-- 保留源存档 v6 结构（`shop/treasures/materials/bagLevel/bagLayout/bagStaging/tempBag/market/adUsed/...`）与版本迁移函数；首次启动能读旧 v5/v6。
+- 保留源存档 v7 结构（`shop/treasures/materials/bagLevel/bagLayout/bagStaging/tempBag/market/adUsed/...`）与版本迁移函数；首次启动能读旧 v3–v6。
 - 源 H5 支持导出/导入存档；迁移后保留导出/导入，并将“导入 H5 导出的 JSON”作为一次性兼容入口（字段相同，无需重做迁移规则）。
 - 存档写盘集中在 `Profile` 的事件出口，禁止 UI 直接落盘；导出/导入前做结构校验，失败不覆盖当前存档。
 
@@ -245,8 +245,8 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 
 ### 6.1 实施进度（2026-12-24）
 
-- **P1 配置层：已完成。** 15 张 xlsx 已复制到 `Tools/PangMenConfig/Configurations/`；`node build-config.mjs check` 契约检查通过（15 表、699 行），`verify` 与仓库内 15 个 `PangMen_*.lua` 逐字节一致；`PangMenConfig` 已迁移 H5 的表索引、派生数据、解析函数与校验，`PangMenShape` 已迁移；`npm test` 在 fengari 下 195 项断言通过。**剩余**：资源/美术转换、图集/AB 打包、程序化立绘烘焙、素材权利清单。
-- **P2 离线模拟：进行中。** 下一步从 `Profile`/存档、`StorageBag`/`Inventory`、`Market` 开始，继续以 H5 v0.2.73 为 oracle 做同种子/同指令序列比对。
+- **P1 配置层：已完成。** 15 张 xlsx 已复制到 `Tools/PangMenConfig/Configurations/`；`node build-config.mjs check` 契约检查通过（15 表、699 行），`verify` 与仓库内 15 个 `PangMen_*.lua` 逐字节一致；`PangMenConfig` 已迁移 H5 的表索引、派生数据、解析函数与校验，`PangMenShape` 已迁移；`test-config.lua` 在 fengari 下 195 项断言通过。**剩余**：资源/美术转换、图集/AB 打包、程序化立绘烘焙、素材权利清单。
+- **P2 离线模拟：进行中。** 已落 `PangMenEmitter`、`PangMenTime`、`PangMenJson`、`PangMenBit`、`PangMenRng`、`PangMenMarketRoll`、`PangMenProfile`、`PangMenStorageBag`、`PangMenSettlement`、`PangMenReadyRoom`；`PangMenProfile` 覆盖存档 v7 与 v3–v6 迁移、灵石/道行/职业/储物袋/坊市/暂存架/临时背包/挂机/图鉴/设置/结算规则；`PangMenStorageBag` 覆盖占格/移动/交换/合成/售卖/暂存/临时背包落位/升级/自动整理；`PangMenSettlement` 覆盖掉落三段清单与胜负结算，`PangMenReadyRoom` 覆盖机器人准备顺序/间隔、真人准备压缩窗口与开局锁。H5 v0.2.73 oracle 已比对 RNG/MarketRoll、Profile、StorageBag、Settlement、ReadyRoom，当前 0 diff；`npm test` 在 fengari 下 195+226 项断言通过。**剩余**：坊市管理器/货架 UI 数据源、地图/房间、战斗/AI/怪物、图鉴/剧情引导的剩余逻辑与对应 oracle。
 - **P0 / P3–P6：未开始。** P0 的 WebGL/XLua 自定义扩展与 TTSDK 仍是平台侧最高优先级阻塞。
 
 **里程碑**：
@@ -270,7 +270,7 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 - 成长：两个职业独立境界；道行封顶；破境只升出战职业；异象与头像解锁；图鉴只显示已解锁。
 - 挂机：5 分钟轮次、灵石燃料、在线离线计时、分批领取、灵石不足中断、取消；道行封顶。
 - 剧情/引导：唯一 `plot.xlsx` 事件链；台词来自表；点任意处推进；师父开关与高亮。
-- 存档：v5/v6 读取与迁移、导出/导入、重置、旧设置补默认值；非法导入不覆盖。
+- 存档：v3–v6 读取与迁移、v7 结构、导出/导入、重置、旧设置补默认值；非法导入不覆盖。
 - 平台：TTSDK 初始化/隐私、存储、音频、振动、生命周期；广告只有完整观看才发奖；首启 60 秒和 1 关卡内不展示；包内无 GM/调试入口。
 
 ### 7.2 技术验收
@@ -303,7 +303,7 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 | 源文档多版本冲突/规则漂移 | 迁移已废弃功能 | 冻结基线 v0.2.73 + 坊市 v1.1；每个系统开工前以代码和最新设计双确认；废弃规则列清单 |
 | 素材版权/水印/AI 生成图 | 审核或法律风险 | P1 出素材权利清单；上线前替换/去水印；保留生成记录/授权凭证 |
 | 广告/隐私/防沉迷/登录要求变化 | 提交审核被拒 | 平台能力实现抽象层；P5 前按最新官方文档做合规清单；不把旧 H5 的“无广告 SDK”文案带进新包 |
-| 存档/配置数据差异 | 玩家存档损坏、数值错乱 | v6 schema 固定、迁移幂等、导入校验；源 H5 作为 oracle；存档备份/回滚 |
+| 存档/配置数据差异 | 玩家存档损坏、数值错乱 | v7 schema 固定、迁移幂等、导入校验；源 H5 作为 oracle；存档备份/回滚 |
 | 范围膨胀（联机、分享、支付、排行榜） | 首版延期 | 本方案明确不做；接口预留但不实现；先跑通单人完整循环 |
 
 ---

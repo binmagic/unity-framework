@@ -1,7 +1,7 @@
 # Game/
 > L2 | 父级: ../../../CLAUDE.md
 
-游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含 `LianLian/` 预留脚手架与 `PangMen/` 迁移模块；`PangMen` 已落配置层与形状算法，后续模拟层按迁移方案继续。
+游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含 `LianLian/` 预留脚手架与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom 等 P2 纯逻辑，后续模拟层按迁移方案继续。
 
 ## LianLian 规划
 将在 `Game/LianLian/` 下落地连连看业务模块：
@@ -13,13 +13,24 @@
 ## PangMen 迁移模块
 - 配置表由 `Tools/PangMenConfig` 从 15 张 xlsx 生成到 `Assets/Main/DataTable/Lua/LuaDatatable/PangMen_*.lua`，表名注册在 `Global/EnumType.lua` 的 `TableName`。
 - `Game/PangMen/Config/`：运行时配置访问层，入口 `PangMenConfig` 单例；通过 `LocalController` 懒加载 `PangMen_*` 表，再按 H5 `core/config.js` 的语义做索引/派生/解析/校验。
-- `Game/PangMen/DataCenter/`：纯数据与算法模块，当前 `PangMenShape` 迁移自 `core/shape.js`；后续 `Profile`、`StorageBag`、`Market` 等按迁移方案落在这里或 `Simulation/`。
+- `Game/PangMen/DataCenter/`：纯数据与算法模块，已落 `PangMenShape`、`PangMenProfile`（存档 v7/迁移/经济/职业/坊市/挂机/结算）、`PangMenStorageBag`（占格/移动/合成/售卖/升级）、`PangMenEmitter`、`PangMenRng`、`PangMenMarketRoll`；后续 `Market` 管理器、图鉴/剧情引导按迁移方案落在这里。
+- `Game/PangMen/Simulation/`：战斗与准备纯逻辑，已落 `PangMenSettlement`（掉落三段清单/胜负结算桥）、`PangMenReadyRoom`（机器人准备顺序/窗口/开局锁）；后续地图/房间、战斗/AI/怪物。
 - UI 不放这里：旁门 UI 后续走顶层 `UI/`，前缀 `UI.PangMen.`。
 - 迁移方案与阶段进度见 `Docs/pangmen-xianlu-unity-douyin-migration-plan.md`。
 
 ## 成员清单
 - `PangMen/Config/PangMenConfig.lua`：配置单例，表索引、派生数据（资源/道具/建筑/境界/关卡/怪物/职业/商店/合成/洞府）、解析函数与配置校验；测试见 `Tools/PangMenConfig/test-config.lua`。
 - `PangMen/DataCenter/PangMenShape.lua`：储物袋形状解析/旋转/外轮廓/中心格算法，返回 `{ rows, w, h, cells, key }`。
+- `PangMen/DataCenter/PangMenProfile.lua`：存档 v7 与 v3–v6 迁移、灵石/道行/职业/储物袋/坊市/暂存架/临时背包/挂机/图鉴/设置/结算规则，事件基类为 `PangMenEmitter`。
+- `PangMen/DataCenter/PangMenStorageBag.lua`：储物袋视图与操作，负责占格、移动/交换、合成、售卖、暂存/临时背包落位、升级和自动整理。
+- `PangMen/DataCenter/PangMenEmitter.lua`：`on/off/emit` 轻量事件基类，`on` 返回取消订阅闭包。
+- `PangMen/DataCenter/PangMenRng.lua`：mulberry32 确定性随机源，提供 `next/int/range/pick/chance/shuffle/state/setState/randomSeed`。
+- `PangMen/DataCenter/PangMenMarketRoll.lua`：FNV-1a 货单种子与加权放回抽样。
+- `PangMen/Util/PangMenTime.lua`：毫秒时间戳与本地 `YYYY-M-D` 日期串。
+- `PangMen/Util/PangMenJson.lua`：纯 Lua JSON 编解码（存档导出/导入）。
+- `PangMen/Util/PangMenBit.lua`：32 位无符号算术，规避 Fengari/32 位整数溢出。
+- `PangMen/Simulation/PangMenSettlement.lua`：结算掉落分发（储物袋→临时背包→丢失）与 `settleBattle` 胜负结算桥。
+- `PangMen/Simulation/PangMenReadyRoom.lua`：准备房间，按关卡座位数布座、机器人准备时序与真人准备后的窗口压缩、全员就绪开局锁。
 - `LianLian/`：暂无 .lua 文件，保留规划。
 
 [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md

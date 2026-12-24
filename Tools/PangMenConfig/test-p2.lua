@@ -1,0 +1,599 @@
+--[[
+-- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen 的 P2 纯逻辑模块
+-- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom 的关键行为与 H5 对齐，失败时以非零退出
+-- [POS]: P2 模拟层回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua
+-- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+--]]
+
+local script = arg and arg[0] or 'test-p2.lua'
+local dir = script:match('^(.*)[/\\]') or '.'
+dir = dir:gsub('\\', '/')
+local root = dir .. '/../..'
+package.path = root .. '/Assets/Main/LuaScripts/?.lua;' .. root .. '/Assets/Main/DataTable/Lua/?.lua;' .. package.path
+
+require "Framework.Common.BaseClass"
+Singleton = require "Framework.Common.Singleton"
+Logger = { LogWarning = function(msg) print('WARN ' .. msg) end }
+
+TableName = {
+    PangMen_Item = "PangMen_item",
+    PangMen_Building = "PangMen_building",
+    PangMen_Monster = "PangMen_monster",
+    PangMen_Skill = "PangMen_skill",
+    PangMen_Player = "PangMen_player",
+    PangMen_Const = "PangMen_const",
+    PangMen_Level = "PangMen_level",
+    PangMen_Realm = "PangMen_realm",
+    PangMen_Job = "PangMen_job",
+    PangMen_Shop = "PangMen_shop",
+    PangMen_Merge = "PangMen_merge",
+    PangMen_Bag = "PangMen_bag",
+    PangMen_Plot = "PangMen_plot",
+    PangMen_Dungeon = "PangMen_dungeon",
+    PangMen_Resource = "PangMen_resource",
+}
+
+local stub = {}
+function stub:getTable(name) return require("LuaDatatable." .. name) end
+LocalController = {}
+function LocalController:instance() return stub end
+
+local PangMenConfig = require "Game.PangMen.Config.PangMenConfig"
+local PangMenProfile = require "Game.PangMen.DataCenter.PangMenProfile"
+local PangMenStorageBag = require "Game.PangMen.DataCenter.PangMenStorageBag"
+local PangMenEmitter = require "Game.PangMen.DataCenter.PangMenEmitter"
+local PangMenTime = require "Game.PangMen.Util.PangMenTime"
+local PangMenJson = require "Game.PangMen.Util.PangMenJson"
+local PangMenBit = require "Game.PangMen.Util.PangMenBit"
+local PangMenRng = require "Game.PangMen.DataCenter.PangMenRng"
+local PangMenMarketRoll = require "Game.PangMen.DataCenter.PangMenMarketRoll"
+local PangMenSettlement = require "Game.PangMen.Simulation.PangMenSettlement"
+local PangMenReadyRoom = require "Game.PangMen.Simulation.PangMenReadyRoom"
+local cfg = PangMenConfig:GetInstance()
+
+local pass, fail = 0, 0
+local function check(cond, name)
+    if cond then
+        pass = pass + 1
+    else
+        fail = fail + 1
+        print('FAIL ' .. name)
+    end
+end
+
+local function deepEqual(a, b)
+    if a == b then return true end
+    if type(a) ~= type(b) or type(a) ~= 'table' then return false end
+    for k, v in pairs(a) do
+        if not deepEqual(v, b[k]) then return false end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
+local function show(v)
+    if type(v) == 'table' then
+        local ok, s = pcall(PangMenJson.encodeCompact, v)
+        if ok then return s end
+    end
+    return tostring(v)
+end
+
+local function eq(actual, expected, name)
+    check(deepEqual(actual, expected), name .. ' (actual=' .. show(actual) .. ')')
+end
+
+local function lootCounts(list)
+    local out = {}
+    for i, p in ipairs(list or {}) do
+        out[i] = { kind = p.kind, id = p.id, count = p.count }
+    end
+    return out
+end
+
+local function near(actual, expected, eps, name)
+    check(type(actual) == 'number' and math.abs(actual - expected) <= eps,
+        name .. ' (actual=' .. tostring(actual) .. ', expected=' .. tostring(expected) .. ')')
+end
+
+-- ---- Emitter ----
+local emitter = PangMenEmitter.New()
+local calls = {}
+local unsubscribe = emitter:on('x', function(v) calls[#calls + 1] = v end)
+emitter:emit('x', 1)
+emitter:emit('x', 2)
+unsubscribe()
+emitter:emit('x', 3)
+eq(calls, { 1, 2 }, 'emitter on/emit/unsubscribe')
+
+-- ---- Time ----
+check(type(PangMenTime.nowMs()) == 'number' and PangMenTime.nowMs() > 0, 'time nowMs')
+local time0 = os.date('*t', 0)
+eq(PangMenTime.dateStr(0), string.format('%d-%d-%d', time0.year, time0.month, time0.day), 'time dateStr epoch')
+local fixedTime = os.time({ year = 2026, month = 12, day = 24, hour = 12, min = 0, sec = 0 }) * 1000.0
+eq(PangMenTime.dateStr(fixedTime), '2026-12-24', 'time dateStr fixed')
+check(type(PangMenTime.todayStr()) == 'string' and PangMenTime.todayStr():match('^%d+%-%d+%-%d+$') ~= nil, 'time todayStr')
+
+-- ---- Json ----
+local jsonObj = { b = 2, a = { 1, 'x', true, false }, s = 'he said "hi"\n', n = -1.5, e = {} }
+local jsonText = PangMenJson.encodeCompact(jsonObj)
+eq(jsonText, '{"a":[1,"x",true,false],"b":2,"e":{},"n":-1.5,"s":"he said \\"hi\\"\\n"}', 'json compact/sorted keys')
+eq(PangMenJson.decode(jsonText), jsonObj, 'json roundtrip')
+eq(PangMenJson.encodeCompact({}), '{}', 'json empty table')
+eq(PangMenJson.encodeCompact({ 1, 2, 3 }), '[1,2,3]', 'json array')
+eq(PangMenJson.decode('1e3'), 1000, 'json exponent number')
+local badJson, jsonErr = PangMenJson.decode('{bad}')
+check(badJson == nil and jsonErr ~= nil, 'json invalid input')
+check(PangMenJson.encode({ a = 1 }, true):find('\n', 1, true) ~= nil, 'json pretty')
+
+-- ---- Bit ----
+eq(PangMenBit.u32(-1), 4294967295, 'bit u32 negative')
+eq(PangMenBit.u32(4294967296), 0, 'bit u32 wrap')
+eq(PangMenBit.xor32(0x12345678, 0x9ABCDEF0), 2290649224, 'bit xor')
+eq(PangMenBit.imul32(0xFFFFFFFF, 2), 4294967294, 'bit imul')
+eq(PangMenBit.or32(0x0F0F0F0F, 0xF0F0F0F0), 4294967295, 'bit or')
+eq(PangMenBit.shr32(0x80000000, 1), 0x40000000, 'bit shr')
+eq(PangMenBit.add32(0xFFFFFFFF, 1), 0, 'bit add')
+
+-- ---- Rng ----
+local next1 = {
+    0.62707394058816135, 0.0027357211802154779, 0.52744703995995224,
+    0.98105096747167408, 0.96837789821438491,
+}
+local rngNext = PangMenRng.New(1)
+for i = 1, 5 do
+    near(rngNext:next(), next1[i], 1e-15, 'rng next seed 1 #' .. i)
+end
+local rngInt = PangMenRng.New(1)
+eq({ rngInt:int(10), rngInt:int(10), rngInt:int(10) }, { 6, 0, 5 }, 'rng int')
+local rngRange = PangMenRng.New(1)
+eq({ rngRange:range(5, 10), rngRange:range(5, 10) }, { 8, 5 }, 'rng range')
+local rngChance = PangMenRng.New(1)
+eq({ rngChance:chance(50), rngChance:chance(50), rngChance:chance(50) }, { false, true, false }, 'rng chance')
+eq(PangMenRng.New(1):shuffle({ 1, 2, 3, 4, 5 }), { 5, 3, 2, 1, 4 }, 'rng shuffle')
+eq(PangMenRng.New(1):pick({ 'a', 'b', 'c' }), 'b', 'rng pick')
+local rngState = PangMenRng.New(1)
+rngState:next()
+local savedState = rngState:state()
+local rngState2 = PangMenRng.New(2)
+rngState2:setState(savedState)
+near(rngState2:next(), rngState:next(), 1e-15, 'rng state/setState')
+local randomSeed = PangMenRng.randomSeed()
+check(type(randomSeed) == 'number' and randomSeed >= 1 and randomSeed <= 4294967295, 'rng randomSeed')
+
+-- ---- MarketRoll ----
+eq(PangMenMarketRoll.seedOf('灵材', 3), 2644138815, 'marketroll seedOf 灵材 3')
+eq(PangMenMarketRoll.seedOf('珍宝', 1), 3940932884, 'marketroll seedOf 珍宝 1')
+eq(PangMenMarketRoll.seedOf('a', 'b'), 474195370, 'marketroll seedOf a b')
+eq(PangMenMarketRoll.seedOf('灵材', 0), 1033340296, 'marketroll seedOf 灵材 0')
+local rollPool = {
+    { value = 'a', weight = 1 },
+    { value = 'b', weight = 2 },
+    { value = 'c', weight = 3 },
+    { value = 'd' },
+}
+eq(PangMenMarketRoll.rollWeighted(rollPool, 12, PangMenRng.New(1)),
+    { 'c', 'a', 'c', 'd', 'd', 'b', 'c', 'c', 'b', 'd', 'c', 'c' }, 'marketroll weighted')
+
+-- ---- Profile / StorageBag ----
+local clock = { now = 1000000 }
+local storage = PangMenProfile.newMemoryStorage()
+local profile = PangMenProfile.New(cfg, storage, {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+eq(profile.data.version, 7, 'profile default version')
+eq(profile.data.settings.quality, 'high', 'profile default quality')
+eq(profile:guideOn(), true, 'profile default guideOn')
+
+profile:chooseFirstJob('100001')
+eq(profile.data.storyDone, true, 'profile chooseFirstJob storyDone')
+eq(profile.data.currentJob, '100001', 'profile chooseFirstJob currentJob')
+eq(profile.data.jobs['100001'].unlocked, true, 'profile chooseFirstJob unlocked')
+eq(profile:unlockJob('200001').ok, false, 'profile unlockJob lacks lingShi')
+profile:addLingShi(1000)
+eq(profile:lingShi(), 1000, 'profile addLingShi')
+eq(profile:unlockJob('200001').ok, true, 'profile unlockJob ok')
+eq(profile:lingShi(), 800, 'profile unlockJob cost')
+eq(profile:setCurrentJob('200001').ok, true, 'profile setCurrentJob ok')
+eq(profile.data.currentJob, '200001', 'profile setCurrentJob current')
+
+eq(profile:gmAddItem(90001, 50).ok, true, 'profile gmAddItem lingShi')
+eq(profile:lingShi(), 850, 'profile gmAddItem lingShi count')
+eq(profile:gmAddItem('daoxing', 5).ok, true, 'profile gmAddItem daoxing')
+eq(profile:daoXing(), 5, 'profile gmAddItem daoxing count')
+eq(profile:gmAddItem(90002, 1).ok, false, 'profile gmAddItem in-game resource rejected')
+profile:setCurrentJob('100001')
+
+eq(profile:updateSettings({ musicOn = false, musicVolume = 0.2, quality = 'low' }).musicOn, false, 'profile updateSettings musicOn')
+eq(profile:quality(), 'low', 'profile updateSettings quality')
+eq(profile:lowQuality(), true, 'profile updateSettings lowQuality')
+eq(PangMenProfile.normalizeSettings({ musicVolume = 2, sfxVolume = -1, quality = 'weird' }),
+    { musicOn = true, musicVolume = 1, sfxOn = true, sfxVolume = 0, vibrateOn = true, quality = 'high' }, 'profile normalizeSettings')
+profile:markTutorial('first')
+eq(profile:tutorialDone('first'), true, 'profile markTutorial')
+profile:setGuideOn(false)
+eq(profile:guideOn(), false, 'profile setGuideOn')
+
+profile:addLingShi(1000 - profile:lingShi())
+profile:addToBag('shop', 11001, 3)
+profile:addToBag('shop', 11002, 2)
+profile:addToBag('material', 60001, 5)
+profile:addToBag('material', 60002, 4)
+profile:addToBag('treasure', 50001, 3)
+
+local bag = PangMenStorageBag.New(cfg, profile)
+eq(#bag.entries, 11, 'bag initial entry count')
+eq(bag.cols, 6, 'bag cols')
+eq(bag.rows, 4, 'bag rows level 1')
+eq(bag.capacity, 24, 'bag capacity level 1')
+eq(bag.lingCount, 1000, 'bag lingCount')
+eq(bag:entryOf('shop:11001').key, 'shop:11001#0', 'bag entryOf without slot')
+eq(bag:entryOf('currency:lingShi').locked, true, 'bag currency locked')
+eq(bag:entryOf('currency:lingShi').lockedWhy, 'sell', 'bag currency lockedWhy')
+eq(bag:entryOf('currency:lingShi').pos, { x = 0, y = 0, rot = 0 }, 'bag currency pos')
+eq(bag:entryOf('shop:11001#0').pos, { x = 1, y = 0, rot = 0 }, 'bag shop pos')
+eq(bag:entryOf('treasure:50001#0').pos, { x = 0, y = 1, rot = 0 }, 'bag treasure pos')
+eq(bag:entryOf('material:60001#0').pos, { x = 3, y = 1, rot = 0 }, 'bag material 60001 pos')
+eq(bag:entryOf('material:60002#0').pos, { x = 4, y = 1, rot = 0 }, 'bag material 60002 pos')
+
+local function gridSummary(target)
+    local grid = target:gridCells()
+    local out = {}
+    for y = 1, target.rows do
+        local parts = {}
+        for x = 1, target.cols do
+            local cell = grid[y] and grid[y][x]
+            if cell then
+                parts[#parts + 1] = cell.entry.key .. (cell.anchor and '*' or '')
+            else
+                parts[#parts + 1] = '.'
+            end
+        end
+        out[#out + 1] = table.concat(parts, '|')
+    end
+    return out
+end
+eq(gridSummary(bag), {
+    'currency:lingShi*|shop:11001#0*|shop:11001#1*|shop:11001#2*|shop:11002#0*|shop:11002#1*',
+    'treasure:50001#0*|treasure:50001#1*|treasure:50001#2*|material:60001#0*|material:60002#0*|.',
+    '.|.|.|.|.|.',
+    '.|.|.|.|.|.',
+}, 'bag initial grid')
+
+local arrange0 = bag:autoArrange()
+eq(arrange0, { ok = true, moved = 10, failed = 0 }, 'bag autoArrange initial')
+local firstEntry = nil
+for _, e in ipairs(bag.entries) do
+    if e.kind ~= 'currency' then firstEntry = e; break end
+end
+local firstSpot = bag:findSpot(firstEntry, firstEntry.key)
+check(firstSpot ~= nil, 'bag findSpot self ignore')
+local moved = bag:moveTo(firstEntry.key, firstSpot.x, firstSpot.y, 0)
+eq(moved, { ok = true, pos = { x = 1, y = 0, rot = 0 } }, 'bag moveTo')
+eq(bag:dropOn('shop:11001#0', 'material:60001#0'), { ok = true, action = 'swap' }, 'bag dropOn swap')
+local previewEntry = bag:entryOf('treasure:50001#0')
+local preview = bag:mergePreview(previewEntry)
+eq({
+    ok = preview.ok, name = preview.name, targetName = preview.targetName,
+    fromCells = preview.fromCells, toCells = preview.toCells, need = preview.need,
+    target = preview.target, cost = preview.cost,
+}, {
+    ok = true, name = '聚灵珠-灰', targetName = '聚灵珠-白',
+    fromCells = 1, toCells = 1, need = 2, target = 50002, cost = 0,
+}, 'bag mergePreview')
+eq(bag:doMerge('treasure:50001#0', 'treasure:50001#1'),
+    { ok = true, target = 50002, need = 2, anchor = { x = 3, y = 1, rot = 0 } }, 'bag doMerge')
+eq(bag:sell('treasure:50001#0', 1), { ok = true, gained = 100, left = 0, discarded = false }, 'bag sell 50001')
+eq(bag:sell('treasure:50002#0', 1), { ok = true, gained = 200, left = 0, discarded = false }, 'bag sell 50002')
+
+profile:stagingAdd('shop', 11001, 2)
+eq(bag:placeFromStaging({ kind = 'shop', id = 11001, count = 2 }), { ok = true, stacked = false, count = 1 }, 'bag placeFromStaging 1')
+eq(bag:placeFromStaging({ kind = 'shop', id = 11001, count = 1 }), { ok = true, stacked = false, count = 1 }, 'bag placeFromStaging 2')
+profile:tempBagAdd('material', 60001, 2)
+eq(bag:placeFromTemp({ kind = 'material', id = 60001, count = 2 }), { ok = true, stacked = true }, 'bag placeFromTemp')
+
+local upgrade1 = bag:upgrade()
+eq({ ok = upgrade1.ok, level = upgrade1.level, before = upgrade1.before, after = upgrade1.after },
+    { ok = true, level = 2, before = 24, after = 30 }, 'bag upgrade 1')
+local upgrade2 = bag:upgrade()
+eq({ ok = upgrade2.ok, reason = upgrade2.reason, lack = upgrade2.lack },
+    { ok = false, reason = '升级材料不足：灵土-白 差 2', lack = 2 }, 'bag upgrade 2 fails')
+eq(bag:autoArrange(), { ok = true, moved = 9, failed = 0 }, 'bag autoArrange final')
+eq({ cols = bag.cols, rows = bag.rows, capacity = bag.capacity, lingCount = bag.lingCount, totalValue = bag:totalValue() },
+    { cols = 6, rows = 5, capacity = 30, lingCount = 1300, totalValue = 64 }, 'bag final values')
+eq(bag:totalValue(), 64, 'bag totalValue')
+eq(PangMenStorageBag.parseItemKey('material:60001'), { kind = 'material', id = 60001 }, 'bag parseItemKey')
+eq(PangMenStorageBag.itemKey('shop', 11001), 'shop:11001', 'bag itemKey')
+
+eq(profile:bagLevel(), 2, 'profile bagLevel after upgrade')
+eq(profile:bagCells(), 30, 'profile bagCells after upgrade')
+eq(profile:bagCountOf('shop', 11001), 5, 'profile bagCountOf shop 11001')
+eq(profile:bagCountOf('material', 60001), 4, 'profile bagCountOf material 60001')
+eq(profile:bagCountOf('material', 60002), 2, 'profile bagCountOf material 60002')
+eq(profile:bagCountOf('treasure', 50001), 0, 'profile bagCountOf treasure 50001')
+eq(profile:bagCountOf('treasure', 50002), 0, 'profile bagCountOf treasure 50002')
+eq(profile:tempBagCountOf('material', 60001), 1, 'profile tempBagCountOf')
+eq(#profile:stagingList(), 0, 'profile stagingList empty')
+eq(#profile:bagSlotsOf('shop', 11001), 5, 'profile bagSlotsOf shop 11001')
+local persistedPos = profile:bagPosOf('shop', 11001)
+check(persistedPos ~= nil, 'profile bagPosOf persisted')
+eq(persistedPos, bag:entryOf('shop:11001#0').pos, 'profile bagPosOf matches bag')
+
+check(bag:moveTo('nope', 0, 0, 0).ok == false, 'bag moveTo invalid key')
+check(bag:dropOn('nope', 'shop:11001#0').ok == false, 'bag dropOn invalid key')
+check(bag:sell('currency:lingShi', 1).ok == false, 'bag sell currency rejected')
+check(bag:sell('nope', 1).ok == false, 'bag sell invalid key')
+check(bag:mergePreview({}).ok == false, 'bag mergePreview empty entry')
+check(bag:doMerge('nope', 'shop:11001#0').ok == false, 'bag doMerge invalid key')
+check(bag:placeFromStaging({ kind = 'shop', id = 99999, count = 1 }).ok == false, 'bag placeFromStaging invalid item')
+check(bag:placeFromTemp({ kind = 'material', id = 99999, count = 1 }).ok == false, 'bag placeFromTemp invalid item')
+
+-- ---- 溢出与满袋 ----
+local overflowProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+overflowProfile:chooseFirstJob('100001')
+overflowProfile:addToBag('shop', 11001, 30)
+local overflowBag = PangMenStorageBag.New(cfg, overflowProfile)
+eq(#overflowBag.entries, 31, 'overflow bag entry count')
+local overflowCount = 0
+for _, e in ipairs(overflowBag.entries) do
+    if e.overflow then overflowCount = overflowCount + 1 end
+end
+eq(overflowCount, 7, 'overflow bag overflow count')
+local overflowArrange = overflowBag:autoArrange()
+check(overflowArrange.ok == true and overflowArrange.failed == 7, 'overflow bag autoArrange failed count')
+check(overflowBag:placeFromStaging({ kind = 'shop', id = 11001, count = 1 }).ok == false, 'overflow bag full rejects staging')
+
+-- ---- 存档导出/导入/重置 ----
+local exported = profile:exportSave()
+local profile2 = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+local importResult = profile2:importSave(exported)
+eq(importResult.ok, true, 'profile importSave ok')
+eq(importResult.lingShi, 1300, 'profile importSave lingShi')
+eq(profile2:bagLevel(), 2, 'profile importSave bagLevel')
+eq(profile2:bagCountOf('shop', 11001), 5, 'profile importSave bag count')
+eq(profile2.data, profile.data, 'profile export/import data')
+check(profile2:importSave('not json').ok == false, 'profile importSave invalid json')
+check(profile2:importSave('{}').ok == false, 'profile importSave empty object')
+check(profile2:importSave('[]').ok == false, 'profile importSave empty array')
+profile2:reset()
+eq(profile2:lingShi(), 0, 'profile reset lingShi')
+eq(profile2:bagLevel(), 1, 'profile reset bagLevel')
+eq(profile2.data.version, 7, 'profile reset version')
+eq(profile2.data.currentJob, '', 'profile reset currentJob')
+eq(#profile2.data.bagStaging, 0, 'profile reset staging')
+
+-- ---- 破境与异象 ----
+local realmProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+realmProfile:chooseFirstJob('100001')
+local breakLevel = cfg:levelDef(30001)
+eq(breakLevel.mode, '破境幻境', 'realm break level mode')
+check(realmProfile:canEnter(breakLevel).ok == false, 'realm canEnter needs daoXing')
+realmProfile:addDaoXing(999)
+eq(realmProfile:canEnter(breakLevel).ok, true, 'realm canEnter after full daoXing')
+local breakthrough = realmProfile:doBreakthrough()
+eq({ ok = breakthrough.ok, realm = breakthrough.realm }, { ok = true, realm = 1 }, 'realm doBreakthrough')
+eq(realmProfile:realmOf('100001'), 1, 'realm realmOf')
+eq(#realmProfile:partsOf('100001'), 1, 'realm partsOf')
+eq(realmProfile:canEnter(breakLevel).ok, false, 'realm canEnter after breakthrough')
+eq(realmProfile:gmAddItem('daoxing', 5).ok, true, 'realm gmAddItem daoxing')
+eq(realmProfile:daoXing(), 5, 'realm daoXing after breakthrough')
+
+-- ---- 挂机 ----
+local idleProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+idleProfile:chooseFirstJob('100001')
+idleProfile:addLingShi(1000)
+eq(idleProfile:idleRates(), { lingPer5m = 1, daoPer5m = 2 }, 'idle rates')
+local idleStart = idleProfile:startIdle('fixed', 15)
+eq({ ok = idleStart.ok, periods = idleStart.periods, minutes = idleStart.minutes, cost = idleStart.cost, daoGain = idleStart.daoGain, capped = idleStart.capped },
+    { ok = true, periods = 3, minutes = 15, cost = 3, daoGain = 6, capped = false }, 'idle start fixed')
+local idleStatus0 = idleProfile:idleStatus()
+eq({ running = idleStatus0.running, planPeriods = idleStatus0.planPeriods, claimable = idleStatus0.claimable }, { running = true, planPeriods = 3, claimable = 0 }, 'idle status before time')
+clock.now = clock.now + 15 * 60 * 1000
+local idleStatus1 = idleProfile:idleStatus()
+eq({ passedPeriods = idleStatus1.passedPeriods, claimable = idleStatus1.claimable, lingCost = idleStatus1.lingCost, daoGain = idleStatus1.daoGain },
+    { passedPeriods = 3, claimable = 3, lingCost = 3, daoGain = 6 }, 'idle status after time')
+local claimed = idleProfile:claimIdle()
+eq({ ok = claimed.ok, periods = claimed.periods, lingSpent = claimed.lingSpent, daoGained = claimed.daoGained, done = claimed.done, stopped = claimed.stopped },
+    { ok = true, periods = 3, lingSpent = 3, daoGained = 6, done = true, stopped = false }, 'idle claim')
+eq(idleProfile:lingShi(), 997, 'idle lingShi after claim')
+eq(idleProfile:daoXing(), 6, 'idle daoXing after claim')
+local idleStart2 = idleProfile:startIdle('fixed', 5)
+eq(idleStart2.ok, true, 'idle start again')
+eq(idleProfile:cancelIdle().ok, true, 'idle cancel')
+
+-- ---- 结算 ----
+local winProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+winProfile:chooseFirstJob('100001')
+local winResult = winProfile:applyWin(cfg:levelDef(30001), '100001')
+eq({ jobId = winResult.jobId, realmBefore = winResult.realmBefore, realmAfter = winResult.realmAfter, lingShi = winResult.lingShi },
+    { jobId = '100001', realmBefore = 0, realmAfter = 1, lingShi = 100 }, 'profile applyWin')
+eq(winProfile:lingShi(), 100, 'profile applyWin lingShi balance')
+eq(winProfile.data.stats.wins, 1, 'profile applyWin stats')
+local loseResult = winProfile:applyLose(cfg:levelDef(30001))
+eq(loseResult.loot, {}, 'profile applyLose loot')
+eq(winProfile.data.stats.losses, 1, 'profile applyLose stats')
+
+-- ---- GM 加道具 ----
+local gmProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+gmProfile:chooseFirstJob('100001')
+eq(gmProfile:gmAddItem(60001, 3).ok, true, 'gm profile gmAddItem material')
+eq(gmProfile:bagCountOf('material', 60001), 3, 'gm profile gmAddItem material count')
+
+-- ---- 结算掉落 ----
+local settleProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return clock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+settleProfile:chooseFirstJob('100001')
+settleProfile:addToBag('shop', 11001, 23)
+local loot1 = {
+    { kind = 'shop', id = 11001, count = 4, sellPrice = 100 },
+    { kind = 'material', id = 60001, count = 5, sellPrice = 50 },
+    { kind = 'material', id = 60002, count = 9, sellPrice = 1 },
+}
+local lootResult1 = PangMenSettlement.placeLoot(settleProfile, loot1)
+eq(lootCounts(lootResult1.placed), {}, 'settlement scenario1 placed')
+eq(lootCounts(lootResult1.temp), { { kind = 'shop', id = 11001, count = 3 } }, 'settlement scenario1 temp')
+eq(lootCounts(lootResult1.lost), {
+    { kind = 'shop', id = 11001, count = 1 },
+    { kind = 'material', id = 60001, count = 5 },
+    { kind = 'material', id = 60002, count = 9 },
+}, 'settlement scenario1 lost')
+eq(settleProfile:bagCountOf('shop', 11001), 23, 'settlement scenario1 bag count')
+eq(settleProfile:tempBagCountOf('shop', 11001), 3, 'settlement scenario1 temp count')
+eq(lootCounts(settleProfile:tempBagList()), {
+    { kind = 'shop', id = 11001, count = 1 },
+    { kind = 'shop', id = 11001, count = 1 },
+    { kind = 'shop', id = 11001, count = 1 },
+}, 'settlement scenario1 temp slots')
+
+settleProfile:reset()
+settleProfile:chooseFirstJob('100001')
+settleProfile:addToBag('shop', 11001, 24)
+local loot2 = {
+    { kind = 'material', id = 60001, count = 5, sellPrice = 10 },
+    { kind = 'shop', id = 11001, count = 4, sellPrice = 5 },
+    { kind = 'material', id = 60002, count = 9, sellPrice = 1 },
+}
+local lootResult2 = PangMenSettlement.placeLoot(settleProfile, loot2)
+eq(lootCounts(lootResult2.placed), {}, 'settlement scenario2 placed')
+eq(lootCounts(lootResult2.temp), {
+    { kind = 'material', id = 60001, count = 5 },
+    { kind = 'shop', id = 11001, count = 2 },
+}, 'settlement scenario2 temp')
+eq(lootCounts(lootResult2.lost), {
+    { kind = 'shop', id = 11001, count = 2 },
+    { kind = 'material', id = 60002, count = 9 },
+}, 'settlement scenario2 lost')
+eq(settleProfile:tempBagCountOf('material', 60001), 5, 'settlement scenario2 stackable temp count')
+eq(settleProfile:tempBagCountOf('shop', 11001), 2, 'settlement scenario2 non-stackable temp count')
+eq(#settleProfile:tempBagList(), 3, 'settlement scenario2 temp slot count')
+
+-- ---- settleBattle ----
+settleProfile:reset()
+settleProfile:chooseFirstJob('100001')
+local winBattle = {
+    level = cfg:levelDef(40001),
+    jobId = '100001',
+    result = { win = true, turns = 7, seed = 1234 },
+}
+local winOut = PangMenSettlement.settleBattle(settleProfile, winBattle)
+eq(winOut.win, true, 'settleBattle win flag')
+eq(winOut.turns, 7, 'settleBattle win turns')
+eq(winOut.seed, 1234, 'settleBattle win seed')
+eq(winOut.jobId, '100001', 'settleBattle win jobId')
+eq(winOut.realmBefore, 0, 'settleBattle win realmBefore')
+eq(winOut.realmAfter, 0, 'settleBattle win realmAfter')
+eq(winOut.newParts, {}, 'settleBattle win newParts')
+eq(winOut.lingShi, 40, 'settleBattle win lingShi reward')
+eq(winOut.daoXing, 40, 'settleBattle win daoXing reward')
+eq(winOut.daoXingWanted, 40, 'settleBattle win daoXingWanted')
+eq(winOut.items, '寒冰阵-白×4、灵土-灰×5', 'settleBattle win items text')
+eq(lootCounts(winOut.loot), {
+    { kind = 'shop', id = 20001, count = 4 },
+    { kind = 'material', id = 60001, count = 5 },
+}, 'settleBattle win loot')
+eq(lootCounts(winOut.lootPlaced), {
+    { kind = 'shop', id = 20001, count = 4 },
+    { kind = 'material', id = 60001, count = 5 },
+}, 'settleBattle win lootPlaced')
+eq(lootCounts(winOut.lootTemp), {}, 'settleBattle win lootTemp')
+eq(lootCounts(winOut.lootLost), {}, 'settleBattle win lootLost')
+eq(settleProfile:lingShi(), 40, 'settleBattle win lingShi balance')
+eq(settleProfile:daoXing(), 40, 'settleBattle win daoXing balance')
+
+settleProfile:reset()
+settleProfile:chooseFirstJob('100001')
+local loseBattle = {
+    level = cfg:levelDef(40001),
+    jobId = '100001',
+    result = { win = false, turns = 3 },
+}
+local loseOut = PangMenSettlement.settleBattle(settleProfile, loseBattle)
+eq(loseOut.win, false, 'settleBattle lose flag')
+eq(loseOut.turns, 3, 'settleBattle lose turns')
+eq(loseOut.lingShi, 5, 'settleBattle lose lingShi reward')
+eq(loseOut.daoXing, 10, 'settleBattle lose daoXing reward')
+eq(loseOut.daoXingWanted, 10, 'settleBattle lose daoXingWanted')
+eq(loseOut.items, '', 'settleBattle lose items text')
+eq(lootCounts(loseOut.loot), {}, 'settleBattle lose loot')
+eq(lootCounts(loseOut.lootPlaced), {}, 'settleBattle lose lootPlaced')
+eq(lootCounts(loseOut.lootTemp), {}, 'settleBattle lose lootTemp')
+eq(lootCounts(loseOut.lootLost), {}, 'settleBattle lose lootLost')
+eq(settleProfile:lingShi(), 5, 'settleBattle lose lingShi balance')
+eq(settleProfile:daoXing(), 10, 'settleBattle lose daoXing balance')
+
+-- ---- 准备房间 ----
+local readyRoom = PangMenReadyRoom.New({
+    cfg = cfg,
+    level = cfg:levelDef(40001),
+    rng = PangMenRng.New(12345),
+})
+eq(#readyRoom.seats, 6, 'ready room seat count')
+eq(readyRoom.localPlayerId, 1, 'ready room local player id')
+eq({ readyRoom.window, readyRoom.idleWindow }, { 2, 8 }, 'ready room windows')
+eq(readyRoom:readyCount(), 0, 'ready room initial ready count')
+eq(readyRoom:isAllReady(), false, 'ready room initial all ready')
+eq(readyRoom:shouldStart(), false, 'ready room initial should start')
+eq(readyRoom:startDelay(), 0.4, 'ready room start delay')
+eq(readyRoom:localSeat().playerId, 1, 'ready room local seat')
+eq(readyRoom:seatOf('2').playerId, 2, 'ready room seatOf string id')
+near(readyRoom.seats[2].planDelay, 0.33647612311566866, 1e-12, 'ready room bot2 planDelay')
+near(readyRoom.seats[2].startDelay, 0.8150853909552098, 1e-12, 'ready room bot2 startDelay')
+near(readyRoom.seats[2].dueAt, 0.8150853909552098, 1e-12, 'ready room bot2 dueAt')
+near(readyRoom.seats[3].planDelay, 1.4221321557803699, 1e-12, 'ready room bot3 planDelay')
+
+local readyEvents = {}
+readyRoom:on('ready', function(p)
+    readyEvents[#readyEvents + 1] = { type = 'ready', playerId = p.seat.playerId, ready = p.ready, time = readyRoom.time }
+end)
+readyRoom:on('allReady', function(p)
+    readyEvents[#readyEvents + 1] = { type = 'allReady', time = p.time }
+end)
+eq(readyRoom:setReady(1, true), true, 'ready room setReady local')
+eq(readyRoom:readyCount(), 1, 'ready room ready count after local')
+eq(readyRoom:setReady(1, true), false, 'ready room setReady duplicate')
+near(readyRoom.seats[2].dueAt, 0.36727678433218447, 1e-12, 'ready room bot2 dueAt after local ready')
+near(readyRoom.seats[6].dueAt, 2, 1e-12, 'ready room bot6 dueAt after local ready')
+readyRoom:update(0.1)
+eq(readyRoom.time, 0.1, 'ready room time after 0.1')
+eq(readyRoom:readyCount(), 1, 'ready room count after 0.1')
+readyRoom:update(2.5)
+eq(readyRoom.time, 2.6, 'ready room time after 2.6')
+eq(readyRoom:isAllReady(), true, 'ready room all ready at 2.6')
+eq(readyRoom:readyCount(), 6, 'ready room count at 2.6')
+eq(readyRoom.allReadyAt, 2.6, 'ready room allReadyAt')
+eq(readyRoom:shouldStart(), false, 'ready room shouldStart at 2.6')
+readyRoom:update(0.5)
+eq(readyRoom.time, 3.1, 'ready room time after 3.1')
+eq(readyRoom:shouldStart(), true, 'ready room shouldStart at 3.1')
+readyRoom:update(0.1)
+eq(readyRoom.time, 3.1, 'ready room time locked after start')
+eq(#readyEvents, 7, 'ready room event count')
+eq(readyEvents[1], { type = 'ready', playerId = 1, ready = true, time = 0 }, 'ready room first event')
+eq(readyEvents[7], { type = 'allReady', time = 2.6 }, 'ready room last event')
+eq(readyRoom.seats[2].readyAt, 2.6, 'ready room bot readyAt')
+
+print(string.format('PASS %d, FAIL %d', pass, fail))
+if fail > 0 then error('PangMen P2 tests failed') end

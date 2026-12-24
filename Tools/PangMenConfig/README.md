@@ -6,6 +6,7 @@
 - `build-config.mjs`：校验并生成 Lua 表
 - `xlsx-io.mjs`：xlsx 读写与结构校验
 - `test-config.lua`：用 fengari（Lua 5.3）加载生成表与 `PangMenConfig`，覆盖配置数量、派生数据、解析函数和形状算法
+- `test-p2.lua`：用 fengari 回归 P2 纯逻辑层（Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom），226 项断言；含存档 v7 迁移、储物袋整理/合成/售卖/升级、结算掉落三段清单与准备房间时序，并与 H5 oracle 对齐
 - 生成产物：`Assets/Main/DataTable/Lua/LuaDatatable/PangMen_*.lua`
 
 ## 使用
@@ -18,6 +19,6 @@ node build-config.mjs verify
 npm test
 ```
 
-`npm test` 依赖已安装的 `fengari-node-cli`；它不启动 Unity，直接校验生成表在 Lua 运行时的读取结果。`verify` 会重新生成到临时目录并与仓库内产物逐字节比较。
+`npm test` 依赖已安装的 `fengari-node-cli`；它不启动 Unity，直接校验生成表与 P2 纯逻辑模块在 Lua 运行时的行为。`verify` 会重新生成到临时目录并与仓库内产物逐字节比较。
 
 生成产物不要手改；修改配置请改 xlsx 后重新生成。
