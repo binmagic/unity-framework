@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen 的 P2 纯逻辑模块
--- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom 的关键行为与 H5 对齐，失败时以非零退出
+-- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands 的关键行为与 H5 对齐，失败时以非零退出
 -- [POS]: P2 模拟层回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 --]]
@@ -49,6 +49,8 @@ local PangMenRng = require "Game.PangMen.DataCenter.PangMenRng"
 local PangMenMarketRoll = require "Game.PangMen.DataCenter.PangMenMarketRoll"
 local PangMenSettlement = require "Game.PangMen.Simulation.PangMenSettlement"
 local PangMenReadyRoom = require "Game.PangMen.Simulation.PangMenReadyRoom"
+local PangMenMap = require "Game.PangMen.Simulation.PangMenMap"
+local PangMenCommands = require "Game.PangMen.Simulation.PangMenCommands"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -594,6 +596,55 @@ eq(#readyEvents, 7, 'ready room event count')
 eq(readyEvents[1], { type = 'ready', playerId = 1, ready = true, time = 0 }, 'ready room first event')
 eq(readyEvents[7], { type = 'allReady', time = 2.6 }, 'ready room last event')
 eq(readyRoom.seats[2].readyAt, 2.6, 'ready room bot readyAt')
+
+-- ---- 地图 ----
+local map40001 = PangMenMap.New(cfg, cfg:levelDef(40001))
+eq(map40001.mapId, 40001, 'map 40001 id')
+eq({ map40001.w, map40001.h }, { 43, 37 }, 'map 40001 size')
+eq(#map40001.rooms, 9, 'map 40001 room count')
+eq(#map40001.spawns, 4, 'map 40001 spawn count')
+eq(map40001.warnings, {}, 'map 40001 warnings')
+local mapRoom1 = map40001.rooms[1]
+eq(mapRoom1.id, 101, 'map 40001 first room id')
+eq(mapRoom1.name, '孤灯小洞', 'map 40001 first room name')
+eq(map40001:type(mapRoom1.core.x, mapRoom1.core.y), PangMenMap.T.CORE, 'map 40001 core tile')
+eq(map40001:type(mapRoom1.entrances[1].door.x, mapRoom1.entrances[1].door.y), PangMenMap.T.ENTRANCE, 'map 40001 door tile')
+eq(map40001:type(mapRoom1.entrances[1].inner.x, mapRoom1.entrances[1].inner.y), PangMenMap.T.INTERIOR, 'map 40001 inner tile')
+eq(map40001:type(map40001.spawns[1].x, map40001.spawns[1].y), PangMenMap.T.FLOOR, 'map 40001 spawn tile')
+check(map40001:roomAt(mapRoom1.x, mapRoom1.y) == mapRoom1, 'map 40001 roomAt identity')
+local function mapInside(r)
+    return function(x, y)
+        local t = map40001:type(x, y)
+        return (t == PangMenMap.T.INTERIOR or t == PangMenMap.T.CORE or t == PangMenMap.T.ENTRANCE)
+            and map40001:roomAt(x, y) == r
+    end
+end
+local mapPath = map40001:findPath(mapRoom1.entrances[1].inner, mapRoom1.core, mapInside(mapRoom1))
+eq(#mapPath, 3, 'map 40001 first room path length')
+eq(map40001:findPath(mapRoom1.core, mapRoom1.core, mapInside(mapRoom1)), {}, 'map 40001 same-cell path')
+eq(#map40001:floorCellsNear(mapRoom1.entrances[1].outer.x, mapRoom1.entrances[1].outer.y, 5), 5, 'map 40001 near floor cells')
+local emptyMap = PangMenMap.New(cfg, { id = 7, column = 1, row = 1, monsters = {}, houses = {}, playerNum = 1 })
+eq(emptyMap.warnings, { '关卡 7 没有摆放任何洞府', '关卡 7 没有可用的怪物出生点' }, 'map empty warnings')
+
+-- ---- 指令 ----
+eq(PangMenCommands.normalizeCommand(nil), nil, 'command nil')
+eq(PangMenCommands.normalizeCommand({ type = 'bad' }), nil, 'command bad type')
+eq(PangMenCommands.normalizeCommand({ type = 'repair' }), { type = 'repair' }, 'command repair')
+eq(PangMenCommands.normalizeCommand({ type = 'move', x = 1, y = 2 }), { type = 'move', x = 1, y = 2 }, 'command move')
+eq(PangMenCommands.normalizeCommand({ type = 'move', x = 1.5, y = 2 }), nil, 'command move float x')
+eq(PangMenCommands.normalizeCommand({ type = 'move', x = '1', y = 2 }), nil, 'command move string x')
+eq(PangMenCommands.normalizeCommand({ type = 'move', x = 1, y = 2, extra = true }), { type = 'move', x = 1, y = 2 }, 'command move strips extra')
+eq(PangMenCommands.normalizeCommand({ type = 'upgrade', x = 1, y = 2 }), { type = 'upgrade', x = 1, y = 2 }, 'command upgrade')
+eq(PangMenCommands.normalizeCommand({ type = 'build', defId = 1001, x = 1, y = 2 }), { type = 'build', defId = 1001, x = 1, y = 2 }, 'command build')
+eq(PangMenCommands.normalizeCommand({ type = 'build', defId = 1.5, x = 1, y = 2 }), nil, 'command build float defId')
+eq(PangMenCommands.normalizeCommand({ type = 'build', x = 1, y = 2 }), nil, 'command build missing defId')
+eq(PangMenCommands.normalizeCommand({ type = 'steer', dx = 2, dy = 0 }), { type = 'steer', dx = 1, dy = 0 }, 'command steer clamp')
+eq(PangMenCommands.normalizeCommand({ type = 'steer', dx = 0, dy = 0 }), { type = 'steer', dx = 0, dy = 0 }, 'command steer zero')
+eq(PangMenCommands.normalizeCommand({ type = 'steer', dy = 1 }), nil, 'command steer missing dx')
+local steerDiagonal = PangMenCommands.normalizeCommand({ type = 'steer', dx = 0.5, dy = 0.5 })
+near(steerDiagonal.dx, 0.5, 1e-12, 'command steer diagonal dx')
+near(steerDiagonal.dy, 0.5, 1e-12, 'command steer diagonal dy')
+eq(PangMenCommands.normalizeCommand({ type = 'MOVE', x = 1, y = 2 }), nil, 'command type case sensitive')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P2 tests failed') end
