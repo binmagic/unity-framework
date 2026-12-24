@@ -1,6 +1,6 @@
 # 《旁门仙路》→ XiuXian Unity 工程：抖音小游戏迁移方案
 
-> 状态：方案评审稿（2026-12-24），**本阶段只出方案，不实现**
+> 状态：实施中（2026-12-24 起）；P1 配置层已完成，P2 离线模拟进行中
 > 已确认决策：继续使用当前 Unity 工程；抖音开放平台开发引擎已选 Unity（写入后不可改）
 > 源码基线：`旁门仙路` v0.2.73（40 个 JS、15 张 xlsx、95 张 PNG）
 > 规则基线：**以 v0.2.73 代码 +《坊市与储物袋》v1.1 为准**；旧「无字铺 / 装包 / 20 多格大厅背包 / `BackpackSlots`」不迁移
@@ -59,13 +59,13 @@
 
 ## 2. 当前目标工程现状
 
-仓库：`unity-framework`，分支 `XiuXian`，当前等于 `master`（`7d7d621`）。
+仓库：`unity-framework`，分支 `feature/pangmen-port`（基于 `master` `7d7d621`）。
 
 | 项 | 现状 | 对本项目的影响 |
 |---|---|---|
 | 引擎 | Unity 2022.3.62f3c1、URP 14.0.12、C# + XLua | 符合抖音 Unity 方案的基础，但仍需验证 TTSDK 兼容 |
 | 架构 | 现成 UGUI/Lua MVC、Event/Timer/Resource/LocalController/DataCenter | 可复用；但要剥离 SLG 网络/服务器启动链 |
-| 当前业务 | 连连看骨架；无任何 XiuXian/旁门代码 | 需要新建业务模块；启动入口仍开 `LianLianMain` + `LianLianDebug` |
+| 当前业务 | 连连看骨架 + 旁门配置层（`Game/PangMen/Config`、`Game/PangMen/DataCenter/PangMenShape`） | 启动入口仍开 `LianLianMain` + `LianLianDebug`；旁门配置层已可用 fengari 脱离 Unity 测试 |
 | 竖屏 | `LayoutHelper` 已支持 `750×1625`；当前项目默认设置偏横屏 | 必须改为竖屏、锁定方向，并验证所有 UI 模板 |
 | WebGL | 当前分支缺 `WebGLPlugins/`；`xlua_webgl.cpp` 引用的源文件不存在 | WebGL 构建 P0 阻塞 |
 | 现有微信 SDK | `com.qq.weixin.minigame` 已装，`PlatformWebGL` 把 WebGL 当微信 | 抖音包必须隔离包集合，不能把 `UNITY_WEBGL` 等同微信 |
@@ -243,6 +243,12 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 | **P5 平台能力** | 抖音存储/音频/振动/生命周期、隐私授权、广告激励、侧边栏复访、必要登录检查；正式包隐藏 GM | 真机广告发奖与失败分支通过；平台审核项自查通过 | 1–2 周 |
 | **P6 稳定性与提审** | 包体/性能优化、内存与加载、弱网/切后台、起火/崩溃日志、审核材料与截图 | 正式包提审；设备矩阵回归完成 | 1–2 周 |
 
+### 6.1 实施进度（2026-12-24）
+
+- **P1 配置层：已完成。** 15 张 xlsx 已复制到 `Tools/PangMenConfig/Configurations/`；`node build-config.mjs check` 契约检查通过（15 表、699 行），`verify` 与仓库内 15 个 `PangMen_*.lua` 逐字节一致；`PangMenConfig` 已迁移 H5 的表索引、派生数据、解析函数与校验，`PangMenShape` 已迁移；`npm test` 在 fengari 下 195 项断言通过。**剩余**：资源/美术转换、图集/AB 打包、程序化立绘烘焙、素材权利清单。
+- **P2 离线模拟：进行中。** 下一步从 `Profile`/存档、`StorageBag`/`Inventory`、`Market` 开始，继续以 H5 v0.2.73 为 oracle 做同种子/同指令序列比对。
+- **P0 / P3–P6：未开始。** P0 的 WebGL/XLua 自定义扩展与 TTSDK 仍是平台侧最高优先级阻塞。
+
 **里程碑**：
 
 - **M0**：抖音真机可启动最小 Unity 包（P0）。
@@ -314,13 +320,13 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 
 ---
 
-## 10. 建议的下一步（方案通过后）
+## 10. 下一步（实施中）
 
-1. 建立移植分支（如 `feature/pangmen-port`），先合并/挑选 `origin/feature/minigame-step0` 的 WebGL 基建，避免重复踩坑。
+1. 移植分支 `feature/pangmen-port` 已建立；仍待合并/挑选 `origin/feature/minigame-step0` 的 WebGL 基建。
 2. 执行 P0 spike：解决 XLua 自定义扩展；产出抖音新格式最小包；同时验证竖屏 750×1625 和 TTSDK 初始化。
-3. 在 P0 并行启动 P1/P2：先做 config→Lua 生成器和纯模拟层，保持 `XiuXian` 当前代码可随时回退。
+3. P1 配置层已完成，P2 离线模拟继续推进；保持 `XiuXian` 当前代码可随时回退。
 4. P0 通过后再开始 P3 UI 纵切片；任何阶段不把 GM、xlsx/SheetJS、SLG 网络依赖带进正式包。
 
 ---
 
-**本方案不包含代码变更**。实现从 P0 技术基线开始，每个阶段以可验证的产物收口。
+**本方案已进入实施**。每个阶段以可验证的产物收口；实现记录与验证命令写在各阶段产物和对应 README 中。

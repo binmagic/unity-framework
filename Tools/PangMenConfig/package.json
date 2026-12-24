@@ -1,0 +1,16 @@
+{
+  "name": "pangmen-config-tools",
+  "private": true,
+  "type": "module",
+  "description": "《旁门仙路》xlsx 配置校验与 Lua 表生成工具",
+  "scripts": {
+    "check": "node build-config.mjs check",
+    "build": "node build-config.mjs build",
+    "verify": "node build-config.mjs verify",
+    "test": "node node_modules/fengari-node-cli/src/lua-cli.js test-config.lua"
+  },
+  "devDependencies": {
+    "fengari-node-cli": "^0.1.0",
+    "xlsx": "0.18.5"
+  }
+}

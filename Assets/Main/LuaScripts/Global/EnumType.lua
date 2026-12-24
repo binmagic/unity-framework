@@ -1577,6 +1577,23 @@ TableName =
     ActivityBarter = "activity_barter",
 
     Server_Badge = "server_badge",
+
+    -- 旁门仙路（Tools/PangMenConfig 生成）
+    PangMen_Item = "PangMen_item",
+    PangMen_Building = "PangMen_building",
+    PangMen_Monster = "PangMen_monster",
+    PangMen_Skill = "PangMen_skill",
+    PangMen_Player = "PangMen_player",
+    PangMen_Const = "PangMen_const",
+    PangMen_Level = "PangMen_level",
+    PangMen_Realm = "PangMen_realm",
+    PangMen_Job = "PangMen_job",
+    PangMen_Shop = "PangMen_shop",
+    PangMen_Merge = "PangMen_merge",
+    PangMen_Bag = "PangMen_bag",
+    PangMen_Plot = "PangMen_plot",
+    PangMen_Dungeon = "PangMen_dungeon",
+    PangMen_Resource = "PangMen_resource",
 }
 
 --EnumDestinationSignalType =

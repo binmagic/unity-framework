@@ -35,7 +35,7 @@ unity-project/
 └── AssetBundles/               # 打包产物
 ```
 
-> 本工程从上游 SLG 母工程裁剪而来。母工程曾有 `MapEditor/`、`Tools/`、`proj_android/`、`proj_xcode/`、`proj_CN/` 等目录，本工程未包含；`Scripts`、`DataTable` 在母工程是 Git 子模块，本工程为主仓库直接追踪。`Docs/` 为本工程新建，非母工程遗留。
+> 本工程从上游 SLG 母工程裁剪而来。母工程曾有 `MapEditor/`、`proj_android/`、`proj_xcode/`、`proj_CN/` 等目录，本工程未包含；本工程新增 `Tools/PangMenConfig/` 存放构建期配置工具。`Scripts`、`DataTable` 在母工程是 Git 子模块，本工程为主仓库直接追踪。`Docs/` 为本工程新建，非母工程遗留。
 
 ---
 
@@ -109,10 +109,10 @@ GameEntry.BuildAnimatorManager // 建筑动画
 | `DataCenter/` | 数据管理中枢 + 各业务 Manager |
 | `Net/` | 网络协议：消息定义、路由、消息类 |
 | `UI/` | UI 窗口（MVC），当前仅 Config 路由 |
-| `Game/` | 连连看业务模块（`Game/LianLian/`，当前为预留脚手架） |
+| `Game/` | 游戏业务模块（`Game/LianLian/` 预留脚手架；`Game/PangMen/` 迁移中，已落配置层） |
 | `Loading/` | 启动加载流程、热更版本检测 |
 
-> 本工程为连连看，从上游 SLG 母工程裁剪而来：母工程的 `Slg/`、`Scene/` 顶层目录**已移除**，其位置由 `Game/` 承接。
+> 本工程为连连看骨架，从上游 SLG 母工程裁剪而来；当前分支在迁移《旁门仙路》。母工程的 `Slg/`、`Scene/` 顶层目录**已移除**，其位置由 `Game/` 承接。
 
 **OOP 系统**: 所有类用 `BaseClass(name, super)`；类名=文件名=变量名三者一致；生命周期 `__init`（初始化字段）/ `__delete`（字段置 nil，一一对应）；单例继承 `Singleton` 用 `GetInstance()`；只读常量用 `ConstClass` 包装
 

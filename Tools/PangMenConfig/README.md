@@ -1,0 +1,23 @@
+# PangMen 配置构建
+
+本目录存放《旁门仙路》v0.2.73 的 15 张 xlsx 配置源表与构建期转换脚本。
+
+- `Configurations/`：源表副本（唯一源表，UTF-8 xlsx）
+- `build-config.mjs`：校验并生成 Lua 表
+- `xlsx-io.mjs`：xlsx 读写与结构校验
+- `test-config.lua`：用 fengari（Lua 5.3）加载生成表与 `PangMenConfig`，覆盖配置数量、派生数据、解析函数和形状算法
+- 生成产物：`Assets/Main/DataTable/Lua/LuaDatatable/PangMen_*.lua`
+
+## 使用
+
+```powershell
+npm install
+node build-config.mjs check
+node build-config.mjs build
+node build-config.mjs verify
+npm test
+```
+
+`npm test` 依赖已安装的 `fengari-node-cli`；它不启动 Unity，直接校验生成表在 Lua 运行时的读取结果。`verify` 会重新生成到临时目录并与仓库内产物逐字节比较。
+
+生成产物不要手改；修改配置请改 xlsx 后重新生成。
