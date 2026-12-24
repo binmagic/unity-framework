@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen 的 P2 纯逻辑模块
--- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions 的关键行为与 H5 对齐，失败时以非零退出
+-- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster 的关键行为与 H5 对齐，失败时以非零退出
 -- [POS]: P2 模拟层回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 --]]
@@ -53,6 +53,9 @@ local PangMenMap = require "Game.PangMen.Simulation.PangMenMap"
 local PangMenCommands = require "Game.PangMen.Simulation.PangMenCommands"
 local PangMenRoom = require "Game.PangMen.Simulation.PangMenRoom"
 local PangMenBuildingFunctions = require "Game.PangMen.Simulation.PangMenBuildingFunctions"
+local PangMenBattle = require "Game.PangMen.Simulation.PangMenBattle"
+local PangMenMonster = require "Game.PangMen.Simulation.PangMenMonster"
+local PangMenAi = require "Game.PangMen.Simulation.PangMenAi"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -764,6 +767,92 @@ room:tick(1)
 eq(room.alive, false, 'room core attacked alive false')
 eq(room.ling, lingBeforeDead, 'room dead tick no income')
 eq(#roomFired, 1, 'room dead tick no fire')
+
+-- ---- 战斗 / AI / 怪物 ----
+check(PangMenMonster ~= nil, 'monster module loaded')
+check(PangMenAi ~= nil, 'ai module loaded')
+local battleLevel = cfg:levelDef(40001)
+local battle = PangMenBattle.New({ cfg = cfg, level = battleLevel, seed = 12345, localPlayerId = 1 })
+eq({ battle.seed, #battle.players, #battle.ai, #battle.rooms, battle.phase, battle.localPlayerId },
+    { 12345, 6, 5, 9, 'rush', 1 }, 'battle init')
+eq({ battle.human.id, battle.human.isHuman, battle.humanRoom }, { 1, true, nil }, 'battle human')
+local battlePhaseEvents, battleOver, battleBuilt = {}, nil, 0
+battle:on('phase', function(p) battlePhaseEvents[#battlePhaseEvents + 1] = p end)
+battle:on('over', function(r) battleOver = r end)
+battle:on('built', function() battleBuilt = battleBuilt + 1 end)
+for _ = 1, 20 do battle:step() end
+eq({ battle.tick, battle.phase, battle.seq }, { 20, 'rush', 5 }, 'battle AI move commands')
+for _ = 21, 400 do battle:step() end
+eq({ battle.phase, battle.seq }, { 'prepare', 11 }, 'battle rush timeout prepare')
+near(battle.prepareLeft, 10, 1e-9, 'battle rush timeout prepareLeft')
+for _ = 401, 600 do battle:step() end
+eq({ battle.phase, battle.seq }, { 'fight', 17 }, 'battle prepare to fight')
+near(battle.prepareLeft, 0, 1e-9, 'battle prepareLeft cleared')
+for _ = 601, 1600 do
+    battle:step()
+    if battle.phase == 'over' then break end
+end
+eq({ battle.tick, battle.phase, battle.spawned, battle.seq }, { 689, 'over', 1, 20 }, 'battle default end')
+eq({ battleOver and battleOver.win, battleOver and battleOver.reason, battleOver and battleOver.alive,
+    battleOver and battleOver.jobId, battleOver and battleOver.levelId },
+    { false, 'caught', 5, '', 40001 }, 'battle result')
+near(battleOver and battleOver.time or 0, 34.45, 1e-9, 'battle result time')
+eq(#battle.monsters, 1, 'battle monster retained for death animation')
+eq(battle.monsters[1].state, 'move', 'battle monster final state')
+eq(battleBuilt, 15, 'battle AI built count')
+eq(battlePhaseEvents, { 'prepare', 'fight' }, 'battle phase events')
+check(battle:fingerprint():find('^689|over|34%.45|0|1|') ~= nil, 'battle fingerprint')
+
+-- 单真人：GM 预支、入住、建造、指令拒绝
+local solo = PangMenBattle.New({
+    cfg = cfg, level = battleLevel, seed = 7, localPlayerId = 1,
+    roster = { { id = 1, name = '测试', isHuman = 'TRUE' } },
+})
+eq({ #solo.players, #solo.ai, solo.phase }, { 1, 0, 'rush' }, 'battle solo roster')
+local soloRoom = solo.rooms[1]
+local soloGm = solo:gmGrant('ling', 1000)
+eq({ soloGm.ok, soloGm.pending }, { true, true }, 'battle gm pending')
+eq(solo:submit(1, { type = 'move', x = -1, y = 0 }).reason, '越界', 'battle move out of bounds')
+eq(solo:humanMoveTo(soloRoom.tpl.core).ok, true, 'battle human move')
+for _ = 1, 200 do
+    solo:step()
+    if solo.humanRoom then break end
+end
+check(solo.humanRoom == soloRoom, 'battle human room')
+check(soloRoom.owner == solo.human, 'battle occupy owner')
+eq(soloRoom.shen, 0, 'battle occupy shen')
+near(soloRoom.ling, 1000.05, 1e-9, 'battle occupy flush gm')
+eq(solo:humanMoveTo(soloRoom.tpl.core).reason, '已入住，不能再换房', 'battle move after occupy')
+local soloSlot = soloRoom:freeSlots()[1]
+local soloBuild = solo:humanBuild(12001, soloSlot)
+eq(soloBuild.ok, true, 'battle human build')
+eq(soloRoom:buildingAt(soloSlot.x, soloSlot.y).def.id, 12001, 'battle human build placed')
+eq(solo:humanBuild(12001, soloSlot).ok, false, 'battle human duplicate build')
+eq(solo:submit(999, { type = 'move', x = 0, y = 0 }).reason, '玩家不存在', 'battle unknown player')
+eq(solo:submit(1, { type = 'bad' }).reason, '未知指令', 'battle unknown command')
+
+-- 单真人占房后让怪物完成攻门→入室→攻蒲团
+local coreBattle = PangMenBattle.New({
+    cfg = cfg, level = battleLevel, seed = 9, localPlayerId = 1,
+    roster = { { id = 1, name = '测试', isHuman = 'TRUE' } },
+})
+local coreRoom = coreBattle.rooms[1]
+eq(coreBattle:humanMoveTo(coreRoom.tpl.core).ok, true, 'battle core move')
+for _ = 1, 200 do
+    coreBattle:step()
+    if coreBattle.humanRoom then break end
+end
+local coreDoor = coreRoom.doors[1]
+for _ = 1, 4000 do
+    coreBattle:step()
+    if coreBattle.phase == 'over' then break end
+end
+eq({ coreBattle.phase, coreBattle.result and coreBattle.result.win, coreBattle.result and coreBattle.result.reason },
+    { 'over', false, 'core' }, 'battle monster core result')
+check(coreBattle.spawned >= 1, 'battle monster spawned')
+check(coreRoom.alive == false, 'battle core room dead')
+check(coreDoor.alive == false, 'battle core door broken')
+eq(coreBattle.human.out, true, 'battle core player out')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P2 tests failed') end
