@@ -1,0 +1,7 @@
+// ===== BEGIN DH MiniSDK (injected by MiniGame4399Builder; do not edit) =====
+// 4399 要求 DHMiniSDK 必须在 game.js 中最先初始化，且 __DH_SDK__ 供 Unity 侧读取。
+import DHMiniSDK from "./__DH_SDK_JS_FILE__";
+const __dhSdkOptions = __DH_SDK_OPTIONS__;
+const __dhSdkInstance = new DHMiniSDK(__dhSdkOptions);
+globalThis.__DH_SDK__ = __dhSdkInstance;
+// ===== END DH MiniSDK =====

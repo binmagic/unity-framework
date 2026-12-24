@@ -33,6 +33,8 @@ public class SDKManager : IGameController
         Platform = new PlatformAndroid("com.sdkmanager.SdkListener");
 #elif UNITY_IOS
         Platform = new PlatformIOS();
+#elif UNITY_WEBGL && MINIGAME_4399
+        Platform = new PlatformMiniGame4399();
 #elif UNITY_WEBGL
         Platform = new PlatformWebGL();
 #elif UNITY_STANDALONE
@@ -456,6 +458,10 @@ public class SDKManager : IGameController
 
     public void OnUpdate(float elapseSeconds)
     {
+#if UNITY_WEBGL && MINIGAME_4399
+        // 4399 的 JS→C# 响应走队列轮询（不依赖场景 GameObject）
+        (Platform as PlatformMiniGame4399)?.Tick();
+#endif
         lock (m_Events)
         {
             Dictionary<string, List<string>>.Enumerator enumerator = m_Events.GetEnumerator();

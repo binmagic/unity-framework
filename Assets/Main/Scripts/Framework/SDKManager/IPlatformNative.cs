@@ -55,6 +55,9 @@ public enum GamePlatform
     GooglePlay,
     AppleStore,
     Tecent,
+    Douyin,
+    TapTap,
+    MiniGame4399,
 }
 
 public enum LoginPlatform
@@ -63,6 +66,9 @@ public enum LoginPlatform
     GooglePlay,
     FaceBook,
     WeChat,
+    Douyin,
+    TapTap,
+    MiniGame4399,
 }
 
 public enum PaymentChannel

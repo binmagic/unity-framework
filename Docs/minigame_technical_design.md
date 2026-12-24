@@ -357,6 +357,8 @@ WX.InitSDK(code =>
 
 ### 4.5 MiniGame4399Runtime
 
+> 已落地（2026-12-24）：实现类为 `Assets/Main/Scripts/Framework/SDKManager/PlatformMiniGame4399.cs`（`IPlatformNative` 实现，宏 `UNITY_WEBGL && MINIGAME_4399`），由 `SDKManager.Initialize` 注入、`SDKManager.OnUpdate` 每帧调 `Tick()` 轮询响应。下文 `MiniGame4399Runtime` 为设计时的抽象名，落点沿用工程现有 `Platform*` 约定，不再新建 `Runtime/` 目录。
+
 4399 的 SDK 不在 Unity 里初始化，而是在产物入口 `game.js` 中先于 Unity 执行。因此 Runtime 的职责是“探测句柄 + 走 jslib 调 JS”。
 
 职责：
@@ -367,14 +369,18 @@ WX.InitSDK(code =>
 - 生命周期：`gamebox.onShow/onHide` 经 jslib 转发到 `IPlatformLifecycleListener`；拿不到时用 `launchOptions` + 轮询兜底并在日志标 `LIFECYCLE_DEGRADED`。
 - 能力调用统一走 jslib：`dh_call(seq, method, payloadJson)`，JS 侧 `window.__DH_SDK__[method](...)` 把结果按 `seq` 回传。
 
-jslib 约定（`Assets/Plugins/WebGL/MiniGame4399JsLib.jslib`）：
+jslib 约定（`Assets/Plugins/WebGL/MiniGame4399JsLib.jslib`，已落地）：
 
 ```c
-// 伪代码：只暴露三个入口
-dh_available()        // 返回 window.__DH_SDK__ 是否存在（1/0）
-dh_get_version()      // 返回 "2.0.1|基础库版本"
-dh_call(seq, method, payloadJson)  // 调 sdkInstance[method](payload)，回调 SendMessage("MiniGameBridge","OnJsCallback", json)
+dh_available()                      // window.__DH_SDK__ 是否存在（1/0）
+dh_get_version()                    // "2.0.1|基础库版本"
+dh_get_system_info(key)             // deviceOS / deviceId / appVersion / appId / gameAppId / packageName / system
+dh_call(seq, method, payloadJson)   // 调 sdkInstance[method](payload)，success/fail 由 jslib 接管并连同 seq 入队
+dh_poll()                           // 取一条响应 JSON（空队列返回 ""），C# 每帧最多取 8 条
+dh_register_lifecycle()             // 绑 gamebox.onShow/onHide，事件以 seq=0 + event 字段入队
 ```
+
+响应通道选**队列 + 轮询**而不是 `SendMessage`：现工程的 `SendMessage("SDKManager", ...)` 写法依赖场景里存在同名 GameObject（当前并不存在，wx 链路正因此断链），轮询不依赖任何 GameObject，也不受主线程命名影响。`dh_poll` 复用同一块 HEAP 内存（只增不缩），避免每帧轮询 malloc 泄漏。
 
 注意：
 
@@ -382,6 +388,8 @@ dh_call(seq, method, payloadJson)  // 调 sdkInstance[method](payload)，回调 
 - 4399 无 `logout`、无 `checkSession`：登出只清本地会话；会话过期按 `expireTimestamp` 判断后重新 `login`。
 - 4399 文档要求 `login` 成功后才展示选服/开始游戏，与现有状态机顺序一致，不要提前进入选服。
 - `pay/share/createRewardedVideoAd` 低版本行为不同（弹升级提示或返回 `undefined`），Runtime 层统一判空并转成 `PLATFORM_UNSUPPORTED`。
+- **凭据不落日志**：`token / sign / userExtraInfo.code` 只保存在 `PlatformMiniGame4399` 私有字段里；`SDKManager.HandleEvent` 会把回调 JSON 整体打日志，所以 `onSignInCallback` 只回 `uid/displayName/accountId/region/expireTimestamp`，不回任何凭据。后续服务端验签由 `PlatformMiniGame4399` 内部取用（`_token/_sign/_payCode`）。
+- 已实现：`login` 探测、`uploadRoleInfo`（四个 `type`）、`trackEvent`、`pay` 透传、设备/版本信息；未接：激励视频与分享（接口留白）。
 
 ### 4.6 EditorRuntime
 
@@ -999,6 +1007,8 @@ public interface INetworkTransport
 7. 验收：`Tap.Login` 返回 code、`Tap.CheckSession` 可用、进入主界面。
 
 ### 12.5 4399 构建
+
+> 已落地：`Assets/Editor/PlatformBuild/MiniGame4399BuildInfo.cs`（BuildProfile ScriptableObject，菜单 `Create > MiniGame > 4399 Build Info`）、`MiniGame4399Builder.cs`（菜单 `Build/4399/1|2|3`：构建 WebGL / 注入 SDK / 校验产物）、`Templates/minigame4399.game.js.template`。构建步骤中的「调 4399 转换工具」目前手动执行，注入与校验已自动化。
 
 1. 切 Package 集合到 `manifest.4399.json`（= base，无任何小游戏 Unity 包），清理 Library。
 2. 设置 `MINIGAME_4399;MINIGAME;MOCK_BACKEND`。
