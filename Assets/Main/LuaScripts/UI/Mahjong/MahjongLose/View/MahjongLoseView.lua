@@ -36,12 +36,21 @@ end
 
 --- 刷新窗口数据（桥接 C# 核心层）
 function MahjongLoseView:RefreshWindow()
+    local reason = self.ctrl:GetLoseReason()
     if self.titleText then
-        self.titleText:SetText("NO MATCHES")
+        if reason == "tray" then
+            self.titleText:SetText("TRAY FULL")
+        else
+            self.titleText:SetText("NO MOVES")
+        end
     end
     local sc = self.ctrl:GetShuffleCount()
     if self.shuffleCountText then
         self.shuffleCountText:SetText(tostring(sc))
+    end
+    -- 没有洗牌次数时隐藏洗牌按钮，避免点了没反应
+    if self.shuffleBtn then
+        self.shuffleBtn:SetActive(sc > 0)
     end
 end
 

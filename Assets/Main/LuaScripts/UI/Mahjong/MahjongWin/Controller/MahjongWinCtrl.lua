@@ -17,14 +17,13 @@ function MahjongWinCtrl:GetScore()
     return g and g:GetScore() or 0
 end
 
---- 平均分（按已消除配对数估算，取数据层 MaxLevelScore/匹配数的均分）
+--- 平均每步配对得分（总分 / 实际配对次数）
 function MahjongWinCtrl:GetAverageScore()
     local g = Game()
     if not g then return 0 end
-    local lv = g:GetCurrentLevel()
-    local max = g.data:GetMaxLevelScore(20)
-    if max <= 0 then return 0 end
-    return math.floor(g:GetScore() / max * 100) / 100
+    local count = g:GetMatchCount()
+    if count <= 0 then return 0 end
+    return math.floor(g:GetScore() / count)
 end
 
 --- 当前关卡（对外 1-based）
@@ -41,10 +40,12 @@ function MahjongWinCtrl:NextLevel()
     self:CloseSelf()
 end
 
---- 返回地图：通知游戏页切回地图场景
+--- 返回地图：关闭胜利窗与游戏页，打开地图/主界面
 function MahjongWinCtrl:BackToMap()
-    EventManager:GetInstance():Broadcast(EventId.MahjongBackToMap)
     self:CloseSelf()
+    UIManager:GetInstance():DestroyWindow(UIWindowNames.MahjongPlay)
+    EventManager:GetInstance():Broadcast(EventId.MahjongBackToMap)
+    UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongMain)
 end
 
 --- 关闭自身

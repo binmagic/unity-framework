@@ -444,7 +444,7 @@ function EnterGameState:OnEnter(args)
     Logger.Log("[Loading] EnterGameState:OnEnter")
 
     if MAHJONG_ENTRY_ENABLED then
-        -- 麻将入口：只打开 MahjongPlay 窗口，棋盘与 HUD 由窗口 View 代码动态创建
+        -- 麻将入口：打开 MahjongMain 主界面（原 1_Map_Simple），点击 Start 进入 MahjongPlay
         local MahjongSceneLoader = require "Loading.Mahjong.MahjongSceneLoader"
         MahjongSceneLoader.Load()
     else

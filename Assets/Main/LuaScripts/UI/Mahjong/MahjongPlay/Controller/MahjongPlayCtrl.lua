@@ -86,10 +86,11 @@ function MahjongPlayCtrl:OpenLose()
     UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongLose)
 end
 
---- 返回地图：广播事件并关闭游戏内页
+--- 返回地图：关闭游戏内页并打开地图/主界面
 function MahjongPlayCtrl:BackToMap()
-    EventManager:GetInstance():Broadcast(EventId.MahjongBackToMap)
     self:CloseSelf()
+    EventManager:GetInstance():Broadcast(EventId.MahjongBackToMap)
+    UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongMain)
 end
 
 --- 关闭自身

@@ -1,19 +1,23 @@
 --[[
 -- 麻将 MahjongTheme - 控制器（全 Lua 化）
--- 主题索引读写 MahjongData，不再桥接 C# GameThemesHolder。
--- 注：真正换肤由 MahjongAssets 主题 sprite 表切换（当前仅经典主题），
---     这里记录索引并广播事件，供后续多主题扩展。
+-- 主题索引读写 MahjongData，选择时实时预览，确认后落库并刷新棋盘牌面。
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
+local Assets = require "DataCenter.Mahjong.MahjongAssets"
 local MahjongThemeCtrl = BaseClass("MahjongThemeCtrl", UIBaseCtrl)
 
+local function Game() return MahjongGame.GetInstance() end
 local function Data()
-    local g = MahjongGame.GetInstance()
+    local g = Game()
     return g and g:GetData() or nil
 end
 
 function MahjongThemeCtrl:__init()
     self.selectedIndex = nil
+end
+
+function MahjongThemeCtrl:GetThemeList()
+    return Assets.GetThemes()
 end
 
 function MahjongThemeCtrl:GetThemeIndex()
@@ -22,22 +26,28 @@ function MahjongThemeCtrl:GetThemeIndex()
     return d and d:GetThemeIndex() or 0
 end
 
---- 选择主题（由 View 的按钮调用）
+--- 选择主题：实时预览当前棋盘，不落库
 function MahjongThemeCtrl:SelectTheme(idx)
     self.selectedIndex = idx
+    local g = Game()
+    if g then g:ApplyTheme(idx, true) end
 end
 
 --- 确认主题：落库并广播
 function MahjongThemeCtrl:Confirm()
     local idx = self:GetThemeIndex()
-    local d = Data()
-    if d then d:SetThemeIndex(idx) end
-    EventManager:GetInstance():Broadcast(EventId.MahjongThemeChanged, idx)
+    local g = Game()
+    if g then g:ApplyTheme(idx, false) end
     self:CloseSelf()
 end
 
---- 关闭自身
+--- 关闭自身：取消预览，恢复已保存主题
 function MahjongThemeCtrl:CloseSelf()
+    local d = Data()
+    local g = Game()
+    if d and g and self.selectedIndex then
+        g:ApplyTheme(d:GetThemeIndex(), true)
+    end
     UIManager:GetInstance():DestroyWindow(UIWindowNames.MahjongTheme)
 end
 

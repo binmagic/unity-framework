@@ -7,8 +7,10 @@ local MahjongMainCtrl = BaseClass("MahjongMainCtrl", UIBaseCtrl)
 function MahjongMainCtrl:__init()
 end
 
---- 进入下一关
+--- 进入下一关：关闭主界面，打开游戏内页
 function MahjongMainCtrl:NextLevel()
+    self:CloseSelf()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongPlay)
     EventManager:GetInstance():Broadcast(EventId.MahjongNextLevel)
 end
 

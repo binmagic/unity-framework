@@ -1,7 +1,7 @@
 --[[
--- 麻将主界面/地图 - 窗口配置（占位桥接层）
--- 注：真实 HUD 由麻将场景副本中的 C# 控制器承载，本窗口不接管场景节点，
--- 仅作为 UIManager 入口占位，供后续按需扩展。
+-- 麻将主界面/地图 - 窗口配置
+-- prefab 按原项目 1_Map_Simple.unity 的 CanvasScene 重建：
+-- Start Screen BKG 背景、Game Title Logo、BottomMapGui（成就/开始/设置）。
 --]]
 local MahjongMain = {
     Name = UIWindowNames.MahjongMain,

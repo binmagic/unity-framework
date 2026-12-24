@@ -79,10 +79,11 @@ function MahjongBoard:CalcNeighbors(r, c)
     }
 end
 
--- 牌：占 2x2（左上 parentCell）
-function MahjongBoard:CreateTile(r, c, layer)
+-- 牌：占 2x2（左上 parentCell）；id 可选，撤销恢复时复用原 id
+function MahjongBoard:CreateTile(r, c, layer, id)
+    local tileId = id or self.nextId
     local tile = {
-        id = self.nextId, row = r, col = c, layer = layer,
+        id = tileId, row = r, col = c, layer = layer,
         spriteId = 0, groupId = 0, excluded = false,
         occupied = {}, rawOver = {}, rawLeft = {}, rawRight = {},
         view = nil,
@@ -101,9 +102,13 @@ function MahjongBoard:CreateTile(r, c, layer)
         cell.proxies[layer] = tile
     end
     tile.neighbors = self:CalcNeighbors(r, c)
-    self.tiles[tile.id] = tile
-    self.tileOrder[#self.tileOrder + 1] = tile.id
-    self.nextId = self.nextId + 1
+    self.tiles[tileId] = tile
+    self.tileOrder[#self.tileOrder + 1] = tileId
+    if id then
+        if tileId >= self.nextId then self.nextId = tileId + 1 end
+    else
+        self.nextId = self.nextId + 1
+    end
     return tile
 end
 
@@ -330,27 +335,89 @@ end
 
 function MahjongBoard:HardShuffle() self:ShuffleSprites() end
 
--- 撤销快照 / 恢复
-function MahjongBoard:Snapshot(score)
+-- 撤销快照 / 恢复（完整重建格占用、tiles、tileOrder 与遮挡缓存）
+function MahjongBoard:Snapshot(score, combo)
     local tiles = {}
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
         tiles[#tiles + 1] = {id = id, row = t.row, col = t.col, layer = t.layer,
                              spriteId = t.spriteId, groupId = t.groupId}
     end
-    return {score = score, tiles = tiles}
+    return {score = score, combo = combo or 0, tiles = tiles}
 end
 
 function MahjongBoard:Restore(snapshot)
-    -- 简化：恢复现存牌图案；被消除的牌由渲染层按 snapshot 重建
+    if not snapshot or not snapshot.tiles then return end
+    for r = 1, self.vertSize do
+        for c = 1, self.horSize do
+            self.cells[r][c].objects = {}
+            self.cells[r][c].proxies = {}
+        end
+    end
+    self.tiles = {}
+    self.tileOrder = {}
+    self.nextId = 1
     for _, rec in ipairs(snapshot.tiles) do
-        local t = self.tiles[rec.id]
-        if t then t.spriteId = rec.spriteId; t.groupId = rec.groupId end
+        local t = self:CreateTile(rec.row, rec.col, rec.layer, rec.id)
+        if t then
+            t.spriteId = rec.spriteId
+            t.groupId = rec.groupId
+            t.excluded = false
+        end
     end
     for _, id in ipairs(self.tileOrder) do self:CacheRawBlockers(self.tiles[id]) end
     self:CalcPossibleMatches()
 end
 
 function MahjongBoard:GetTileCount() return #self.tileOrder end
+
+-- 单张牌被点入牌槽后：重算遮挡缓存与可行配对
+function MahjongBoard:RecalcAfterRemoval()
+    for _, id in ipairs(self.tileOrder) do self:CacheRawBlockers(self.tiles[id]) end
+    self:CalcPossibleMatches()
+end
+
+-- 仅重排剩余牌的图案（保留每张图案数量；牌槽中的部分牌不受影响）
+-- prioritySprites：牌槽中已有图案，优先放到当前可选牌位置，保证可继续配到
+function MahjongBoard:ShuffleRemaining(prioritySprites)
+    local count = #self.tileOrder
+    if count == 0 then return end
+    local sprites = {}
+    for i, id in ipairs(self.tileOrder) do
+        sprites[i] = self.tiles[id].spriteId
+    end
+    self:ShuffleTable(sprites)
+
+    -- 把牌槽里已有图案优先换到当前可选牌上
+    if prioritySprites and #prioritySprites > 0 then
+        local idxOf = {}
+        for i, id in ipairs(self.tileOrder) do idxOf[id] = i end
+        local free = self:GetFreeTiles()
+        local usedPos = {}
+        for _, rec in ipairs(prioritySprites) do
+            local fi = nil
+            for i, sid in ipairs(sprites) do
+                if sid == rec.spriteId then fi = i; break end
+            end
+            if fi then
+                for _, ft in ipairs(free) do
+                    local pos = idxOf[ft.id]
+                    if pos and not usedPos[pos] then
+                        if pos ~= fi then
+                            sprites[fi], sprites[pos] = sprites[pos], sprites[fi]
+                        end
+                        usedPos[pos] = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    for i, id in ipairs(self.tileOrder) do
+        self.tiles[id].spriteId = sprites[i]
+    end
+    self:RecalcAfterRemoval()
+end
 
 return MahjongBoard

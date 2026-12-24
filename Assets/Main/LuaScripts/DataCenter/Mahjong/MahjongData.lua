@@ -94,6 +94,8 @@ function MahjongData:GetMatchScore()
 end
 function MahjongData:OnMatch() self.combo = self.combo + 1 end
 function MahjongData:OnFailedMatch() self.combo = 0 end
+function MahjongData:SetCombo(v) self.combo = v or 0 end
+function MahjongData:GetCombo() return self.combo end
 function MahjongData:GetMaxLevelScore(matchesCount)
     local total = 0
     for c = 0, matchesCount - 1 do

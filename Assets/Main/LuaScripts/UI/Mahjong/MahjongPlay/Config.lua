@@ -1,6 +1,7 @@
 --[[
 -- 麻将游戏内页 - 窗口配置
--- prefab 只提供窗口壳（根 + GuiMask）；Board 棋盘容器与 HUD 均由 MahjongPlayView 代码动态创建。
+-- prefab 按原项目 2_Game_Constructor.unity 的 CanvasMain/SceneGui 重建：
+-- Bkg Green 背景、HeaderGui、FooterGui、Board 容器；Lua 只绑定节点并动态生成牌。
 --]]
 local MahjongPlay = {
     Name = UIWindowNames.MahjongPlay,

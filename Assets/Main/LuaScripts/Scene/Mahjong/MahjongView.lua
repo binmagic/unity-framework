@@ -13,6 +13,14 @@ MahjongView.__index = MahjongView
 
 local Assets = require "DataCenter.Mahjong.MahjongAssets"
 
+-- 调试开关：打开后打印棋盘创建 / 消除 / 撤销 / 层级重排日志，排查完可置 false
+local DEBUG = true
+local function DLog(fmt, ...)
+    if DEBUG then
+        Logger.Log("[MahjongView] " .. string.format(fmt, ...))
+    end
+end
+
 local GameObject = CS.UnityEngine.GameObject
 local Object = CS.UnityEngine.Object
 local Vector2 = CS.UnityEngine.Vector2
@@ -55,7 +63,14 @@ function MahjongView.New(board, container, opts)
     return self
 end
 
--- 网格坐标 -> Board 容器内锚点坐标（以 Board 中心为原点，y 向上）
+--- 棋盘内容（含格子底纹与牌面）在 Board 本地坐标下的半高，供窗口布局避让牌槽用
+function MahjongView:GetContentHalfHeight()
+    local b = self.board
+    local yStep = self.cellSize + self.distY
+    return (b.vertSize - 1) * yStep / 2 + TILE_H / 2
+end
+
+--- 网格坐标 -> Board 容器内锚点坐标（以 Board 中心为原点，y 向上）
 function MahjongView:Anchor(r, c)
     local b = self.board
     local xStep = self.cellSize + self.distX
@@ -69,6 +84,7 @@ end
 function MahjongView:BuildGrid()
     local b = self.board
     local cellSprite = Assets.GetCellSpritePath()
+    local count = 0
     for r = 1, b.vertSize do
         self.cellObjects[r] = {}
         for c = 1, b.horSize do
@@ -82,16 +98,16 @@ function MahjongView:BuildGrid()
                 cell:SetColorRGBA(1, 1, 1, 0.45)
             end
             self.cellObjects[r][c] = cell
+            count = count + 1
         end
     end
+    self.gridCellCount = count
+    DLog("BuildGrid grid=%dx%d cells=%d containerChildren=%d",
+        b.horSize, b.vertSize, count, self.container.childCount)
 end
 
---- 实例化所有牌：底层先画、高层后画（同容器按 sibling 顺序渲染，高层自然盖住底层）
-function MahjongView:BuildTiles()
-    local b = self.board
-    local onTileClick = self.opts.onTileClick
-
-    -- 按 layer 升序，同层按 (row, col) 稳定排序，保证遮挡关系确定
+--- 按 layer 升序、同层按 (row, col) 稳定排序，保证 sibling 遮挡关系确定
+local function SortedTileIds(b)
     local order = {}
     for _, id in ipairs(b.tileOrder) do order[#order + 1] = id end
     table.sort(order, function(idA, idB)
@@ -100,45 +116,129 @@ function MahjongView:BuildTiles()
         if a.row ~= bb.row then return a.row < bb.row end
         return a.col < bb.col
     end)
-
-    for _, id in ipairs(order) do
-        local tile = b.tiles[id]
-        local x, y = self:Anchor(tile.row, tile.col)
-        local go = NewRect("MahjongTile_" .. tostring(id), self.container, x, y, TILE_W, TILE_H)
-        local unityImg = go:AddComponent(UnityImage)
-        unityImg.raycastTarget = true
-        go:AddComponent(UnityButton)
-
-        local face = self.uiContainer:AddComponent(UIImage, go)
-        local btn = self.uiContainer:AddComponent(UIButton, go)
-        Assets.LoadTileSprite(face, tile.spriteId)
-        if onTileClick then
-            local tileId = id                  -- 闭包捕获当前 id
-            btn:SetOnClick(function() onTileClick(tileId) end)
-        end
-
-        self.tileObjects[id] = go
-        self.tileImage[id] = face
-        tile.view = go
-    end
+    return order
 end
 
--- 换肤/洗牌/撤销后刷新所有牌面
+--- 创建单张牌的 UI 节点
+function MahjongView:CreateTileView(tile)
+    local x, y = self:Anchor(tile.row, tile.col)
+    local go = NewRect("MahjongTile_" .. tostring(tile.id), self.container, x, y, TILE_W, TILE_H)
+    local unityImg = go:AddComponent(UnityImage)
+    unityImg.raycastTarget = true
+    go:AddComponent(UnityButton)
+
+    local face = self.uiContainer:AddComponent(UIImage, go)
+    local btn = self.uiContainer:AddComponent(UIButton, go)
+    Assets.LoadTileSprite(face, tile.spriteId)
+    local onTileClick = self.opts.onTileClick
+    if onTileClick then
+        local tileId = tile.id                 -- 闭包捕获当前 id
+        btn:SetOnClick(function() onTileClick(tileId) end)
+    end
+
+    self.tileObjects[tile.id] = go
+    self.tileImage[tile.id] = face
+    tile.view = go
+    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d sibling=%d",
+        tile.id, tile.row, tile.col, tile.layer, tile.spriteId or 0, go.transform:GetSiblingIndex())
+    return go
+end
+
+--- 实例化所有牌：底层先画、高层后画（同容器按 sibling 顺序渲染，高层自然盖住底层）
+function MahjongView:BuildTiles()
+    local b = self.board
+    local order = SortedTileIds(b)
+    for _, id in ipairs(order) do
+        self:CreateTileView(b.tiles[id])
+    end
+    self:ApplyTileTint()
+    DLog("BuildTiles tiles=%d containerChildren=%d", #order, self.container.childCount)
+end
+
+-- 换肤/洗牌/撤销后刷新所有牌面；撤销时补建被消除的牌并恢复 sibling 顺序
 function MahjongView:RefreshSprites()
     local b = self.board
-    for _, id in ipairs(b.tileOrder) do
+    local order = SortedTileIds(b)
+    local alive = {}
+    local created, updated, destroyed = 0, 0, 0
+    for _, id in ipairs(order) do
+        alive[id] = true
         local tile = b.tiles[id]
-        if self.tileImage[id] and tile then
+        if not self.tileObjects[id] then
+            self:CreateTileView(tile)
+            created = created + 1
+        elseif self.tileImage[id] then
             Assets.LoadTileSprite(self.tileImage[id], tile.spriteId)
+            updated = updated + 1
+        end
+    end
+    -- 清理已不存在的牌节点（防御性；消除时 PlayCollect 已先行销毁）
+    for id, go in pairs(self.tileObjects) do
+        if not alive[id] then
+            if go then Object.Destroy(go) end
+            self.tileObjects[id] = nil
+            self.tileImage[id] = nil
+            destroyed = destroyed + 1
+        end
+    end
+    -- 按遮挡顺序重排 sibling：必须把所有牌放到 GridCell 底图之后（列表末尾），
+    -- 不能按绝对 index 0 起插，否则牌跑到 GridCell 前面会被底图盖住。
+    for i, id in ipairs(order) do
+        local go = self.tileObjects[id]
+        if go then
+            local before = go.transform:GetSiblingIndex()
+            go.transform:SetAsLastSibling()
+            if i <= 3 then
+                DLog("  sibling id=%d %d -> %d (last=%d)",
+                    id, before, go.transform:GetSiblingIndex(), self.container.childCount - 1)
+            end
+        end
+    end
+    DLog("RefreshSprites tiles=%d created=%d updated=%d destroyed=%d containerChildren=%d",
+        #order, created, updated, destroyed, self.container.childCount)
+    self:ApplyTileTint()
+end
+
+--- 可选牌高亮开关：开启时给当前 free 牌加暖色，提示高亮优先
+function MahjongView:ApplyTileTint()
+    local b = self.board
+    local highlight = self.opts.highlightFree
+    local hinted = {}
+    if self.selectedId then
+        for _, id in ipairs(self.selectedId) do hinted[id] = true end
+    end
+    for _, id in ipairs(b.tileOrder) do
+        local img = self.tileImage[id]
+        if img and not hinted[id] then
+            if highlight and b:IsFreeToMatch(b.tiles[id]) then
+                img:SetColorRGBA(1, 0.92, 0.72, 1)
+            else
+                img:SetColorRGBA(1, 1, 1, 1)
+            end
         end
     end
 end
 
--- 消除动画：两张牌销毁（简化版，对标 CollectAnimationC）
+-- 单张牌被点入牌槽：立即隐藏并销毁棋盘上的牌节点（牌槽内由 MahjongTrayView 显示）
+function MahjongView:RemoveTile(tileId)
+    local go = self.tileObjects[tileId]
+    if go then
+        go:SetActive(false)
+        Object.Destroy(go)
+    end
+    self.tileObjects[tileId] = nil
+    self.tileImage[tileId] = nil
+end
+
+-- 消除动画：两张牌销毁（保留兼容旧调用；Vita 玩法由 RemoveTile + 牌槽刷新驱动）
 function MahjongView:PlayCollect(idA, idB, onDone)
     local goA, goB = self.tileObjects[idA], self.tileObjects[idB]
-    if goA then Object.Destroy(goA) end
-    if goB then Object.Destroy(goB) end
+    DLog("PlayCollect idA=%d(go=%s,sib=%s) idB=%d(go=%s,sib=%s)",
+        idA, tostring(goA ~= nil), goA and tostring(goA.transform:GetSiblingIndex()) or "-",
+        idB, tostring(goB ~= nil), goB and tostring(goB.transform:GetSiblingIndex()) or "-")
+    -- 先隐藏再 Destroy：Destroy 是帧末生效，避免这一帧残影干扰层级判断
+    if goA then goA:SetActive(false); Object.Destroy(goA) end
+    if goB then goB:SetActive(false); Object.Destroy(goB) end
     self.tileObjects[idA] = nil
     self.tileObjects[idB] = nil
     self.tileImage[idA] = nil

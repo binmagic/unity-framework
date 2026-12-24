@@ -15,12 +15,21 @@ function MahjongLoseCtrl:GetShuffleCount()
     return g and g:GetShuffleCount() or 0
 end
 
---- 洗牌：消费一次洗牌机会并通知棋盘
+--- 失败原因："tray"（牌槽满）/ "nomoves"（无安全可点牌）
+function MahjongLoseCtrl:GetLoseReason()
+    local g = Game()
+    return g and g:GetLoseReason() or nil
+end
+
+--- 洗牌：消费一次洗牌机会并通知棋盘；成功才关窗（否则局面无法继续）
 function MahjongLoseCtrl:Shuffle()
     local g = Game()
-    if g then g:UseShuffle() end
-    EventManager:GetInstance():Broadcast(EventId.MahjongShuffle)
-    self:CloseSelf()
+    local ok = g and g:UseShuffle() or false
+    if ok then
+        EventManager:GetInstance():Broadcast(EventId.MahjongShuffle)
+        self:CloseSelf()
+    end
+    return ok
 end
 
 --- 重开当前关卡

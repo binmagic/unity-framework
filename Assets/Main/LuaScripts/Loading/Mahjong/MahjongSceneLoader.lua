@@ -1,6 +1,7 @@
 --[[
 -- 麻将玩法入口（全 Lua 化，对齐 lianlian 的窗口内 UI 棋盘范式）
--- 职责：由 AppStartupLoading 的 EnterGameState 调用，只负责打开 MahjongPlay 窗口。
+-- 职责：由 AppStartupLoading 的 EnterGameState 调用，打开 MahjongMain 主界面
+--       （对应原项目 1_Map_Simple），点击 Start 再进入 MahjongPlay。
 --       棋盘容器、牌、HUD 全部由 MahjongPlayView / MahjongView 在窗口内用代码动态创建；
 --       玩法权威 MahjongGame 由窗口 View 启动；点击走 UIButton，无相机射线与每帧轮询。
 --
@@ -24,7 +25,7 @@ end
 
 function MahjongSceneLoader.Load()
     local ok, err = xpcall(function()
-        UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongPlay)
+        UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongMain)
     end, debug.traceback)
     if not ok then Fallback(err) end
 end

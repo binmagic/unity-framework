@@ -1,143 +1,73 @@
 --[[
 -- 麻将游戏内页 - 视图（全 Lua 化，窗口内 UI 棋盘版）
 --
--- 职责：用代码动态创建 Board 棋盘容器 + HUD（6 个 Text + 5 个 Button）挂在本窗口根节点下，
---       启动 MahjongGame 关卡，响应事件广播刷新数值，并在胜利/无解时自动弹出胜负窗口。
+-- UI 布局完全按原项目 2_Game_Constructor.unity 的 CanvasMain/SceneGui 重建在
+-- MahjongPlay.prefab 中：Bkg Green 背景、HeaderGui（LEVEL/SCORE/MATCHES +
+-- ButtonToMap/ButtonMenu）、FooterGui（Bottom Pannel + Shuffle/Hint/Undo 及计数角标）。
+-- Board 的锚点（stretch、四边 0、Scale 0.6/0.7/1）来自 prefab；运行时只在其基础上做
+-- 「整体下移 / 等比缩小」的避让，绝不覆盖 prefab 的锚点与基准缩放。
+-- 布局顺序：HeaderGui → 顶部 4 格牌槽 → 棋盘 → FooterGui，四者按实际 rect 动态计算，
+-- 保证牌槽与牌面永不重叠（换关后棋盘尺寸变化会自动重排）。
+-- 本 View 只负责绑定 prefab 节点、按屏幕适配 HUD 缩放、启动 MahjongGame 并刷新数值。
 --
--- 设计要点（对齐 lianlian / 框架规范）：
--- - 窗口 prefab 由 UIManager 运行时加载并挂到 GameFramework2D/UI/UIContainer/<Layer> 下。
--- - 棋盘不再是独立的 2D 场景节点：Board 容器由代码创建在本窗口内，牌由 MahjongView
---   用 RectTransform + UIImage + UIButton 动态生成，随窗口创建/销毁，无独立相机与射线轮询。
--- - HUD 节点全部由代码创建（GameObject + UnityEngine.UI.Text/Image/Button），
---   再用框架 AddComponent(UIText/UIButton, go) 绑定，与 lianlian 的窗口内组件绑定同一范式。
+-- 节点路径对应 MahjongPlay.prefab：
+--   Board                                       棋盘容器（牌由其内动态创建）
+--   HeaderGui/Level/LevelNumberText             关卡号
+--   HeaderGui/ScoreCounter/ScoreCounterText     分数
+--   HeaderGui/PossibleMatchesCounter/CounterText 可配对数
+--   HeaderGui/ButtonToMap / ButtonMenu          返回地图 / 设置菜单
+--   FooterGui/FooterPanel/PanelScroll/ViewPort/Content/... 洗牌 / 提示 / 撤销按钮及计数
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
+local MahjongTrayView = require "Scene.Mahjong.MahjongTrayView"
 local MahjongPlayView = BaseClass("MahjongPlayView", UIBaseView)
 local base = UIBaseView
 
-local GameObject = CS.UnityEngine.GameObject
+local Screen = CS.UnityEngine.Screen
 local Vector2 = CS.UnityEngine.Vector2
-local Color = CS.UnityEngine.Color
-local Font = CS.UnityEngine.Font
-local Resources = CS.UnityEngine.Resources
+local Vector3 = CS.UnityEngine.Vector3
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
-local UnityText = typeof(CS.UnityEngine.UI.Text)
-local UnityImage = typeof(CS.UnityEngine.UI.Image)
-local UnityButton = typeof(CS.UnityEngine.UI.Button)
-local TextAnchor = CS.UnityEngine.TextAnchor
 
-local TEXT_COLOR = Color(1, 1, 1, 1)
-local BUTTON_COLOR = Color(0.18, 0.28, 0.42, 0.92)
+-- 原项目 CanvasMain 参考分辨率与 CanvasScaler 匹配系数（0.4 宽 / 0.6 高）
+local REF_W, REF_H = 2048, 2732
 
---- 新建一个 RectTransform 子节点（锚点居中，按像素定位）
-local function NewRect(name, parent, px, py, w, h)
-    local go = GameObject(name, RectTransform)
-    local rt = go.transform
-    rt:SetParent(parent, false)
-    rt.anchorMin = Vector2(0.5, 0.5)
-    rt.anchorMax = Vector2(0.5, 0.5)
-    rt.pivot = Vector2(0.5, 0.5)
-    rt.anchoredPosition = Vector2(px, py)
-    rt.sizeDelta = Vector2(w, h)
-    return go
-end
+-- 布局间距（根节点坐标）
+local TRAY_GAP = 14        -- 牌槽顶边与 HeaderGui 下沿的间距
+local TRAY_BOARD_GAP = 18  -- 牌槽底边与棋盘顶边的最小间距（保证两个 UI 永不重叠）
+local FOOTER_GAP = 10      -- 棋盘底边与 FooterGui 的最小间距
+local MIN_BOARD_SCALE = 0.3
 
---- 取得内置字体（Unity 2022 为 LegacyRuntime.ttf，旧版回退 Arial.ttf）
-local function GetBuiltinFont()
-    local f = Resources.GetBuiltinResource(typeof(Font), "LegacyRuntime.ttf")
-    if not f then f = Resources.GetBuiltinResource(typeof(Font), "Arial.ttf") end
-    if not f then f = Font.CreateDynamicFontFromOSFont("Arial", 28) end
-    return f
-end
-
---- 新建一个 Text 子节点
-local function NewText(name, parent, px, py, w, h, text, font)
-    local go = NewRect(name, parent, px, py, w, h)
-    local t = go:AddComponent(UnityText)
-    t.font = font
-    t.fontSize = 26
-    t.alignment = TextAnchor.MiddleCenter
-    t.color = TEXT_COLOR
-    t.raycastTarget = false
-    t.text = text or ""
-    return go
-end
-
---- 新建一个 Button 子节点（自带 Image 作为点击目标 + Text 作为标签）
-local function NewButton(name, parent, px, py, w, h, label, font)
-    local go = NewRect(name, parent, px, py, w, h)
-    local img = go:AddComponent(UnityImage)
-    img.color = BUTTON_COLOR
-    img.raycastTarget = true
-    go:AddComponent(UnityButton)                 -- Selectable 会自动取本节点 Image 作 targetGraphic
-    NewText("Text", go.transform, 0, 0, w, h, label, font)
-    return go
+local function GetRect(tr)
+    if not tr then return nil end
+    return tr:GetComponent(RectTransform)
 end
 
 function MahjongPlayView:OnCreate()
     base.OnCreate(self)
-    self:CreateBoard()
-    self:CreateHud()
+    self:ComponentDefine()
+    -- 顶部 4 格牌槽（Vita 类玩法：点牌飞入槽，同图案成对消除，槽满失败）
+    self.trayView = MahjongTrayView.New(self.transform, self.boardContainer)
+    self:StartGame()
+    -- 布局必须在棋盘建好之后：需要棋盘实际内容高度来避让牌槽
+    self:AdaptLayout()
 end
 
---- 代码动态创建窗口内 Board 棋盘容器，并启动玩法关卡
---- 棋盘与 HUD 同属本窗口，Board 位于 GuiMask 之后、HUD 之下（sibling 顺序保证层级）
-function MahjongPlayView:CreateBoard()
-    local go = GameObject("Board", RectTransform)
-    local rt = go.transform
-    rt:SetParent(self.transform, false)
-    rt.anchorMin = Vector2(0, 0)
-    rt.anchorMax = Vector2(1, 1)
-    rt.pivot = Vector2(0.5, 0.5)
-    rt.anchoredPosition = Vector2(0, 0)
-    rt.sizeDelta = Vector2(0, 0)
-    rt:SetSiblingIndex(1)                     -- GuiMask(0) 之后，TopBar/BottomBar 之前
-    self.boardContainer = self:AddComponent(UIBaseContainer, go)
+function MahjongPlayView:ComponentDefine()
+    self.boardContainer = self:AddComponent(UIBaseContainer, "Board")
 
-    local game = MahjongGame.GetInstance()
-    local level = game:GetStartLevel()
-    game:LoadLevel(level, self.boardContainer.transform, {
-        uiContainer = self.boardContainer,
-        onTileClick = function(id) game:OnTileClicked(id) end,
-    })
+    self.levelNumberText     = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/Level/LevelNumberText")
+    self.scoreCounterText    = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/ScoreCounter/ScoreCounterText")
+    self.possibleMatchesText = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/PossibleMatchesCounter/CounterText")
+    self.buttonToMap         = self:AddComponent(UIButton, "HeaderGui/ButtonToMap")
+    self.buttonMenu          = self:AddComponent(UIButton, "HeaderGui/ButtonMenu")
 
-    -- 内容适配：按 Board 实际像素与盘面尺寸等比缩放（与 lianlian 的 Board 缩放同一手法）
-    local board = game.board
-    if board then
-        local boardRt = self.boardContainer.rectTransform   -- 真正的 RectTransform（框架组件已缓存）
-        local bw, bh = boardRt.rect.width, boardRt.rect.height
-        local CELL = 70
-        local contentW = board.horSize * CELL + 179 / 100 * CELL
-        local contentH = board.vertSize * CELL + 222 / 100 * CELL
-        if bw > 0 and bh > 0 and contentW > 0 and contentH > 0 then
-            local s = math.min(bw / contentW, bh / contentH)
-            self.boardContainer.transform:Set_localScale(s, s, 1)
-        end
-    end
-    Logger.Log("[MahjongPlayView] board created, level=" .. tostring(level))
-end
-
---- 代码动态创建 HUD 并绑定框架 UI 组件
-function MahjongPlayView:CreateHud()
-    local root = self.transform
-    local font = GetBuiltinFont()
-
-    -- 顶部信息栏
-    local topBar = NewRect("TopBar", root, 0, -70, 1000, 110)
-    self.levelNumberText     = self:AddComponent(UIText, NewText("LevelNumberText", topBar.transform, -400, 0, 160, 60, "1", font))
-    self.scoreCounterText    = self:AddComponent(UIText, NewText("ScoreCounterText", topBar.transform, -220, 0, 200, 60, "0", font))
-    self.possibleMatchesText = self:AddComponent(UIText, NewText("CounterText", topBar.transform, -20, 0, 200, 60, "0", font))
-    self.buttonToMap         = self:AddComponent(UIButton, NewButton("ButtonToMap", topBar.transform, 240, 0, 160, 70, "MAP", font))
-    self.buttonMenu          = self:AddComponent(UIButton, NewButton("ButtonMenu", topBar.transform, 420, 0, 160, 70, "MENU", font))
-
-    -- 底部道具栏（计数文字作为按钮子节点）
-    local bottomBar = NewRect("BottomBar", root, 0, 90, 800, 110)
-    self.shuffleButton = self:AddComponent(UIButton, NewButton("ShuffleButton", bottomBar.transform, -260, 0, 200, 80, "SHUFFLE", font))
-    self.shufflesCountText = self:AddComponent(UIText, NewText("ShufflesCountText", self.shuffleButton.transform, 0, -26, 60, 36, "5", font))
-    self.hintButton = self:AddComponent(UIButton, NewButton("HintButton", bottomBar.transform, 0, 0, 200, 80, "HINT", font))
-    self.hintsCountText = self:AddComponent(UIText, NewText("HintsCountText", self.hintButton.transform, 0, -26, 60, 36, "5", font))
-    self.undoButton = self:AddComponent(UIButton, NewButton("UndoButton", bottomBar.transform, 260, 0, 200, 80, "UNDO", font))
-    self.undoCountsText = self:AddComponent(UIText, NewText("UndoCountsText", self.undoButton.transform, 0, -26, 60, 36, "0", font))
+    local footer = "FooterGui/FooterPanel/PanelScroll/ViewPort/Content/"
+    self.shuffleButton     = self:AddComponent(UIButton, footer .. "ShuffleButton")
+    self.shufflesCountText = self:AddComponent(UITextMeshProUGUIEx, footer .. "ShuffleButton/CounterPanel/ShufflesCountText")
+    self.hintButton        = self:AddComponent(UIButton, footer .. "HintButton")
+    self.hintsCountText    = self:AddComponent(UITextMeshProUGUIEx, footer .. "HintButton/CounterPanel/HintsCountText")
+    self.undoButton        = self:AddComponent(UIButton, footer .. "UndoButton")
+    self.undoCountsText    = self:AddComponent(UITextMeshProUGUIEx, footer .. "UndoButton/CounterPanel/UndoCountsText")
 
     if self.buttonToMap then
         self.buttonToMap:SetOnClick(BindCallback(self, self.OnToMapClick))
@@ -156,9 +86,120 @@ function MahjongPlayView:CreateHud()
     end
 end
 
+--- 按原项目 CanvasScaler 规则换算 HUD 比例，并保证「牌槽 / 棋盘 / 底部按钮」三者互不重叠
+-- 布局策略（全部按根节点实际尺寸动态计算，不写死像素）：
+--   1. HeaderGui / FooterGui / 牌槽 统一按 scale 缩放
+--   2. 牌槽上移：顶边紧贴 HeaderGui 下沿 + TRAY_GAP
+--   3. 棋盘下移：若棋盘顶边高于牌槽底边 + TRAY_BOARD_GAP，则整体下移；空间不够时等比缩小棋盘
+function MahjongPlayView:AdaptLayout()
+    local scale = 0.4 * (Screen.width / REF_W) + 0.6 * (Screen.height / REF_H)
+    if scale <= 0 then scale = 0.6326 end
+    self.hudScale = scale
+
+    local header = self.transform:Find("HeaderGui")
+    local footer = self.transform:Find("FooterGui")
+    if header then header:Set_localScale(scale, scale, 1) end
+    if footer then footer:Set_localScale(scale, scale, 1) end
+    if self.trayView then self.trayView:SetScale(scale) end
+
+    local rootRT = self.rectTransform
+    if not rootRT then return end
+    local rootH = rootRT.rect.height
+    if not rootH or rootH <= 0 then return end
+
+    -- Header / Footer 实际占用高度（rect 不含缩放，需乘自身 localScale）
+    local headerH = 0
+    local headerRT = GetRect(header)
+    if headerRT then headerH = headerRT.rect.height * headerRT.localScale.y end
+
+    local footerH = 0
+    local footerPanelRT = GetRect(self.transform:Find("FooterGui/FooterPanel"))
+    if footerPanelRT then
+        footerH = footerPanelRT.rect.height * (footer and footer.localScale.y or scale)
+    end
+
+    -- 牌槽上移：紧贴 Header 下沿
+    local trayTop = headerH + TRAY_GAP
+    if self.trayView then self.trayView:SetTopOffset(trayTop) end
+    local trayBottom = trayTop + (self.trayView and self.trayView:GetPanelHeight() or 0)
+
+    -- 棋盘下移：保证棋盘顶边在牌槽底边之下
+    local game = MahjongGame.GetInstance()
+    local view = game and game.view
+    local boardRT = self.boardContainer and self.boardContainer.rectTransform
+    if not view or not boardRT then return end
+
+    local halfH = view:GetContentHalfHeight()
+    -- 记录 prefab 原始缩放，避免多次布局（换关）后缩放被累乘
+    if not self.boardBaseScale then
+        self.boardBaseScale = { x = boardRT.localScale.x, y = boardRT.localScale.y }
+    end
+    local sx, sy = self.boardBaseScale.x, self.boardBaseScale.y
+
+    -- 可用纵向空间：牌槽底边 → Footer 顶边
+    local avail = rootH - (trayBottom + TRAY_BOARD_GAP) - (footerH + FOOTER_GAP)
+    local need = halfH * 2 * sy
+    if avail > 0 and need > avail then
+        local k = avail / need
+        if k < MIN_BOARD_SCALE then k = MIN_BOARD_SCALE end
+        sx, sy = sx * k, sy * k
+        Logger.Log(string.format(
+            "[MahjongPlayView] 棋盘缩放以避让牌槽 k=%.3f scale=(%.3f,%.3f)", k, sx, sy))
+    end
+    boardRT.localScale = Vector3(sx, sy, 1)
+
+    local boardTop = rootH / 2 - halfH * sy          -- 未下移时棋盘顶边距窗口顶部
+    local shift = trayBottom + TRAY_BOARD_GAP - boardTop
+    if shift < 0 then shift = 0 end
+    boardRT.anchoredPosition = Vector2(0, -shift)
+
+    self.lastBoard = game.board
+    Logger.Log(string.format(
+        "[MahjongPlayView] layout rootH=%.0f headerH=%.0f trayTop=%.0f trayBottom=%.0f footerH=%.0f boardHalf=%.0f scaleY=%.3f shift=%.0f",
+        rootH, headerH, trayTop, trayBottom, footerH, halfH, sy, shift))
+end
+
+--- 关卡切换后棋盘尺寸会变，需要重新做一次避让布局
+function MahjongPlayView:RefreshLayoutIfNeeded()
+    local game = MahjongGame.GetInstance()
+    if game and game.board ~= self.lastBoard then
+        self:AdaptLayout()
+    end
+end
+
+--- 启动玩法关卡
+function MahjongPlayView:StartGame()
+    local game = MahjongGame.GetInstance()
+    local level = game:GetStartLevel()
+    game:LoadLevel(level, self.boardContainer.transform, {
+        uiContainer = self.boardContainer,
+        onTileClick = function(id) game:OnTileClicked(id) end,
+    })
+    Logger.Log("[MahjongPlayView] board created, level=" .. tostring(level))
+end
+
 function MahjongPlayView:OnEnable()
     base.OnEnable(self)
     self:RefreshWindow()
+    self:StartBgm()
+end
+
+--- 麻将背景音乐循环（受 SettingKeys.BG_MUSIC_ON 控制）
+function MahjongPlayView:StartBgm()
+    if self.bgmId then return end
+    if not Setting:GetPublicBool(SettingKeys.BG_MUSIC_ON, true) then return end
+    self.bgmId = CS.GameEntry.Sound:PlayEffect(_ToID(SoundAssets.Mahjong_LoopMelody), true, 1.0)
+end
+
+function MahjongPlayView:StopBgm()
+    if self.bgmId then
+        CS.GameEntry.Sound:StopSound(self.bgmId)
+        self.bgmId = nil
+    end
+end
+
+function MahjongPlayView:OnToggleMusic(on)
+    if on then self:StartBgm() else self:StopBgm() end
 end
 
 --- 刷新全部 HUD 数值
@@ -176,6 +217,11 @@ function MahjongPlayView:RefreshWindow()
     setText(self.shufflesCountText,   ctrl:GetShuffleCount())
     setText(self.hintsCountText,      ctrl:GetHintCount())
     setText(self.undoCountsText,      ctrl:GetUndoCount())
+    if self.trayView then
+        self.trayView:SetTray(MahjongGame.GetInstance():GetTray())
+    end
+    -- 换关后棋盘尺寸变化，重新做一次牌槽/棋盘避让
+    self:RefreshLayoutIfNeeded()
 end
 
 --- 事件回调：只更新可配对数
@@ -229,11 +275,13 @@ function MahjongPlayView:OnAddListener()
     self.possibleMatchesCb = BindCallback(self, self.OnPossibleMatches)
     self.winCb = BindCallback(self, self.OnWinEvent)
     self.noMatchesCb = BindCallback(self, self.OnNoMatchesEvent)
+    self.toggleMusicCb = BindCallback(self, self.OnToggleMusic)
     local em = EventManager:GetInstance()
     em:AddListener(EventId.MahjongHudRefresh, self.hudRefreshCb)
     em:AddListener(EventId.MahjongPossibleMatches, self.possibleMatchesCb)
     em:AddListener(EventId.MahjongWin, self.winCb)
     em:AddListener(EventId.MahjongNoMatches, self.noMatchesCb)
+    em:AddListener(EventId.MahjongToggleMusic, self.toggleMusicCb)
 end
 
 function MahjongPlayView:OnRemoveListener()
@@ -251,18 +299,28 @@ function MahjongPlayView:OnRemoveListener()
     if self.noMatchesCb then
         em:RemoveListener(EventId.MahjongNoMatches, self.noMatchesCb)
     end
+    if self.toggleMusicCb then
+        em:RemoveListener(EventId.MahjongToggleMusic, self.toggleMusicCb)
+    end
     self.hudRefreshCb = nil
     self.possibleMatchesCb = nil
     self.winCb = nil
     self.noMatchesCb = nil
+    self.toggleMusicCb = nil
     self:RemoveAllUIListeners()
 end
 
 function MahjongPlayView:OnDisable()
+    self:StopBgm()
     base.OnDisable(self)
 end
 
 function MahjongPlayView:OnDestroy()
+    self:StopBgm()
+    if self.trayView then
+        self.trayView:Destroy()
+        self.trayView = nil
+    end
     -- 窗口销毁即棋盘销毁：清掉玩法侧对已销毁 UI 节点的引用，避免悬空
     MahjongGame.GetInstance():Destroy()
     base.OnDestroy(self)
