@@ -26,9 +26,11 @@ unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` �
 
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
-minigame_plan.md: 多平台小游戏总计划（微信/抖音/TapTap）。锁定三平台构建矩阵、微信 Unity 转换/WX SDK/WASM 分包/网络适配、TapTap 官方硬约束（插件不可与 wx/minihost 共存、Unity 2022.3+、首包 60MB、Wasm 分包阈值、无多线程/原生插件/System.Net）、抖音 Native vs WebGL 方案与 TTSDK 6.6.3+ 新包体格式（旧 zip 不再维护、35.0.0+ 客户端）、登录账号契约、本仓库改造清单、构建隔离、CI/合规/测试/里程碑。是后续功能设计/技术设计的父计划。
+minigame_plan.md: 多平台小游戏总计划（微信/抖音/TapTap/4399）。锁定四平台构建矩阵、微信 Unity 转换/WX SDK/WASM 分包/网络适配、TapTap 官方硬约束（插件不可与 wx/minihost 共存、Unity 2022.3+、首包 60MB、Wasm 分包阈值、无多线程/原生插件/System.Net）、抖音 Native vs WebGL 方案与 TTSDK 6.6.3+ 新包体格式（旧 zip 不再维护、35.0.0+ 客户端）、登录账号契约、本仓库改造清单、构建隔离、CI/合规/测试/里程碑。是后续功能设计/技术设计的父计划。4399 部分见 §1.6 硬约束、§4.4 平台明细、附录 C。
 
 minigame_technical_design.md: 上者的客户端技术实现（无服务器版）。范围锁定为真实平台 SDK 探测 + Mock 登录/会话/PushInit/网络，不接 code2Session、openid、SmartFox、支付/广告/云存档；定义 PlatformServices、IPlatformRuntime、IAuthProvider/IAuthBackend、MockAuthBackend、AuthService、MiniGameBridge、启动状态机改造、登录 UI、构建隔离与产物校验，并给出 Step 0–12 的开发步骤、验收标准、风险回退和后续接服务端的替换点。
+
+minigame_progress.md: 小游戏四端进度台账。已完成/未完成/阻塞/决策记录/下一步，含验证记录与提交号。当前口径：只做架构，不做 4399 实际对接。
 
 minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。
 

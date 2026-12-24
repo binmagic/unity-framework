@@ -3,10 +3,11 @@
 > 对应总计划：[minigame_plan.md](./minigame_plan.md)
 > 状态：可执行技术设计
 > 日期：2026-12-24（原 2026-12-15；本次新增 4399 小游戏）
+> 进度：[minigame_progress.md](./minigame_progress.md)
 > 适用工程：`unity-framework`，Unity 2022.3.62f3c1（中国版）
 > 目标平台：微信小游戏、抖音小游戏、TapTap 小游戏、4399 小游戏（DHMiniSDK 2.0.1）
 > 本期范围：**只做客户端；不接真实游戏服务端；不做 code2Session、openid、支付、广告、排行榜、云存档、真实 SmartFox 连接。**
-> 4399 例外：`game.js` 注入 `DHMiniSDK`、`__DH_SDK__` 桥接、`login` 探测、`uploadRoleInfo` 四个 type 上报属本期必做（4399 强制必接），但上报结果不做服务端校验。
+> 4399 例外：`game.js` 注入 `DHMiniSDK`、`__DH_SDK__` 桥接属本期必做（架构已落，见 4.5）。**当前口径：只做架构，不做实际对接**——`login` 探测/`uploadRoleInfo` 的 API 已备齐但不接玩家流程、不做真机联调、不接支付/广告/分享。进度见 [minigame_progress.md](./minigame_progress.md)。
 
 ---
 
