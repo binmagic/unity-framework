@@ -2,10 +2,11 @@
 
 > 对应总计划：[minigame_plan.md](./minigame_plan.md)
 > 状态：可执行技术设计
-> 日期：2026-12-15
+> 日期：2026-12-24（原 2026-12-15；本次新增 4399 小游戏）
 > 适用工程：`unity-framework`，Unity 2022.3.62f3c1（中国版）
-> 目标平台：微信小游戏、抖音小游戏、TapTap 小游戏
+> 目标平台：微信小游戏、抖音小游戏、TapTap 小游戏、4399 小游戏（DHMiniSDK 2.0.1）
 > 本期范围：**只做客户端；不接真实游戏服务端；不做 code2Session、openid、支付、广告、排行榜、云存档、真实 SmartFox 连接。**
+> 4399 例外：`game.js` 注入 `DHMiniSDK`、`__DH_SDK__` 桥接、`login` 探测、`uploadRoleInfo` 四个 type 上报属本期必做（4399 强制必接），但上报结果不做服务端校验。
 
 ---
 
@@ -13,8 +14,8 @@
 
 ### 0.1 本期要做什么
 
-- 三个平台都能构建、启动、进入连连看主界面。
-- 三个平台都能真实调用平台登录 SDK，拿到短时效 code，用于验证 SDK 链路。
+- 四个平台（微信/抖音/TapTap/4399）都能构建、启动、进入连连看主界面。
+- 四个平台都能真实调用平台登录 SDK，拿到短时效凭据（微信/抖音/TapTap 拿 code；4399 拿 `openId/token/sign` 并服务端验签），用于验证 SDK 链路。
 - 账号、会话、玩家数据、PushInit 全部走本地 Mock，不依赖服务端。
 - 建立平台抽象、MiniGameBridge、登录状态机、构建隔离，为后续接真实服务端留好接口。
 - 编辑器下可以完整跑通“启动 → 登录 → 进入游戏 → 退出登录 → 再登录”。
@@ -26,6 +27,7 @@
 - 不做真实账号绑定、跨端互通、游客升级、防沉迷服务端校验。
 - 不连接 SmartFox，不做真实 TCP/WebSocket 业务通信。
 - 不做支付、广告、分享、TapTap 云存档/排行榜、抖音视频锚点/直播。
+- 不做 4399 的支付回调/广告发奖联调（但 `uploadRoleInfo` / 心跳 / `login` 探测要做，见 4.5、15.5）。
 - 不做 CDN 热更；资源先打进包内或使用本地开发服务器。
 - 不做服务端审核/合规接口。
 
@@ -38,7 +40,7 @@
 | 本地身份 | `PlayerPrefs` 生成一次 `local_uid` | 无服务端时仍能区分本地玩家；卸载即丢失，可接受 |
 | 网络 Mock | `INetworkTransport` + `MockNetworkTransport` | 不连 SmartFox；保留接口，后续换真实实现 |
 | PushInit Mock | 复用 `Loading/MockServer.lua` | 现有工程已有单机模拟数据链路 |
-| 构建隔离 | 三平台不同 Package 集合 | TapTap 插件不能与 wx SDK/minihost 共存 |
+| 构建隔离 | 四平台不同 Package 集合 | TapTap 插件不能与 wx SDK/minihost 共存；4399 只能用 base |
 | 业务零平台宏 | 平台宏只在 Platform 层 | 避免 `UNITY_WEBGL` 被当成微信 |
 
 ### 0.4 重要警告
@@ -190,6 +192,7 @@ public enum PlatformKind
     WeChatMiniGame = 10,
     DouyinMiniGame = 11,
     TapTapMiniGame = 12,
+    MiniGame4399 = 13,
 }
 ```
 
@@ -209,7 +212,25 @@ public sealed class PlatformBuildInfo
     public bool showLoginUI;      // 平台包 true，Editor 可 false
     public bool usePlatformLogin; // true: 先探测平台登录；false: 直接游客
     public string clientForm;     // minigame / apk / ipa
-    public string abVariant;      // wechat / douyin / taptap / android
+    public string abVariant;      // wechat / douyin / taptap / 4399 / android
+}
+
+/// <summary>4399 独有构建信息（DSH: DHMiniSDK 无 Unity 包，全部参数走构建期注入 game.js）</summary>
+[Serializable]
+public sealed class MiniGame4399BuildInfo
+{
+    public string dhMiniSdkVersion;   // 如 2.0.1
+    public string gameAppId;          // 4399 侧 AppID
+    public string appId;              // SDK 开放平台侧 AppID
+    public string packageName;        // 如 com.dianhun.abc
+    public int channel = 3556;
+    public int mainChannel = 101446;
+    public int secondChannel = 101447;
+    public bool heartbeatEnable = true;
+    public string reqLogin;           // requests.login
+    public string reqPay;             // requests.pay
+    public string reqLog;             // requests.log
+    public string reqErrorLog;        // requests.errorLog
 }
 ```
 
@@ -220,6 +241,7 @@ public sealed class PlatformBuildInfo
 | 微信 | `UNITY_WEBGL;MINIGAME;WECHAT_MINIGAME;MOCK_BACKEND` |
 | 抖音 | `UNITY_WEBGL;MINIGAME;DOUYIN_MINIGAME;MOCK_BACKEND` |
 | TapTap | `UNITY_WEBGL;MINIGAME;TAPTAP_MINIGAME;MOCK_BACKEND` |
+| 4399 | `UNITY_WEBGL;MINIGAME;MINIGAME_4399;MOCK_BACKEND` |
 | Editor | `UNITY_EDITOR;MOCK_BACKEND` |
 
 `MOCK_BACKEND` 只影响平台层/启动流程，不影响业务。
@@ -234,6 +256,7 @@ Packages/
   manifest.wechat.json
   manifest.douyin.json
   manifest.taptap.json
+  manifest.4399.json     # = base（DHMiniSDK 无 Unity 包依赖）
   manifest.json          # 构建时生成
 ```
 
@@ -243,8 +266,9 @@ Packages/
 - `manifest.wechat.json`：`com.qq.weixin.minigame`。
 - `manifest.douyin.json`：BGDT/TTSDK，TTSDK 6.6.3+。
 - `manifest.taptap.json`：TapTap 小游戏插件，**不包含** wx SDK/minihost。
+- `manifest.4399.json`：与 `manifest.base.json` 等价，不包含任何小游戏 Unity 包；4399 的 SDK 以 JS 文件形式放在产物里，不进 Unity 包。
 - 构建脚本先合并 base + target，写入 `Packages/manifest.json`，删除 `Library` 与 `packages-lock.json`，再启动 Editor/批处理。
-- 构建前校验：目标为 TapTap 时，若检测到 `com.qq.weixin.minigame` 直接失败。
+- 构建前校验：目标为 TapTap 时，若检测到 `com.qq.weixin.minigame` 直接失败；目标为 4399 时，若检测到任一平台小游戏包直接失败。
 
 ---
 
@@ -331,7 +355,35 @@ WX.InitSDK(code =>
 - `Tap.Login` 的 code 只探测，不兑换。
 - 不使用 `Tap.RequestPaymentGameItem` 等本期范围外 API。
 
-### 4.5 EditorRuntime
+### 4.5 MiniGame4399Runtime
+
+4399 的 SDK 不在 Unity 里初始化，而是在产物入口 `game.js` 中先于 Unity 执行。因此 Runtime 的职责是“探测句柄 + 走 jslib 调 JS”。
+
+职责：
+
+- `Initialize`：不调任何 SDK 初始化；只探测 `window.__DH_SDK__` 是否存在，读 `sdkInstance.version` / `libVersion` 写入 `BuildInfo` 与日志。
+- 句柄缺失 / 版本与 `dhMiniSdkVersion` 不一致 → 直接失败（不允许静默游客，否则埋点与心跳全丢）。
+- `GetDeviceInfo`：读 `sdkInstance.system`（等价 `gamebox.getSystemInfoSync()`）、`deviceOS`、`platform`；**不要用 `deviceId` 做唯一键**（随机串+缓存）。
+- 生命周期：`gamebox.onShow/onHide` 经 jslib 转发到 `IPlatformLifecycleListener`；拿不到时用 `launchOptions` + 轮询兜底并在日志标 `LIFECYCLE_DEGRADED`。
+- 能力调用统一走 jslib：`dh_call(seq, method, payloadJson)`，JS 侧 `window.__DH_SDK__[method](...)` 把结果按 `seq` 回传。
+
+jslib 约定（`Assets/Plugins/WebGL/MiniGame4399JsLib.jslib`）：
+
+```c
+// 伪代码：只暴露三个入口
+dh_available()        // 返回 window.__DH_SDK__ 是否存在（1/0）
+dh_get_version()      // 返回 "2.0.1|基础库版本"
+dh_call(seq, method, payloadJson)  // 调 sdkInstance[method](payload)，回调 SendMessage("MiniGameBridge","OnJsCallback", json)
+```
+
+注意：
+
+- 这是新增的独立 jslib，**不要**在 `WeChatJsLib.jslib` 里复用 `wx.*` 代码。
+- 4399 无 `logout`、无 `checkSession`：登出只清本地会话；会话过期按 `expireTimestamp` 判断后重新 `login`。
+- 4399 文档要求 `login` 成功后才展示选服/开始游戏，与现有状态机顺序一致，不要提前进入选服。
+- `pay/share/createRewardedVideoAd` 低版本行为不同（弹升级提示或返回 `undefined`），Runtime 层统一判空并转成 `PLATFORM_UNSUPPORTED`。
+
+### 4.6 EditorRuntime
 
 - `Initialize` 立即成功。
 - `AuthProvider` 返回 `EditorMock` code（例如 `"editor_mock_code"`），不持久化。
@@ -517,6 +569,7 @@ Idle
 | 微信 | `WX.Login` | 拿 code，交给 `MockAuthBackend` | 回退游客；记录 `WX_LOGIN_FAILED` |
 | 抖音 | TTSDK/`tt.login` | 拿 code，交给 `MockAuthBackend` | 回退游客；记录 `DY_LOGIN_FAILED` |
 | TapTap | `Tap.Login` | 拿 code，交给 `MockAuthBackend` | 用户取消→游客；其他→错误 UI |
+| 4399 | `sdkInstance.login` | 拿 `userExtraInfo.openId`+`token`+`sign`，交给 `MockAuthBackend`（正式走服务端验签） | 句柄缺失→直接失败；用户取消→游客；错误 UI 带 `code/message` |
 | Editor | `EditorAuthProvider` | 固定 mock code | 不会失败 |
 
 安全规则：
@@ -525,6 +578,7 @@ Idle
 - 日志只打印 `provider`、`code.Length`、耗时；不打印 code 内容。
 - 不把 code 写入 `PlayerPrefs`、文件、埋点、崩溃日志。
 - 不做 `jscode2session`/`code2Session`；不产生 openid。
+- 4399 额外禁止打印 `token` / `sign` / `userExtraInfo.code`（这三个都能换身份或下单）。
 
 ### 5.6 `RemoteAuthBackend`（预留，不实现）
 
@@ -897,14 +951,14 @@ public interface INetworkTransport
 
 ### 12.1 构建 Profile
 
-| 字段 | 微信 | 抖音 | TapTap |
-|---|---|---|---|
-| BuildTarget | WebGL | WebGL | WebGL |
-| define | `WECHAT_MINIGAME;MINIGAME;MOCK_BACKEND` | `DOUYIN_MINIGAME;MINIGAME;MOCK_BACKEND` | `TAPTAP_MINIGAME;MINIGAME;MOCK_BACKEND` |
-| AppID | 微信小游戏 AppID | 抖音 AppID | TapTap ClientID |
-| 资源 | 包内/开发服务器 | 包内（不开 Data CDN） | 包内 |
-| 产物 | `minigame/` + `webgl/` | 新格式目录 | `game.zip` / `game_wasm_split.zip` |
-| 分包 | 可选 WASM 分包 | 可选 Wasm 分包 | 可选 Wasm 分包 |
+| 字段 | 微信 | 抖音 | TapTap | 4399 |
+|---|---|---|---|---|
+| BuildTarget | WebGL | WebGL | WebGL | WebGL |
+| define | `WECHAT_MINIGAME;MINIGAME;MOCK_BACKEND` | `DOUYIN_MINIGAME;MINIGAME;MOCK_BACKEND` | `TAPTAP_MINIGAME;MINIGAME;MOCK_BACKEND` | `MINIGAME_4399;MINIGAME;MOCK_BACKEND` |
+| AppID | 微信小游戏 AppID | 抖音 AppID | TapTap ClientID | `gameAppId` + `appId`（SDK 平台侧） |
+| 资源 | 包内/开发服务器 | 包内（不开 Data CDN） | 包内 | 包内（上限 Step 0 确认） |
+| 产物 | `minigame/` + `webgl/` | 新格式目录 | `game.zip` / `game_wasm_split.zip` | 目录（`game.js` 已注入 SDK） |
+| 分包 | 可选 WASM 分包 | 可选 Wasm 分包 | 可选 Wasm 分包 | Step 0 确认 |
 
 ### 12.2 微信构建
 
@@ -944,12 +998,27 @@ public interface INetworkTransport
 6. TapTap 开发者中心/Dev Test Tools 验证。
 7. 验收：`Tap.Login` 返回 code、`Tap.CheckSession` 可用、进入主界面。
 
-### 12.5 产物校验清单
+### 12.5 4399 构建
+
+1. 切 Package 集合到 `manifest.4399.json`（= base，无任何小游戏 Unity 包），清理 Library。
+2. 设置 `MINIGAME_4399;MINIGAME;MOCK_BACKEND`。
+3. Build WebGL（只勾 Loading 场景）。
+4. 调 4399 转换工具（形态 Step 0 确认）得到基础工程；
+5. `MiniGame4399Builder` 后处理：
+   - 把 `Templates/minigame4399.game.js.template` 渲染后插到 `game.js` 顶部（占位符 `__DH_SDK_OPTIONS__` 用 `MiniGame4399BuildInfo` 替换）；
+   - 拷贝 `dh-mini-sdk-for-4399-<version>.js` 到 `game.js` 同级；
+   - 写 `dh-sdk-version.txt`（版本 + sha256）。
+6. 校验：`game.js` 首段是 SDK 注入、`__DH_SDK__` 赋值存在、无 `wx.`/`tt.`/`tap.`、无 `__DH_SDK_OPTIONS__` 残留。
+7. 4399 开发者工具导入 → 模拟器 → 真机预览/调试 → 上传提审。
+8. 验收：`__DH_SDK__` 存在且版本匹配、`sdkInstance.login` 返回 `openId/token/sign`、服务端验签 10000、`uploadRoleInfo` 四个 type 上报正常。
+
+### 12.6 产物校验清单
 
 - 微信：`minigame/game.js`、`game.json`、`project.config.json`、`webgl` 目录；无本地绝对路径。
 - 抖音：新格式目录；`game.json`/`project.config.json` 与产物同目录；非 zip；TTSDK 版本正确。
 - TapTap：ZIP 内含 `game.js`/`game.json`；非 H5 的 `index.html` 通道；`game_wasm_split.zip` 按需。
-- 三端：无 `wx`/`tt`/`tap` 业务直调；无 code/token 日志；无 `localhost` 资源地址（开发服务器除外）。
+- 4399：目录含 `game.js`（顶部 SDK 注入）、`game.json`、`dh-mini-sdk-for-4399-x.x.x.js`、`dh-sdk-version.txt`；`game.js` 内 `__DH_SDK__ = ` 存在；占位符无残留；无 `wx.`/`tt.`/`tap.`。
+- 四端：无 `wx`/`tt`/`tap`/`gamebox` 业务直调；无 code/token 日志；无 `localhost` 资源地址（开发服务器除外）。
 
 ---
 
@@ -958,13 +1027,17 @@ public interface INetworkTransport
 | 类别 | 用例 | 期望 |
 |---|---|---|
 | Editor 登录 | 首次启动 | Mock 登录成功，进入主界面 |
+| 4399 注入 | `game.js` 顶部 SDK 注入 | `__DH_SDK__` 存在，版本与 `dhMiniSdkVersion` 一致 |
+| 4399 句柄缺失 | 去掉注入重跑 | 启动即失败并报 `MINIGAME4399_SDK_MISSING`，不静默游客 |
+| 4399 登录 | 真机 `login` | 拿 `openId/token/sign`，服务端验签 `resultCode=10000` |
+| 4399 上报 | 四个 `uploadRoleInfo` type | 各上报一次，无异常 |
 | Editor 会话 | 重启 Editor | 复用本地会话，不重复登录 |
 | Editor 登出 | 清会话后重启 | 重新生成/登录 |
 | 平台探测 | 微信/抖音/TapTap 真机 | 平台登录返回 code，日志不含 code |
 | 平台失败 | 取消/断网/拒绝隐私 | 回退游客或错误 UI，不崩溃 |
 | 本地数据 | 修改/删除 PlayerPrefs | 会话失效时重新登录，不崩溃 |
-| 启动 | 三端冷启动 | 10s 内进入主界面（按机型） |
-| 包体 | 微信 20MB/抖音 100MB/TapTap 60MB | 不超限或明确记录 |
+| 启动 | 四端冷启动 | 10s 内进入主界面（按机型） |
+| 包体 | 微信 20MB/抖音 100MB/TapTap 60MB/4399（Step 0 确认） | 不超限或明确记录 |
 | 构建隔离 | TapTap 包检查 wx SDK | 不存在 wx/minihost |
 | 抖音格式 | 新格式目录、低版本客户端 | 正常启动/兜底页 |
 | WebGL | 无线程/文件 API 调用 | 无异常 |
@@ -974,21 +1047,23 @@ public interface INetworkTransport
 
 ## 14. 开发步骤
 
-### Step 0：基线冻结与三端 spike（1~2 周）
+### Step 0：基线冻结与四端 spike（1~2 周）
 
 任务：
 
-1. 复制工程到临时分支/目录，确认 Unity 2022.3.62f3c1 三端插件兼容性。
+1. 复制工程到临时分支/目录，确认 Unity 2022.3.62f3c1 四端插件兼容性。
 2. 微信：只装 wx SDK，导出 `minigame/`，最小场景跑起来。
 3. 抖音：装 BGDT/TTSDK 6.6.3+，取消旧格式，生成新格式目录，35.0.0+ 客户端跑起来。
 4. TapTap：卸载 wx/minihost，装 TapTap 插件，导出 `game.zip`，Dev Test Tools 跑起来。
-5. 记录三端实际产物结构、SDK 初始化 API、登录 API、包体大小。
+5. 4399：确认转换工具形态（GUI/CLI/迁移导入）、产物结构、包体上限、`gamebox.connectSocket` 能力；导出一个最小包，在 `game.js` 顶部手写 `new DHMiniSDK` 注入，验证 `__DH_SDK__` 可被 Unity 侧 jslib 读到，且 `sdkInstance.login` 能返回 `openId/token/sign`。
+6. 记录四端实际产物结构、SDK 初始化 API、登录 API、包体大小。
 
 验收：
 
-- 三端各有一个能启动的最小包。
-- 三端各能调一次平台登录，拿到 code（不兑换）。
+- 四端各有一个能启动的最小包。
+- 四端各能调一次平台登录，拿到凭据（不兑换）。
 - 确认 TapTap 与 wx 不能共存；确认抖音新格式产物。
+- 4399：确认转换工具、产物结构、包体上限、`game.js` 注入可行、`__DH_SDK__` 跨 JS↔Unity 可读。
 
 风险：
 
@@ -1040,7 +1115,7 @@ public interface INetworkTransport
 
 验收：
 
-- 三端真机各能初始化 SDK、返回 code。
+- 四端真机各能初始化 SDK、返回凭据（4399 为 `openId/token/sign`）。
 - code 不出现在日志/PlayerPrefs。
 - 失败可回退游客，不崩溃。
 
@@ -1057,7 +1132,7 @@ public interface INetworkTransport
 
 - Lua 可 `CS.GameEntry.Sdk:IsMockBackend()`。
 - Editor/Android/iOS 不回归。
-- 三端 WebGL 编译通过。
+- 四端 WebGL 编译通过。
 
 ### Step 5：启动状态机改造（2~3 天）
 
@@ -1107,7 +1182,7 @@ public interface INetworkTransport
 
 - JS→C# 回调可达。
 - 超时/错误有日志。
-- 三端前后台切换不崩。
+- 四端前后台切换不崩。
 
 ### Step 8：WebGL 运行时硬化（3~5 天）
 
@@ -1121,7 +1196,7 @@ public interface INetworkTransport
 
 验收：
 
-- 三端 WebGL 编译通过。
+- 四端 WebGL 编译通过。
 - 启动/登录/进游戏无 `NotSupportedException`。
 - 无后台线程。
 
@@ -1130,31 +1205,32 @@ public interface INetworkTransport
 任务：
 
 1. `PlatformBuildProfile` ScriptableObject。
-2. `Packages/manifest.base.json` + 三平台 manifest。
+2. `Packages/manifest.base.json` + 四平台 manifest（含 `manifest.4399.json` = base）。
 3. `PackageSetSwitcher`：合并、清理 Library、校验。
-4. 三个 Editor Builder：微信、抖音、TapTap。
+4. 四个 Editor Builder：微信、抖音、TapTap、4399（含 `game.js` 注入 + SDK 拷贝 + `dh-sdk-version.txt`）。
 5. `ArtifactValidator`：入口/目录/文件/大小/无本地路径。
-6. 构建前检查 TapTap 不含 wx/minihost。
+6. 构建前检查 TapTap 不含 wx/minihost；4399 不含任何小游戏 Unity 包。
 
 验收：
 
-- 一条命令/菜单生成三端产物。
+- 一条命令/菜单生成四端产物。
 - 构建隔离可重复。
 - 产物校验失败会阻断。
 
-### Step 10：三端导出与 CI（3~5 天）
+### Step 10：四端导出与 CI（3~5 天）
 
 任务：
 
 1. 微信：调用官方 `WXConvertCore`/`WXEditorWindow` 导出。
 2. 抖音：调用 BGDT/TTSDK Build Tool，新格式，不开旧格式。
 3. TapTap：调用插件构建，产出 `game.zip`/`game_wasm_split.zip`。
-4. CI：三 job，独立 workspace，产物归档。
+4. 4399：调转换工具 + 注入 SDK + 产物校验；上传若无 CLI 则人工，CI 只出可上传目录与校验报告。
+5. CI：四 job，独立 workspace，产物归档。
 5. 版本号/产物命名/CDN 路径（本期无 CDN，保留字段）。
 
 验收：
 
-- 三端 CI 产物可重复构建。
+- 四端 CI 产物可重复构建。
 - 产物命名符合计划。
 - 抖音产物是目录，不是旧 zip。
 
@@ -1162,7 +1238,7 @@ public interface INetworkTransport
 
 任务：
 
-1. 微信 iOS/Android、抖音 Android/iOS、TapTap Android/iOS。
+1. 微信 iOS/Android、抖音 Android/iOS、TapTap Android/iOS、4399 游戏盒 Android/iOS。
 2. 登录/会话/登出/游客/失败/超时。
 3. 前后台、弱网、杀进程、重启。
 4. 包体/启动/内存/安全区。
@@ -1170,7 +1246,7 @@ public interface INetworkTransport
 
 验收：
 
-- 三端主流程通过。
+- 四端主流程通过。
 - 无 P0/P1 缺陷。
 - 登录 code 无泄漏。
 
@@ -1194,7 +1270,7 @@ public interface INetworkTransport
 
 ### 15.1 通用
 
-- 三端都能启动、登录、进入 `LianLianMain`。
+- 四端都能启动、登录、进入 `LianLianMain`。
 - 登录失败有明确错误码/重试/游客路径。
 - 会话可恢复、可登出、可清除。
 - 代码中无业务层平台宏。
@@ -1222,6 +1298,15 @@ public interface INetworkTransport
 - `game.zip` 可上传/Dev Test Tools 可跑。
 - `game_wasm_split.zip` 按需验证。
 
+### 15.5 4399
+
+- 转换产物含 `game.js`，顶部为 `DHMiniSDK` 注入，`__DH_SDK__` 存在且版本与 Profile 一致。
+- 无任何小游戏 Unity 包残留（`manifest.4399.json` = base）。
+- `sdkInstance.login` 返回 `openId/token/sign`，服务端验签 `resultCode == 10000`。
+- 日志不出现 `token`/`sign`/`code` 明文。
+- `uploadRoleInfo` 四个 type 各上报一次；心跳生效（`heartbeatEnable=true`）。
+- 若接支付：`sandbox=1` 订单走通，服务端回调验签、幂等（`repeat`）、金额校验；若接广告：单例复用、`onComplete` 发奖、低版本判空。
+
 ---
 
 ## 16. 风险与回退
@@ -1236,6 +1321,10 @@ public interface INetworkTransport
 | 线程/文件 API 崩溃 | 启动失败 | 裁掉/替换；真机验证 |
 | 会话被篡改 | 本地演示可接受 | 上线前接真实后端 |
 | 隐私授权拒绝 | 无法登录 | 提示退出/重试；不采集 |
+| 4399 转换工具/包体规则未知 | 无法估算与排期 | Step 0 现场确认；先按 GUI 手工出包 |
+| 4399 `game.js` 注入丢失/顺序错 | 无埋点/无心跳、审核打回 | 构建期强制注入 + 产物校验 + `__DH_SDK__` 缺失即失败 |
+| 4399 SDK 升级不兼容 | 登录/支付/上报异常 | 固版本（2.0.1）+ sha256 + 逐版本回归 |
+| 4399 域名白名单缺失 | 请求被拦 | 联调前向运营拿齐 4 类域名 + 自有域名 |
 
 ---
 
@@ -1274,6 +1363,7 @@ Assets/Main/Scripts/Framework/Platform/
   Runtime/WeChatMiniGameRuntime.cs
   Runtime/DouyinMiniGameRuntime.cs
   Runtime/TapTapMiniGameRuntime.cs
+  Runtime/MiniGame4399Runtime.cs
   Runtime/EditorRuntime.cs
   Auth/IAuthProvider.cs
   Auth/IAuthBackend.cs
@@ -1284,6 +1374,7 @@ Assets/Main/Scripts/Framework/Platform/
   Auth/Providers/WeChatAuthProvider.cs
   Auth/Providers/DouyinAuthProvider.cs
   Auth/Providers/TapTapAuthProvider.cs
+  Auth/Providers/MiniGame4399AuthProvider.cs
   Auth/Backend/MockAuthBackend.cs
   Auth/Backend/RemoteAuthBackend.cs
   Auth/SessionStore.cs
@@ -1306,6 +1397,13 @@ Assets/Editor/PlatformBuild/
   WeChatMiniGameBuilder.cs
   DouyinMiniGameBuilder.cs
   TapTapMiniGameBuilder.cs
+  MiniGame4399Builder.cs
+  MiniGame4399BuildInfo.cs
+  Templates/minigame4399.game.js.template
+
+Assets/Plugins/WebGL/
+  MiniGame4399JsLib.jslib        # 新增：操作 window.__DH_SDK__，dh_available / dh_get_version / dh_call
+  dh-mini-sdk-for-4399-2.0.1.js  # 新增：4399 官方单文件 SDK（版本随 Profile，升级需评审）
 
 Assets/Main/LuaScripts/UI/Login/
   Config.lua
@@ -1322,7 +1420,8 @@ Assets/Main/Prefabs/UI/Login/UILogin.prefab
 - `Assets/Main/LuaScripts/Loading/AppStartupLoading.lua`：Permission/Connect/Login/PushInit。
 - `Assets/Main/LuaScripts/Global/EnumType.lua`：`UIWindowNames.UILogin`。
 - `Assets/Main/LuaScripts/UI/Config/UIConfig.lua`：注册登录窗口。
-- `Packages/manifest.json`：改为生成文件；增加三平台 manifest。
+- `Packages/manifest.json`：改为生成文件；增加四平台 manifest（含 `manifest.4399.json`）。
+- `ProjectSettings/ProjectSettings.asset`：`MINIGAME_4399` 构建时 `webGLTemplate` 按 4399 要求切换（Step 0 确认）。
 - `ProjectSettings/ProjectSettings.asset`：WebGL 模板/define/内存/压缩。
 - `Assets/Main/Scripts/Manager/WebSocketNetProxy.cs`：本期不启用；保留。
 - `Assets/Main/Scripts/Network/LoginMessage.cs`：本期不调用；保留。
@@ -1359,10 +1458,11 @@ Assets/Main/Prefabs/UI/Login/UILogin.prefab
 
 | 宏 | 用途 |
 |---|---|
-| `MINIGAME` | 三端小游戏通用 |
+| `MINIGAME` | 四端小游戏通用 |
 | `WECHAT_MINIGAME` | 微信平台 |
 | `DOUYIN_MINIGAME` | 抖音平台 |
 | `TAPTAP_MINIGAME` | TapTap 平台 |
+| `MINIGAME_4399` | 4399 小游戏平台 |
 | `MOCK_BACKEND` | 本期本地登录/网络 |
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
