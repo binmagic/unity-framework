@@ -1,7 +1,7 @@
 --[[
 -- [INPUT]: 依赖 UIWindowNames 的窗口名常量作为键、Framework 的 ConstClass 做只读包装
--- [OUTPUT]: 返回只读 UIConfig 路由表，把窗口名映射到其 Config 类 require 路径（连连看统一 UI.LianLian.XXX.Config）
--- [POS]: UI 模块的窗口路由表，与 UIWindowNames 配对；UIManager 开窗时据此定位 Config 类。路径前缀仅允许 UI.，连连看窗口用 UI.LianLian. 前缀
+-- [OUTPUT]: 返回只读 UIConfig 路由表，把窗口名映射到其 Config 类 require 路径（Demo 窗口统一 UI.Demo.XXX.Config）
+-- [POS]: UI 模块的窗口路由表，与 UIWindowNames 配对；UIManager 开窗时据此定位 Config 类。路径前缀仅允许 UI.，Demo 窗口用 UI.Demo. 前缀
 -- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
 --]]
 
@@ -11,19 +11,11 @@
 --]]
 
 local UIConfig = {
-	-- 连连看游戏
-	[UIWindowNames.LianLianMain] = "UI.LianLian.LianLianMain.Config",
-	[UIWindowNames.LianLianPlay] = "UI.LianLian.LianLianPlay.Config",
-	[UIWindowNames.LianLianWin] = "UI.LianLian.LianLianWin.Config",
-	[UIWindowNames.LianLianLose] = "UI.LianLian.LianLianLose.Config",
-	[UIWindowNames.LianLianRevive] = "UI.LianLian.LianLianRevive.Config",
-	[UIWindowNames.LianLianLevelup] = "UI.LianLian.LianLianLevelup.Config",
-	[UIWindowNames.LianLianSettings] = "UI.LianLian.LianLianSettings.Config",
-	[UIWindowNames.LianLianSkin] = "UI.LianLian.LianLianSkin.Config",
-	[UIWindowNames.LianLianToast] = "UI.LianLian.LianLianToast.Config",
-	[UIWindowNames.LianLianTest] = "UI.LianLian.LianLianTest.Config",
-	[UIWindowNames.LianLianDebug] = "UI.LianLian.LianLianDebug.Config",
-	[UIWindowNames.LianLianUnlock] = "UI.LianLian.LianLianUnlock.Config",
+	-- Demo 演示流程
+	[UIWindowNames.DemoLoading] = "UI.Demo.DemoLoading.Config",
+	[UIWindowNames.DemoMain] = "UI.Demo.DemoMain.Config",
+	[UIWindowNames.DemoQuick] = "UI.Demo.DemoQuick.Config",
+	[UIWindowNames.DemoSecond] = "UI.Demo.DemoSecond.Config",
 
 	-- 通用消息提示条（UIUtil.ShowTips 依赖）
 	[UIWindowNames.UICommonMessageBar] = "UI.UICommonMessageBar.Config",

@@ -12,19 +12,11 @@
 
 ---@class UIWindowNames
 UIWindowNames = {
-    -- 连连看游戏
-    LianLianMain = "LianLianMain",
-    LianLianPlay = "LianLianPlay",
-    LianLianWin = "LianLianWin",
-    LianLianLose = "LianLianLose",
-    LianLianRevive = "LianLianRevive",
-    LianLianLevelup = "LianLianLevelup",
-    LianLianSettings = "LianLianSettings",
-    LianLianSkin = "LianLianSkin",
-    LianLianToast = "LianLianToast",
-    LianLianTest = "LianLianTest",
-    LianLianDebug = "LianLianDebug",
-    LianLianUnlock = "LianLianUnlock",
+    -- Demo 演示流程
+    DemoLoading = "DemoLoading",
+    DemoMain = "DemoMain",
+    DemoQuick = "DemoQuick",
+    DemoSecond = "DemoSecond",
     -- 通用消息提示条（UIUtil.ShowTips 依赖它，缺失会让所有提示调用报错）
     UICommonMessageBar = "UICommonMessageBar",
     -- [识图生成] 以下由工具维护
