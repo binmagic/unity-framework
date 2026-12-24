@@ -30,6 +30,8 @@ minigame_plan.md: 多平台小游戏总计划（微信/抖音/TapTap/4399）。�
 
 minigame_technical_design.md: 上者的客户端技术实现（无服务器版）。范围锁定为真实平台 SDK 探测 + Mock 登录/会话/PushInit/网络，不接 code2Session、openid、SmartFox、支付/广告/云存档；定义 PlatformServices、IPlatformRuntime、IAuthProvider/IAuthBackend、MockAuthBackend、AuthService、MiniGameBridge、启动状态机改造、登录 UI、构建隔离与产物校验，并给出 Step 0–12 的开发步骤、验收标准、风险回退和后续接服务端的替换点。
 
+minigame_progress_report.md: 小游戏四端进度汇报（2026-12-24 快照，给团队同步用）。总体结论、本期完成、关键决策、阻塞风险、下阶段计划、需要团队配合事项。详细台账仍以 minigame_progress.md 为准。
+
 minigame_progress.md: 小游戏四端进度台账。已完成/未完成/阻塞/决策记录/下一步，含验证记录与提交号。当前口径：只做架构，不做 4399 实际对接。
 
 minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。
