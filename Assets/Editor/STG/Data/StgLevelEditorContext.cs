@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
+using UnityEngine;
 
 public enum StgLevelSourceKind
 {
@@ -90,6 +92,12 @@ public class StgLevelEditorContext
     public void SaveToFile(string path)
     {
         StgLevelJsonIO.SaveToFile(Model, path);
+        // 运行时通过 Resources.Load 读取关卡 JSON。保存到 Assets 下时立即刷新导入，
+        // 避免编辑器里已保存、但下一次运行仍拿到旧 TextAsset 的情况。
+        if (!string.IsNullOrEmpty(path) && path.StartsWith(Application.dataPath, System.StringComparison.OrdinalIgnoreCase))
+        {
+            AssetDatabase.ImportAsset("Assets" + path.Substring(Application.dataPath.Length).Replace('\\', '/'), ImportAssetOptions.ForceUpdate);
+        }
         CurrentFilePath = path;
         if (SourceKind != StgLevelSourceKind.Table)
         {
@@ -147,6 +155,18 @@ public class StgLevelEditorContext
         else
             IsDirty = true;
         OnStatusChanged?.Invoke();
+    }
+
+    public bool IsRuntimeResourceFile
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(CurrentFilePath)) return false;
+            string normalized = CurrentFilePath.Replace('\\', '/');
+            string resourcesRoot = Application.dataPath.Replace('\\', '/') + "/Resources/STG/Levels/";
+            return normalized.StartsWith(resourcesRoot, System.StringComparison.OrdinalIgnoreCase)
+                && normalized.EndsWith(".json", System.StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     public void MarkDirty()

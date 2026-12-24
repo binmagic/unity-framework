@@ -151,9 +151,32 @@ public static class StgPreviewMoveDrivers
             var phase = config.phases[targetPhaseIndex];
             state.SkillTimers = new List<float>();
             for (int i = 0; i < phase.skills.Count; i++) state.SkillTimers.Add(0f);
+            state.AttackSkillIndex = 0;
+            state.BurstRemaining = 0;
+            state.RecoveryRemaining = 0f;
         }
 
         var currentPhase = config.phases[state.CurrentPhaseIndex];
+
+        // 预览仍使用示意弹道，但轮数、轮间隔和收招与保存配置一致。
+        if (state.RecoveryRemaining > 0f)
+        {
+            state.RecoveryRemaining = Mathf.Max(0f, state.RecoveryRemaining - deltaTime);
+            return;
+        }
+        if (state.BurstRemaining > 0 && currentPhase.skills.Count > 0)
+        {
+            var active = currentPhase.skills[state.AttackSkillIndex % currentPhase.skills.Count];
+            state.BurstTimer -= deltaTime;
+            while (state.BurstTimer <= 0f && state.BurstRemaining > 0)
+            {
+                FireBossSkillFx(active, state.AttackOrigin, bulletSink, bulletParent);
+                state.BurstRemaining--;
+                state.BurstTimer += Mathf.Max(.2f, active.burstInterval);
+            }
+            if (state.BurstRemaining == 0) FinishBossPreviewAttack(state, active, currentPhase.skills.Count);
+            return;
+        }
 
         // 巡逻移动
         state.PatrolTimer += deltaTime;
@@ -181,16 +204,27 @@ public static class StgPreviewMoveDrivers
         handle.GameObject.transform.localPosition = new Vector3(pos.x, pos.y, 0f);
 
         // 技能定时触发（演出效果，不做真实弹幕数量精确还原，只按 interval 生成示意子弹）
-        for (int i = 0; i < currentPhase.skills.Count && i < state.SkillTimers.Count; i++)
+        if (currentPhase.skills.Count > 0 && state.SkillTimers.Count == currentPhase.skills.Count)
         {
+            int i = state.AttackSkillIndex % currentPhase.skills.Count;
             var skill = currentPhase.skills[i];
             state.SkillTimers[i] += deltaTime;
             if (skill.interval > 0f && state.SkillTimers[i] >= skill.interval)
             {
                 state.SkillTimers[i] = 0f;
                 FireBossSkillFx(skill, pos, bulletSink, bulletParent);
+                state.AttackOrigin = pos;
+                state.BurstRemaining = Mathf.Clamp(skill.burstCount, 1, 3) - 1;
+                state.BurstTimer = Mathf.Max(.2f, skill.burstInterval);
+                if (state.BurstRemaining == 0) FinishBossPreviewAttack(state, skill, currentPhase.skills.Count);
             }
         }
+    }
+
+    static void FinishBossPreviewAttack(StgBossRuntimeState state, StgBossSkill skill, int skillCount)
+    {
+        state.RecoveryRemaining = skill.recoveryDuration > 0f ? 3.5f + skill.recoveryDuration : 0f;
+        state.AttackSkillIndex = (state.AttackSkillIndex + 1) % skillCount;
     }
 
     static void FireBossSkillFx(StgBossSkill skill, Vector2 origin, List<StgPreviewObjectHandle> bulletSink, Transform bulletParent)
@@ -222,6 +256,19 @@ public static class StgPreviewMoveDrivers
             case "laser_beam":
                 bulletSink.Add(StgPreviewSpawner.SpawnBulletFx(origin, new Vector2(0f, -8f), Mathf.Max(0.3f, skill.duration), Mathf.Max(0.1f, skill.width * 0.02f), bulletParent));
                 break;
+            case "sweep_shot":
+            {
+                for (int i = -1; i <= 1; i++)
+                    bulletSink.Add(StgPreviewSpawner.SpawnBulletFx(new Vector2(-StgPreviewRuntime.ScreenHalfWidth, PlayerAnchor.y + i * .5f), new Vector2(4f, 0f), 2.1f, .16f, bulletParent));
+                break;
+            }
+            case "gap_shot":
+            {
+                for (float x = -3.8f; x <= 3.8f; x += .45f)
+                    if (Mathf.Abs(x) > 1.8f)
+                        bulletSink.Add(StgPreviewSpawner.SpawnBulletFx(new Vector2(x, origin.y), new Vector2(0f, -3f), 3f, .16f, bulletParent));
+                break;
+            }
             case "bullet_hell":
             {
                 int n = Mathf.Max(4, skill.bulletCount);

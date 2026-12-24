@@ -1,10 +1,13 @@
 {
   "source": "UiSource/雷霆战机/effect",
-  "method": "single frame extraction; energy_bolt is a neutral alpha mask of PlaneBattle_bullet.png",
+  "method": "single frame extraction; energy_bolt is a neutral alpha mask of PlaneBattle_bullet.png; pulse_ring is procedural",
   "assets": [
     "explosion.png",
     "impact.png",
     "shield_hit.png",
-    "energy_bolt.png"
-  ]
+    "energy_bolt.png",
+    "pulse_ring.png",
+    "boss_smoke.png"
+  ],
+  "boss_smoke": "Neutral RGB with Gaussian-blurred alpha from existing explosion.png; no reference artwork"
 }

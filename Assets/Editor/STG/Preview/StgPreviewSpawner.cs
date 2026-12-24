@@ -35,6 +35,11 @@ public class StgBossRuntimeState
     public float FakeHpFraction = 1f;
     public List<float> SkillTimers = new List<float>();
     public float PatrolTimer;
+    public int AttackSkillIndex;
+    public int BurstRemaining;
+    public float BurstTimer;
+    public Vector2 AttackOrigin;
+    public float RecoveryRemaining;
 }
 
 public class StgTrapRuntimeState

@@ -20,6 +20,16 @@ TriggerEnum.EffectTable = {
     ["eff_repair"] = { type = TriggerEnum.Type.RepairHull, para = 1, text = "护盾 +1" },
     ["eff_minus1"] = { type = TriggerEnum.Type.RemoveWingman,   para = 1,  text = "-1" },
     ["eff_minus2"] = { type = TriggerEnum.Type.RemoveWingman,   para = 2,  text = "-2" },
+    ["eff_haste"]  = { type = TriggerEnum.Type.TimedHaste,      para = 5,  text = "速射 +60%", icon = "haste" },
+    ["eff_freeze"] = { type = TriggerEnum.Type.FreezeEnemy,      para = 3,  text = "冻结敌机", icon = "freeze" },
+    ["eff_pierce"] = { type = TriggerEnum.Type.SetWeaponMode, para = "pierce", text = "穿透弹" },
+    ["eff_homing"] = { type = TriggerEnum.Type.SetWeaponMode, para = "homing", text = "追踪弹" },
+    ["eff_primary_boost"] = { type = TriggerEnum.Type.UpgradePrimary, para = 1.2, text = "主炮强化", icon = "primary" },
+    ["eff_secondary_boost"] = { type = TriggerEnum.Type.UpgradeSecondary, para = 1.25, text = "副武器强化", icon = "secondary" },
+    ["eff_skill_boost"] = { type = TriggerEnum.Type.UpgradeHeroSkill, para = 0.8, text = "英雄技能强化", icon = "skill" },
+    ["eff_route_mass"] = { type = TriggerEnum.Type.SetRouteChoice, para = "mass", text = "编队翻倍路线" },
+    ["eff_route_pierce"] = { type = TriggerEnum.Type.SetRouteChoice, para = "pierce", text = "穿透路线" },
+    ["eff_route_homing"] = { type = TriggerEnum.Type.SetRouteChoice, para = "homing", text = "追踪路线" },
 
     ["20001"] = { type = TriggerEnum.Type.AddWingman, para = 2, text = "+2" },
     ["20002"] = { type = TriggerEnum.Type.AddWingman, para = 1, text = "+1" },
@@ -145,6 +155,20 @@ function TriggerEnum.Execute(effectId, callbacks)
         callbacks.UpgradeWeapon(p)
     elseif t == TriggerEnum.Type.RepairHull and callbacks.RepairHull then
         callbacks.RepairHull(p)
+    elseif t == TriggerEnum.Type.TimedHaste and callbacks.TimedHaste then
+        callbacks.TimedHaste(p)
+    elseif t == TriggerEnum.Type.FreezeEnemy and callbacks.FreezeEnemy then
+        callbacks.FreezeEnemy(p)
+    elseif t == TriggerEnum.Type.SetWeaponMode and callbacks.SetWeaponMode then
+        callbacks.SetWeaponMode(p)
+    elseif t == TriggerEnum.Type.SetRouteChoice and callbacks.SetRouteChoice then
+        callbacks.SetRouteChoice(p)
+    elseif t == TriggerEnum.Type.UpgradePrimary and callbacks.UpgradePrimary then
+        callbacks.UpgradePrimary(p)
+    elseif t == TriggerEnum.Type.UpgradeSecondary and callbacks.UpgradeSecondary then
+        callbacks.UpgradeSecondary(p)
+    elseif t == TriggerEnum.Type.UpgradeHeroSkill and callbacks.UpgradeHeroSkill then
+        callbacks.UpgradeHeroSkill(p)
     else
         Logger.Log('#STG# 触发效果未处理 type=' .. tostring(t) .. ' effectId=' .. tostring(effectId))
         return false

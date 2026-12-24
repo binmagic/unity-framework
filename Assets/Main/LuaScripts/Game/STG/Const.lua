@@ -51,6 +51,13 @@ Const.TriggerType = {
     MultiplyWingman= 40,  -- para = 倍率
     UpgradeWeapon  = 50,  -- para = 档数
     RepairHull     = 60,  -- para = 护盾层数
+    TimedHaste      = 70,
+    FreezeEnemy     = 80,
+    SetWeaponMode   = 90,
+    SetRouteChoice  = 100,
+    UpgradePrimary  = 110, -- 本局主炮伤害/射速强化
+    UpgradeSecondary= 120, -- 本局副武器伤害/穿透强化
+    UpgradeHeroSkill= 130, -- 本局英雄技能冷却强化
 }
 
 --- lw_trigger_item.type，数值对齐 LastZ TriggerEnum.EventType

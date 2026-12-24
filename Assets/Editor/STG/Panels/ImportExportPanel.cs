@@ -11,13 +11,17 @@ public class ImportExportPanel : IStgPanel
 
     readonly StgLevelEditorContext m_Context;
     readonly System.Action m_OnModelReloaded;
+    readonly System.Action m_OnPreviewCurrentLevel;
+    readonly System.Action m_OnRuntimeVerifyCurrentLevel;
     Label m_PathLabel;
     Label m_DirtyLabel;
 
-    public ImportExportPanel(StgLevelEditorContext context, System.Action onModelReloaded)
+    public ImportExportPanel(StgLevelEditorContext context, System.Action onModelReloaded, System.Action onPreviewCurrentLevel, System.Action onRuntimeVerifyCurrentLevel)
     {
         m_Context = context;
         m_OnModelReloaded = onModelReloaded;
+        m_OnPreviewCurrentLevel = onPreviewCurrentLevel;
+        m_OnRuntimeVerifyCurrentLevel = onRuntimeVerifyCurrentLevel;
         Root = new VisualElement();
         Root.style.paddingLeft = 8;
         Root.style.paddingRight = 8;
@@ -33,16 +37,47 @@ public class ImportExportPanel : IStgPanel
 
         var fileRow = new VisualElement();
         fileRow.style.flexDirection = FlexDirection.Row;
+        fileRow.style.flexWrap = Wrap.Wrap;
         fileRow.style.marginBottom = 4;
 
         var openTableButton = new Button(OnOpenTable) { text = "打开配表关卡..." };
         var newTableButton = new Button(OnNewTable) { text = "新增配表关卡..." };
         var saveButton = new Button(OnSave) { text = "保存" };
+        var saveAsButton = new Button(OnSaveAs) { text = "另存为..." };
+        var saveRuntimeButton = new Button(OnSaveAndRefreshRuntime) { text = "保存并刷新运行时" };
+        var previewButton = new Button(OnSaveAndPreview) { text = "保存并预览当前关卡" };
+        var runtimeVerifyButton = new Button(OnSaveAndRuntimeVerify) { text = "保存并实战验证" };
 
         fileRow.Add(openTableButton);
         fileRow.Add(newTableButton);
         fileRow.Add(saveButton);
+        fileRow.Add(saveAsButton);
+        fileRow.Add(saveRuntimeButton);
+        fileRow.Add(previewButton);
         Root.Add(fileRow);
+
+        var verifyRow = new VisualElement();
+        verifyRow.style.flexDirection = FlexDirection.Row;
+        verifyRow.style.flexWrap = Wrap.Wrap;
+        runtimeVerifyButton.name = "stg-runtime-verify";
+        verifyRow.Add(runtimeVerifyButton);
+        verifyRow.Add(new Button(() =>
+        {
+            string report = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.dataPath), StgRuntimeBattleVerifier.ReportRelativePath);
+            if (System.IO.File.Exists(report)) EditorUtility.RevealInFinder(report);
+        }) { text = "查看实战验证报告" });
+        Root.Add(verifyRow);
+        var choiceBranch = new DropdownField("三选一验证分支", new List<string> { "第一项", "第二项", "第三项" }, StgRuntimeBattleVerifier.ChoiceIndex - 1);
+        choiceBranch.RegisterValueChangedCallback(e => StgRuntimeBattleVerifier.ChoiceIndex = choiceBranch.index + 1);
+        Root.Add(choiceBranch);
+        var routeBranch = new DropdownField("路线门验证分支", new List<string> { "自动", "左侧路线", "右侧路线" }, StgRuntimeBattleVerifier.RouteSide);
+        routeBranch.RegisterValueChangedCallback(e => StgRuntimeBattleVerifier.RouteSide = routeBranch.index);
+        Root.Add(routeBranch);
+        Root.Add(StgUiUtil.HintLabel("实战验证将进入 Play Mode，使用当前英雄阵容自动拖动，并选择指定的三选一分支。该项无收益时改选可用项，实际选择记录在报告中；全部无收益则继续作战。不写入金币与通关存档，结束后自动退出。需从 launcher 场景启动。"));
+        var verifyStatus = new Label(StgRuntimeBattleVerifier.Status);
+        verifyStatus.style.whiteSpace = WhiteSpace.Normal;
+        Root.Add(verifyStatus);
+        verifyStatus.schedule.Execute(() => verifyStatus.text = StgRuntimeBattleVerifier.Status).Every(500);
 
         m_PathLabel = new Label();
         m_PathLabel.style.whiteSpace = WhiteSpace.Normal;
@@ -300,27 +335,53 @@ public class ImportExportPanel : IStgPanel
 
     void OnSave()
     {
-        if (!m_Context.IsTableSource)
+        if (m_Context.IsTableSource)
         {
-            EditorUtility.DisplayDialog("保存", "请先用「打开配表关卡」载入关卡，再保存到 xlsx。", "确定");
+            SaveTable();
             return;
         }
-        SaveTable();
+        if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
+        {
+            EditorUtility.DisplayDialog("保存", "当前关卡尚未关联 JSON 文件，请使用「另存为...」建立文件。", "确定");
+            return;
+        }
+        if (!ConfirmSaveAfterValidation()) return;
+        SaveCurrentFile(m_Context.CurrentFilePath);
+        RefreshStatus();
     }
 
-    void SaveTable()
+    void OnSaveAs()
     {
+        if (m_Context.IsTableSource)
+        {
+            EditorUtility.DisplayDialog("另存为", "配表关没有 JSON 另存：请使用「保存」直接写回 xlsx。", "确定");
+            return;
+        }
         if (!ConfirmSaveAfterValidation()) return;
+
+        string defaultName = string.IsNullOrEmpty(m_Context.Model.levelId) ? "level_new" : m_Context.Model.levelId;
+        string path = EditorUtility.SaveFilePanel("另存为关卡 JSON", Application.dataPath, defaultName, "json");
+        if (string.IsNullOrEmpty(path)) return;
+
+        SaveCurrentFile(path);
+        RefreshStatus();
+    }
+
+    // 写回配表；返回是否成功，取消/失败时调用方不应继续后续动作
+    bool SaveTable(string successMessage = null)
+    {
+        if (!ConfirmSaveAfterValidation()) return false;
         try
         {
             var result = m_Context.SaveToTables();
             if (!result.Ok)
             {
                 EditorUtility.DisplayDialog("保存配表失败", result.Message, "确定");
-                return;
+                return false;
             }
-            EditorUtility.DisplayDialog("已写回配表", result.Message, "确定");
+            EditorUtility.DisplayDialog("已写回配表", string.IsNullOrEmpty(successMessage) ? result.Message : successMessage, "确定");
             RefreshStatus();
+            return true;
         }
         catch (System.Exception e)
         {
@@ -328,7 +389,84 @@ public class ImportExportPanel : IStgPanel
             if (e.InnerException != null) detail += "\n" + e.InnerException.Message;
             Debug.LogError("#STG# 保存配表异常 " + e);
             EditorUtility.DisplayDialog("保存配表失败", detail, "确定");
+            return false;
         }
+    }
+
+    void OnSaveAndRefreshRuntime()
+    {
+        if (m_Context.IsTableSource)
+        {
+            SaveTable("已写回 xlsx；真机读取 LuaDatatable，导表后才会生效。");
+            return;
+        }
+        if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
+        {
+            OnSaveAs();
+            return;
+        }
+        if (!ConfirmSaveAfterValidation()) return;
+        SaveCurrentFile(m_Context.CurrentFilePath);
+        RefreshStatus();
+        EditorUtility.DisplayDialog(
+            "运行时配置已刷新",
+            m_Context.IsRuntimeResourceFile
+                ? "已保存并刷新 Resources/STG/Levels 下的 JSON。进入战斗时会清除关卡缓存并重新读取。"
+                : "文件已保存，但当前路径不在 Assets/Resources/STG/Levels 下；运行时不会通过 Resources.Load 读取它。",
+            "确定");
+    }
+
+    void OnSaveAndPreview()
+    {
+        if (m_Context.IsTableSource)
+        {
+            if (!SaveTable()) return;
+            m_OnPreviewCurrentLevel?.Invoke();
+            return;
+        }
+        if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
+        {
+            EditorUtility.DisplayDialog("无法预览", "请先打开一个关卡 JSON，或使用“另存为...”建立文件。", "确定");
+            return;
+        }
+        if (!ConfirmSaveAfterValidation()) return;
+
+        SaveCurrentFile(m_Context.CurrentFilePath);
+        RefreshStatus();
+        m_OnPreviewCurrentLevel?.Invoke();
+    }
+
+    void OnSaveAndRuntimeVerify()
+    {
+        if (m_Context.IsTableSource)
+        {
+            EditorUtility.DisplayDialog(
+                "无法实战验证",
+                "配表关暂不支持直接实战验证：保存只写回 xlsx，真机读取 LuaDatatable；请先导表（或生成运行时 JSON）后再验证。",
+                "确定");
+            return;
+        }
+        if (string.IsNullOrEmpty(m_Context.CurrentFilePath))
+        {
+            EditorUtility.DisplayDialog("无法验证", "请先打开一个关卡 JSON，或使用“另存为...”建立文件。", "确定");
+            return;
+        }
+        // 实战验证不能忽略错误，否则会把不完整覆盖误报为验证完成。
+        var errors = ValidationPanel.RunValidation(m_Context.Model).FindAll(i => i.Severity == ValidationPanel.Severity.Error);
+        if (errors.Count > 0)
+        {
+            EditorUtility.DisplayDialog("无法实战验证", $"发现 {errors.Count} 个错误，请先在⑧校验与统计中修复。", "确定");
+            return;
+        }
+        SaveCurrentFile(m_Context.CurrentFilePath);
+        RefreshStatus();
+        m_OnRuntimeVerifyCurrentLevel?.Invoke();
+    }
+
+    void SaveCurrentFile(string path)
+    {
+        m_Context.SaveToFile(path);
+        AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate);
     }
 
     // 保存前自动校验（详见关卡编辑器设计文档 5.2 节）：存在错误级别问题时弹窗提示，可选择强制忽略继续保存
@@ -351,27 +489,37 @@ public class ImportExportPanel : IStgPanel
     void RefreshStatus()
     {
         if (m_Context.IsTableSource)
+        {
             m_PathLabel.text = $"当前：xlsx / table:{m_Context.TableLevelId}";
-        else
-            m_PathLabel.text = "尚未打开配表关卡（Assets/Resources/STG/Levels/*.xlsx）";
 
-        if (m_Context.IsDirty)
-        {
-            m_DirtyLabel.text = m_Context.IsTableSource
-                ? "有未保存的关卡改动。小怪 / Boss / 机关请到各自页签点「保存本表」。"
-                : "有未保存的修改";
-            m_DirtyLabel.style.color = new Color(0.9f, 0.6f, 0.1f);
+            if (m_Context.IsDirty)
+            {
+                m_DirtyLabel.text = "有未保存的关卡改动。小怪 / Boss / 机关请到各自页签点「保存本表」。";
+                m_DirtyLabel.style.color = new Color(0.9f, 0.6f, 0.1f);
+            }
+            else if (m_Context.IsPreviewDirty)
+            {
+                m_DirtyLabel.text = "仅预览改动（秒数/背景/滚屏），保存不会写入配表";
+                m_DirtyLabel.style.color = new Color(0.7f, 0.7f, 0.3f);
+            }
+            else
+            {
+                m_DirtyLabel.text = "已保存";
+                m_DirtyLabel.style.color = new Color(0.5f, 0.8f, 0.5f);
+            }
+            return;
         }
-        else if (m_Context.IsPreviewDirty)
-        {
-            m_DirtyLabel.text = "仅预览改动（秒数/背景/滚屏），保存不会写入配表";
-            m_DirtyLabel.style.color = new Color(0.7f, 0.7f, 0.3f);
-        }
-        else
-        {
-            m_DirtyLabel.text = "已保存";
-            m_DirtyLabel.style.color = new Color(0.5f, 0.8f, 0.5f);
-        }
+
+        bool hasFile = !string.IsNullOrEmpty(m_Context.CurrentFilePath);
+        m_PathLabel.text = hasFile
+            ? $"当前文件：{m_Context.CurrentFilePath}"
+            : "当前未关联文件（新关卡）";
+
+        string suffix = hasFile
+            ? (m_Context.IsRuntimeResourceFile ? " · 运行时路径有效" : " · 非运行时 Resources 路径")
+            : "";
+        m_DirtyLabel.text = (m_Context.IsDirty ? "有未保存的修改" : "已保存") + suffix;
+        m_DirtyLabel.style.color = m_Context.IsDirty ? new Color(0.9f, 0.6f, 0.1f) : new Color(0.5f, 0.8f, 0.5f);
     }
 
     public void Rebuild()

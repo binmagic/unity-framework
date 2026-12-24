@@ -1,6 +1,6 @@
 ---
 --- 探险玩法 战斗 — View
---- 首期实现顺序：① 主机左右滑动 → ② 僚机自动开火 → ③ 数字门加减 → ④ 撞击/boss结算
+--- 主机在战斗区四向拖动或键盘移动，编队跟随；射击、数字门与受击使用同一战场坐标。
 --- 战斗内容（主机/僚机/门/桶/敌机/子弹）全部运行时动态创建，不预置在 prefab 上，
 --- 参照 UIShipBackgroundView.lua 里 _CreateDebugBtn 的纯 Lua 建节点手法。
 ---@class UIPlaneBattleView : UIBaseView
@@ -17,10 +17,18 @@ local TriggerEventManager  = require "UI.UIPlaneBattle.Logic.TriggerEventManager
 local BulletPool           = require "UI.UIPlaneBattle.Component.BulletPool"
 local SecondaryWeapon      = require "UI.UIPlaneBattle.Component.SecondaryWeapon"
 local PlaneUnit            = require "UI.UIPlaneBattle.Component.PlaneUnit"
+local EnemyRolePresentation = require "UI.UIPlaneBattle.Logic.EnemyRolePresentation"
+local EnemyAttackPattern   = require "UI.UIPlaneBattle.Logic.EnemyAttackPattern"
+local BossPresentation     = require "UI.UIPlaneBattle.Logic.BossPresentation"
+local BossAudio            = require "UI.UIPlaneBattle.Component.BossAudio"
 local FlightVisual         = require "UI.UIPlaneBattle.Component.FlightVisual"
 local GateFeedback         = require "UI.UIPlaneBattle.Component.GateFeedback"
+local GateChoicePanel      = require "UI.UIPlaneBattle.Component.GateChoicePanel"
+local GateRewardPreview    = require "UI.UIPlaneBattle.Logic.GateRewardPreview"
+local GateBattleReport     = require "UI.UIPlaneBattle.Logic.GateBattleReport"
 local GateComponent        = require "UI.UIPlaneBattle.Component.GateComponent"
 local BucketComponent      = require "UI.UIPlaneBattle.Component.BucketComponent"
+local LaserObstacle        = require "UI.UIPlaneBattle.Component.LaserObstacle"
 -- STG 运行时：时间轴/波次/门/结算由 StgBattleLogic 驱动，View 只做表现
 local StgBattleLogic       = require "Game.STG.Logic.StgBattleLogic"
 local StgGateFactory       = require "Game.STG.Entity.Gate.StgGateFactory"
@@ -36,6 +44,7 @@ local ScrollRect     = typeof(CS.UnityEngine.UI.ScrollRect)
 local TMPText        = typeof(CS.TMPro.TextMeshProUGUI)
 local TMPAlign       = CS.TMPro.TextAlignmentOptions
 local Vector2        = CS.UnityEngine.Vector2
+local Vector3        = CS.UnityEngine.Vector3
 local Color          = CS.UnityEngine.Color
 local UIEventTrigger = typeof(CS.UIEventTrigger)
 local Resource       = CS.GameEntry.Resource
@@ -97,6 +106,9 @@ local guideShownInSession = false
 local SAFE_HALF_WIDTH  = 300  -- 主机左右可移动范围：屏幕中心 ±300
 local PLANE_SIZE       = Vector2(86, 104)
 local PLANE_BOTTOM_Y   = 270  -- 底栏上方留出武器摘要与血条的间距
+local PLAYER_MIN_Y     = 250  -- 机身与装甲条始终留在底部技能栏/武器摘要上方
+local KEYBOARD_MOVE_SPEED = 480 -- 参考画布单位/秒，斜向输入归一化。
+local KEYBOARD_FOCUS_SPEED = 0.45 -- 按住任一 Shift 时精细走位，松开立即恢复。
 local WINGMAN_MAX      = 12   -- 画面最多呈现 12 架，多余数量仍保存在逻辑层
 local SCREEN_HALF_W    = 375  -- 参考分辨率宽 750 的一半，出生点 x 用这个换算成像素
 local SPAWN_TOP_Y      = 900  -- 内容按时间轴从这个高度开始下落
@@ -109,6 +121,8 @@ local WEAPON_NAMES = { [0] = "单发", "双发", "扇形散射" }
 local BUCKET_COLLIDE_EXTRA  = 25 -- 子弹与油桶/敌机的命中判定半径（子弹半径+目标半径的简化值）
 local PLAYER_HULL_MAX       = 3
 local FX_DIR                = "Assets/Main/Sprites/STG/CombatFx/"
+local GATE_SOUNDS = { hit = "STGGate/hit", upgrade = "STGGate/upgrade", positive = "STGGate/positive",
+    gain = "STGGate/gain", loss = "STGGate/loss" }
 local FX_LIFETIME           = 0.42
 local MAX_COMBAT_FX         = 36
 local MAX_FREE_COMBAT_FX    = 24
@@ -120,9 +134,11 @@ function UIPlaneBattleView:OnCreate()
 
     self.wingmanCount = 0
     self.wingmen = {}      -- PlaneUnit[]（kind=wingman）
+    self.retiringWingmen = {} -- 已从编队移除、正在播放离场表现的僚机
     self.enemies = {}      -- PlaneUnit[]（kind=enemy/boss）
     self.gates = {}        -- GateComponent[]
     self.buckets = {}      -- BucketComponent[]
+    self.laserObstacles = {} -- LaserObstacle[]
     self.isBattleOver = false
     self.isInLevelSelect = false
     self.battleTime = 0
@@ -141,21 +157,31 @@ function UIPlaneBattleView:OnCreate()
     self.bossWarningTimer = 0
     self.bossAimGo = nil
     self.bossAimLines = {}
+    self.bossAttackGuide = nil
     self.spawnCursor = 1   -- 时间轴下一个待生成的索引（legacy 路径用）
     self.logic = nil       -- StgBattleLogic 实例（STG 路径）
     self.stgGates = {}     -- StgGate 实例列表（STG 路径的门）
     self.heroEscorts = {}
+    self.isChoicePaused = false
+    self.gateChoicePanel = nil
 
     self:_CreateBattleContentRoot()
     self.bgRenderer = StgBackgroundRenderer.New(self.backgroundRootTf)
     self:_CreatePlayerPlane()
     self.bulletPool = BulletPool.New(self:_GetUnitParent())
-    self.secondaryWeapon = SecondaryWeapon.New(self.battleContentTf)
-    self.secondaryHitCallback = BindCallback(self, self._OnSecondaryHit)
+    self.secondaryWeapon = SecondaryWeapon.New(self:_GetUnitParent())
+    -- BindCallback discards return values; this callback must stop the missile
+    -- loop when a kill resets secondary weapons for the boss defeat sequence.
+    self.secondaryHitCallback = function(...) return self:_OnSecondaryHit(...) end
     self.lastHudEnemyCount = -1
 
     self:_CreateHud()
     self.gateFeedback = GateFeedback.New(self.hudContentTf, function(t) self:_RequestHudFont(t) end)
+    self.gateChoicePanel = GateChoicePanel.New(self.transform, function(t) self:_RequestHudFont(t) end, function(effectId)
+        return self:_ApplyGateChoice(effectId)
+    end, function()
+        return self:_SkipGateChoice()
+    end)
     self:_CreateGuide()
     self:_CreateBackButton()
     self:_BuildLevelSelectPanel()
@@ -178,6 +204,10 @@ function UIPlaneBattleView:OnDestroy()
     if self.gateFeedback ~= nil then
         self.gateFeedback:Destroy()
         self.gateFeedback = nil
+    end
+    if self.gateChoicePanel ~= nil then
+        self.gateChoicePanel:Destroy()
+        self.gateChoicePanel = nil
     end
     if self.logic ~= nil then
         self.logic:Destroy()
@@ -246,6 +276,9 @@ function UIPlaneBattleView:OnDestroy()
     self.hudHullText = nil
     self.hudProgressRt = nil
     self.hudTimeText = nil
+    self.hudTimedBuffText = nil
+    self.hudTimedBuffKey = nil
+    self.hudRouteText,self.hasRouteChoices = nil,nil
     self.battleDuration = nil
     self.battleLevelName = nil
     self.lastHudSecond = nil
@@ -258,14 +291,18 @@ function UIPlaneBattleView:OnDestroy()
     self.bossWarningTimer = nil
     self.bossAimGo = nil
     self.bossAimLines = nil
+    self.bossAttackGuide = nil
     self.hudBossRoot = nil
     self.hudBossFillRt = nil
+    self.hudBossFill = nil
     self.hudBossText = nil
+    self.hudBossStatusText = nil
     self.hudBossShieldGo = nil
     self.hudBossShieldFillRt = nil
     self.hudBossShieldText = nil
     self.bossWarningGo = nil
     self.bossWarningText = nil
+    self.bossWarningBg = nil
     self.guideGroupGo = nil
     self.resultPanelGo = nil
     self.resultTitleText = nil
@@ -310,6 +347,33 @@ function UIPlaneBattleView:_OnGoldChanged(totalGold)
     if self.isInLevelSelect and self.formationPanel ~= nil then self.formationPanel:Refresh() end
 end
 
+function UIPlaneBattleView:_RefreshRouteHud(route)
+    if self.hudRouteText == nil or IsNull(self.hudRouteText) then return end
+    route = route or (self.logic and self.logic:GetRouteChoice()) or "balanced"
+    self.hudRouteText.text = route=="balanced" and "路线：待选择"
+        or ("路线："..GateBattleReport.RouteName(route).." · 已锁定")
+    self.hudRouteText.color = route=="pierce" and Color(.78,.65,1,1) or Color(.5,1,.86,1)
+    self.hudRouteText.gameObject:SetActive(self.hasRouteChoices==true)
+end
+
+function UIPlaneBattleView:_RefreshTimedBuffHud(buffId, remaining)
+    if self.hudTimedBuffText == nil or IsNull(self.hudTimedBuffText) then return end
+    local haste = self.logic ~= nil and self.logic:GetBuffRemaining("haste") or 0
+    local freeze = self.logic ~= nil and self.logic:GetBuffRemaining("freeze") or 0
+    local parts = {}
+    if haste > 0 then table.insert(parts, string.format("速射 +60%%  %d秒", math.ceil(haste))) end
+    if freeze > 0 then table.insert(parts, string.format("敌机冻结  %d秒", math.ceil(freeze))) end
+    local text = table.concat(parts, "   ·   ")
+    local colorKey = freeze > 0 and "freeze" or "haste"
+    local active = #parts > 0
+    local key = text .. "|" .. colorKey .. "|" .. tostring(active)
+    if self.hudTimedBuffKey == key then return end
+    self.hudTimedBuffKey = key
+    self.hudTimedBuffText.text = text
+    self.hudTimedBuffText.color = freeze > 0 and Color(0.75, 0.82, 1, 1) or Color(0.55, 0.92, 1, 1)
+    self.hudTimedBuffText.gameObject:SetActive(active)
+end
+
 function UIPlaneBattleView:_LockBattleHero()
     local mgr = DataCenter.HeroDataManager
     local playerRules = nil
@@ -327,7 +391,7 @@ function UIPlaneBattleView:_LockBattleHero()
         self.playerFlightVisual:SetAircraft(self.battleHero.aircraft.sprite)
     end
     self.playerHullMax = self.battleTeam.hullMax
-    self.battleStats = { damage = {}, taken = {}, absorbed = {} }
+    self.battleStats = { damage = {}, taken = {}, absorbed = {}, supplies = GateBattleReport.New() }
     self:_CreateHeroAircraft()
     self.heroCombat = HeroCombatController.New(self, function(t) self:_RequestHudFont(t) end)
     -- 武器摘要显示在技能栏背板之上；两者都不拦截战场拖动。
@@ -386,6 +450,8 @@ function UIPlaneBattleView:ApplyUserData()
         self.bossWarningGo:SetActive(false)
     end
     self.spawnCursor = 1
+    self.isChoicePaused = false
+    if self.gateChoicePanel ~= nil then self.gateChoicePanel:Hide() end
 
     if levelId == nil then
         self:_ShowLevelSelect()
@@ -415,6 +481,7 @@ function UIPlaneBattleView:_EnterLevel(levelId)
     self.isBattleOver = false
     self.battleTime = 0
     self.wingmanFireTimer = 0
+    self.playerPlaneRt.anchoredPosition = Vector2(0, PLANE_BOTTOM_Y)
     self:_LockBattleHero()
     self.playerHull = self.playerHullMax or PLAYER_HULL_MAX
     self.playerHitInvincible = 0
@@ -430,7 +497,7 @@ function UIPlaneBattleView:_EnterLevel(levelId)
     self:_RefreshHudHull()
     self.playerPlaneImg.color = Color(1, 1, 1, 1)
     if self.playerFlightVisual ~= nil then
-        self.playerFlightVisual:Reset(self.playerPlaneRt.anchoredPosition.x)
+        self.playerFlightVisual:Reset(self:GetPlayerPlanePos())
     end
 
     if self.guideGroupGo ~= nil and not IsNull(self.guideGroupGo) then
@@ -486,8 +553,14 @@ function UIPlaneBattleView:_BuildStgCallbacks()
     return {
         -- 关卡数据就绪：设置初始僚机（英雄加成仍走 HeroDataManager）
         OnLevelLoaded = function(cfg)
+            view.gateTargetProgress = { enemy_count = { [""] = 0 }, bucket_damage = {} }
             view.battleLevelName = cfg.levelName
             view.battleDuration = tonumber(cfg.timeline and cfg.timeline.duration) or 0
+            view.hasRouteChoices = false
+            for _, event in ipairs(cfg.timeline and cfg.timeline.events or {}) do
+                if event.routeChoice and event.routeChoice~="" then view.hasRouteChoices=true; break end
+            end
+            view:_RefreshRouteHud("balanced")
             view.lastHudSecond = -1
             view:_RefreshHudLevelName()
             view:_RefreshHudProgress()
@@ -546,6 +619,22 @@ function UIPlaneBattleView:_BuildStgCallbacks()
             view:_OnStgSpawnTrap(trapId, x, y)
         end,
 
+        -- 时间轴教学横幅：复用战斗提示层，持续时间由关卡编辑器配置。
+        OnShowBanner = function(text, duration)
+            if view.gateFeedback ~= nil and text ~= nil and text ~= "" then
+                view.gateFeedback:ShowMessage("作战提示", text, Color(0.45, 0.9, 1, 1), duration)
+            end
+        end,
+
+        OnEffectStarted = function()
+            return GateBattleReport.Snapshot(view:_GetGateRewardState())
+        end,
+        OnEffectExecuted = function(id, before, source)
+            if view.battleStats then
+                GateBattleReport.Record(view.battleStats.supplies, id, before,
+                    GateBattleReport.Snapshot(view:_GetGateRewardState()), source, view.battleTime)
+            end
+        end,
         -- 数值变化：逻辑侧是权威，View 同步表现
         OnWingmanCountChanged = function(count)
             view:_SetWingmanCount(count)
@@ -557,17 +646,57 @@ function UIPlaneBattleView:_BuildStgCallbacks()
                 local unlock = level > before and (level == 1 and " · 追踪导弹解锁" or " · 脉冲激光解锁") or ""
                 view.gateFeedback:ShowMessage(title, WEAPON_NAMES[before] .. " → " .. WEAPON_NAMES[level] .. unlock)
                 view:_PlayGatePulse(Color(0.5, 0.75, 1, 0.8))
+                if level > before then view:_PlayWeaponUpgradeFx(level) end
             end
         end,
         OnRepairHull = function(amount)
-            local before = view.playerHull
+            local before, affected = 0, 0
+            for _, member in ipairs(view.heroCombat and view.heroCombat.state.members or {}) do
+                before = before + (member.dead and 0 or member.hp)
+                if not member.dead and member.hp < member.maxHp then affected = affected + 1 end
+            end
             if view.heroCombat then view.heroCombat:Repair(math.max(0, math.floor(amount))) end
             view:_RefreshHudHull()
             if view.isResolvingGate then
-                local title = view.playerHull > before and "全队装甲修复" or "全队装甲补给"
-                view.gateFeedback:ShowMessage(title, string.format("主机装甲 %d → %d / %d · 不复活阵亡机", before, view.playerHull, view.playerHullMax or PLAYER_HULL_MAX), Color(0.4, 1, 0.65, 1))
+                local after = 0
+                for _, member in ipairs(view.heroCombat and view.heroCombat.state.members or {}) do
+                    after = after + (member.dead and 0 or member.hp)
+                end
+                local title = after > before and "全队装甲修复" or "装甲完好 · 无需修复"
+                view.gateFeedback:ShowMessage(title, string.format("%d 架修复 · 总装甲 %d → %d · 不复活阵亡机", after > before and affected or 0, before, after), Color(0.4, 1, 0.65, 1))
                 view:_PlayGatePulse(Color(0.3, 1, 0.65, 0.8))
             end
+        end,
+        OnWeaponModeChanged = function(mode, before)
+            local names = { spread = "标准弹", pierce = "穿透弹", homing = "追踪弹" }
+            view.gateFeedback.weaponMode = mode
+            view.gateFeedback:SetCount(view.displayLogicalCount or 0, view:_GetBattleWeaponLevel())
+            if mode ~= before then
+                view.gateFeedback:ShowMessage("武器流派已切换", names[before] .. " → " .. names[mode])
+                view:_PlayWeaponUpgradeFx(view:_GetBattleWeaponLevel())
+            end
+        end,
+        OnRouteChoiceChanged = function(route, before)
+            view:_RefreshRouteHud(route)
+            view.gateFeedback:ShowMessage("路线构筑已锁定", GateBattleReport.RouteName(before) .. " → " .. GateBattleReport.RouteName(route))
+            view:_PlayGatePulse(route == "mass" and Color(0.4, 1, 0.8, 0.85) or Color(0.72, 0.45, 1, 0.85))
+        end,
+        OnTimedBuffChanged = function(buffId, remaining)
+            view:_RefreshTimedBuffHud(buffId, remaining)
+        end,
+        OnCombatUpgradeChanged = function(kind, value, before)
+            if kind == "heroSkillCooldown" and view.heroCombat then
+                view.heroCombat:ApplySkillUpgrade(value)
+            end
+            if view.gateFeedback then
+                local labels = { primary = "主炮强化", secondary = "副武器强化", heroSkillCooldown = "英雄技能强化" }
+                local text = labels[kind] or "战斗强化"
+                view.gateFeedback:ShowMessage(text .. " · 已部署", string.format("本局效果 %.0f%%", (value or 1) * 100), Color(0.55, 1, 0.78, 1))
+                view:_PlayGatePulse(Color(0.55, 0.8, 1, 0.85))
+            end
+        end,
+        OnHeroSkillCharge = function(slot, percent)
+            return view.heroCombat ~= nil and view.heroCombat:ChargeSlot(slot, percent) or false
         end,
         OnGoldChanged = function(battleGold)
             -- logic.gold 是当局累计，存档是历史累计，这里加增量
@@ -619,11 +748,18 @@ function UIPlaneBattleView:_OnStgSpawnRequests(requests)
             enemy.speed = r.speed
         end
         enemy.spawnX = x
+        enemy.stgTemplateId = r.templateId
         -- JSON entryPath.amplitude 控制横向掠过幅度；直线波次保持 0。
         enemy.swayAmplitude = r.entryPathType == "from_top_sine" and (tonumber(r.amplitude) or 0) or 0
         enemy.swayFrequency = 2
         enemy.swayPhase = 0
         enemy.fireInterval = tonumber(r.fireInterval) or 0
+        enemy:ConfigureBehavior(r.behavior, canvasTop)
+        if r.templateId == "w_elite_guard" then
+            enemy.isElite = true
+            self:_ShowBossWarning("精英拦截机")
+            self:_PlayEnemySound("lock")
+        end
         table.insert(self.enemies, enemy)
     end
 end
@@ -640,11 +776,19 @@ function UIPlaneBattleView:_OnStgSpawnBoss(bossId)
     boss.hp = bossConfig and bossConfig.totalHp or boss.hp
     boss.maxHp = boss.hp
     boss.stationY = 1050
-    boss.speed = 140
+    boss.speed = 300
+    boss.entryActive = true
+    boss.entryImpactPlayed = false
+    boss.entryBaseScale = 0.72
+    boss.rt.localScale = Vector3(0.72, 0.72, 1)
     boss.bossConfig = bossConfig
     boss.phaseId = nil
     boss.rageShield = 0
     boss.rageShieldMax = 0
+    if cfg and cfg.bossCounterplay then
+        boss.counterMode = self.logic:GetWeaponMode()
+        boss.counterLargeFormation = self.logic:GetWingmanCount() >= 12
+    end
     self:_RefreshBossPhase(boss, true)
     self.boss = boss
     self:_ShowBossWarning(bossConfig and bossConfig.bossName or "首领来袭")
@@ -690,19 +834,14 @@ function UIPlaneBattleView:_OnStgDropDigitalGate(ev)
 
     for i = 1, count do
         local t = trapConfig
-        -- 复制一份，避免多个门共享 hasTriggered
-        local inst = {
-            trapId = t.trapId .. "_" .. i,
-            type = t.type,
-            gateType = t.gateType,
-            paraEntries = t.paraEntries,
-            paraEntriesRight = t.paraEntriesRight,
-            initialValue = t.initialValue or 0,
-            effectTableRef = t.effectTableRef,
-            positionX = (count == 1) and (xMin + xMax) * 0.5
-                or (xMin + (xMax - xMin) * (i - 1) / math.max(1, count - 1)),
-            positionY = ev.positionY or SPAWN_TOP_Y,
-        }
+        -- 复制模板的全部字段，避免新增的冷却、双门比例、资源路径等参数
+        -- 在掉落门上丢失；只覆盖每个实例必须独立的 id/位置。
+        local inst = {}
+        for k, v in pairs(t) do inst[k] = v end
+        inst.trapId = tostring(t.trapId or "drop_gate") .. "_" .. i
+        inst.positionX = (count == 1) and (xMin + xMax) * 0.5
+            or (xMin + (xMax - xMin) * (i - 1) / math.max(1, count - 1))
+        inst.positionY = ev.positionY or SPAWN_TOP_Y
         self:_CreateStgGateVisual(inst)
     end
 end
@@ -720,7 +859,9 @@ function UIPlaneBattleView:_OnStgSpawnTrap(trapId, x, y)
     end
 
     -- 事件 position 覆盖配置 position
-    if x ~= nil and x ~= 0 then trapConfig = self:_CloneTrapWithPos(trapConfig, x, y) end
+    if x ~= nil and y ~= nil and (x ~= 0 or y ~= 0) then
+        trapConfig = self:_CloneTrapWithPos(trapConfig, x, y)
+    end
 
     if trapConfig.type == "digital_gate" then
         self:_CreateStgGateVisual(trapConfig)
@@ -728,8 +869,16 @@ function UIPlaneBattleView:_OnStgSpawnTrap(trapId, x, y)
         -- 油桶：复用旧 BucketComponent（para 传 hp）
         local px = (tonumber(trapConfig.positionX) or 0) * SCREEN_HALF_W
         local py = tonumber(trapConfig.positionY) or SPAWN_TOP_Y
-        local bucket = BucketComponent.New(self:_GetUnitParent(), px, py, trapConfig.hp or 15, nil)
+        local bucket = BucketComponent.New(self:_GetUnitParent(), px, py, trapConfig.hp or 15, nil, trapConfig.trapId)
         table.insert(self.buckets, bucket)
+    elseif trapConfig.type == "laser_gate" then
+        local px = (tonumber(trapConfig.positionX) or 0) * SCREEN_HALF_W
+        local py = tonumber(trapConfig.positionY) or SPAWN_TOP_Y
+        local half = 33
+        for _, unit in ipairs(self.heroEscorts or {}) do
+            if not unit.isDead then half = math.max(half, math.abs(unit.formationOffset.x) + (unit.collideRadius or 24)) end
+        end
+        table.insert(self.laserObstacles, LaserObstacle.New(self:_GetUnitParent(), trapConfig, px, py, half))
     else
         Logger.Log('#PlaneBattle# 未处理的 trap type=' .. tostring(trapConfig.type))
     end
@@ -760,7 +909,29 @@ function UIPlaneBattleView:_CreateStgGateVisual(trapConfig)
 
     local visual = GateComponent.New(self:_GetUnitParent(), px, py, displayText, nil, kind)
     visual.stgGate = gate  -- 挂上逻辑实例，Update 里结算用
+    local progress = self.gateTargetProgress and self.gateTargetProgress[gate.unlockMode]
+    if progress then gate:TryUnlock(progress[gate.unlockTargetId] or 0) end
+    if gate:IsHeroChargeGate() then
+        local slot = trapConfig.heroChargeSlot or 0
+        visual.chargeTargetName = slot == 0 and "全队英雄" or ("位置" .. slot .. " · 空位")
+        for _, hero in ipairs(self.battleTeam and self.battleTeam.members or {}) do
+            if hero.slot == slot then
+                visual.chargeTargetName = hero.name
+                visual.chargeIconPath = hero.avatar
+                break
+            end
+        end
+    end
     visual:ConfigureStg(_RequestChineseFont)
+    visual.onHitFeedback = function(component, index, event)
+        self:_PlayGateSound(event)
+        local card = component.cards[index]
+        local gx, gy = component:GetLocalPos()
+        local c = card.accent
+        self:_SpawnCombatFx(event == "hit" and "impact.png" or "shield_hit.png",
+            gx + card.rt.anchoredPosition.x, gy, event == "hit" and 48 or 145,
+            Color(c.r, c.g, c.b, 0.85), event == "hit" and 0.12 or 0.32)
+    end
 
     table.insert(self.gates, visual)
     table.insert(self.stgGates, gate)
@@ -769,6 +940,7 @@ end
 function UIPlaneBattleView:_OnStgBattleEnd(isWin)
     self.isBattleOver = true
     if self.heroCombat then self.heroCombat:CancelPending() end
+    if self.heroCombat then self.heroCombat:ClearDamageFeedback() end
     if self.secondaryWeapon ~= nil then self.secondaryWeapon:Reset() end
     self:_HideBossAim()
     if isWin then
@@ -854,9 +1026,19 @@ function UIPlaneBattleView:_CreateBattleContentRoot()
     local dragImg = dragGo:AddComponent(Image)
     dragImg.color = Color(1, 1, 1, 0)
     dragImg.raycastTarget = true
-    dragGo:GetOrAddComponent(UIEventTrigger).onDrag = function(data) self:_OnDragPlayerPlane(data) end
+    self:_BindFlightInput(dragGo:GetOrAddComponent(UIEventTrigger))
     self.dragSurfaceGo = dragGo
     self.inputCanvas = dragGo:GetComponentInParent(typeof(CS.UnityEngine.Canvas)).rootCanvas
+    local function layer(name)
+        local go=GameObject(name,RectTransform)
+        go.transform:SetParent(self.battleContentTf,false)
+        local rt=go:GetComponent(RectTransform)
+        rt.anchorMin,rt.anchorMax=Vector2(0,0),Vector2(1,1)
+        rt.offsetMin,rt.offsetMax=Vector2(0,0),Vector2(0,0)
+        return go.transform
+    end
+    self.combatFxRootTf=layer("CombatEffects")
+    self.attackWarningRootTf=layer("AttackWarnings")
 end
 
 --- 动态单位父节点：优先挂到背景配置里的 unit 层，没有则退回 BattleContent。
@@ -884,7 +1066,40 @@ function UIPlaneBattleView:_BindDynamicUnitsToUnitLayer()
     end
 end
 
---- 主机：屏幕下方固定高度，左右拖动
+--- 每帧结束固定单位层内的绘制优先级，新增敌机或复用爆炸不会盖住已有敌弹与航线预警。
+--- 只排 UnitLayer 内部的节点；CombatEffects / AttackWarnings 固定在 BattleContent 下，
+--- 整块画在 BackgroundRoot（含 UnitLayer）之上，不参与这里的排序。
+function UIPlaneBattleView:_RefreshBattleDrawOrder()
+    local unitParent = self:_GetUnitParent()
+    if unitParent == nil or IsNull(unitParent) then return end
+    local layers = {}
+    local function add(tf)
+        if tf ~= nil and not IsNull(tf) and tf:IsChildOf(unitParent) then
+            layers[#layers + 1] = tf
+        end
+    end
+    add(self.secondaryWeapon and self.secondaryWeapon.root and self.secondaryWeapon.root.transform)
+    for _, laser in ipairs(self.laserObstacles or {}) do
+        if laser.root and not IsNull(laser.root) then add(laser.root.transform) end
+    end
+    add(self.playerPlaneGo and self.playerPlaneGo.transform)
+    for _, unit in ipairs(self.heroEscorts or {}) do if unit.go and not IsNull(unit.go) then add(unit.go.transform) end end
+    for _, gate in ipairs(self.gates or {}) do if gate.go and not IsNull(gate.go) then add(gate.go.transform) end end
+    add(self.bulletPool and self.bulletPool.enemyLayer)
+    local count = #layers
+    if count == 0 then return end
+    -- 目标状态：这些节点按上面的顺序占据单位层最上面的 count 个 sibling（新生成的敌机/僚机在它们下面）。
+    -- 已经满足时不改 sibling，避免静止弹幕也反复触发 Canvas 重建。
+    local first = unitParent.childCount - count
+    for i, tf in ipairs(layers) do
+        if tf:GetSiblingIndex() ~= first + i - 1 then
+            for _, layer in ipairs(layers) do layer:SetAsLastSibling() end
+            return
+        end
+    end
+end
+
+--- 主机从屏幕下方起飞，在战斗区四向移动。
 function UIPlaneBattleView:_CreatePlayerPlane()
     local go = GameObject("PlayerPlane", RectTransform)
     go.transform:SetParent(self:_GetUnitParent(), false)
@@ -904,18 +1119,62 @@ function UIPlaneBattleView:_CreatePlayerPlane()
     self.playerPlaneRt = rt
     self.playerPlaneImg = self.playerFlightVisual.bodyImg
 
-    local trigger = go:GetOrAddComponent(UIEventTrigger)
-    trigger.onDrag = function(data) self:_OnDragPlayerPlane(data) end
+    self:_BindFlightInput(go:GetOrAddComponent(UIEventTrigger))
 end
 
 --- ---------------------------------------------------------------
---- 主机拖动
+--- 主机输入：鼠标/触屏与键盘共用位移、边界及扫掠碰撞。
 --- ---------------------------------------------------------------
 
-function UIPlaneBattleView:_OnDragPlayerPlane(data)
-    if self.isBattleOver or self.isInLevelSelect or self.playerPlaneRt == nil then
-        return
+function UIPlaneBattleView:_BindFlightInput(trigger)
+    -- 战场专用：按下即可进行小幅拖动，免去 UI 默认拖动阈值造成的起步死区。
+    -- 不修改 EventSystem 的全局阈值，菜单和 HUD 按钮继续使用自己的点击行为。
+    trigger.onPointerDown = function(data)
+        if self:_CanMovePlayerPlane() then data.useDragThreshold = false end
     end
+    trigger.onDrag = function(data) self:_OnDragPlayerPlane(data) end
+end
+
+function UIPlaneBattleView:_OnDragPlayerPlane(data)
+    local scale = self.inputCanvas ~= nil and self.inputCanvas.scaleFactor or 1
+    self:_MovePlayerPlane(data.delta.x / math.max(0.01, scale), data.delta.y / math.max(0.01, scale))
+end
+
+function UIPlaneBattleView:_CanMovePlayerPlane()
+    return not (self.isBattleOver or self.isInLevelSelect or self.isChoicePaused or self.bossDefeat ~= nil)
+        and CS.UnityEngine.Time.timeScale > 0 and self.playerPlaneRt ~= nil
+end
+
+function UIPlaneBattleView:_GetKeyboardMoveDirection()
+    local input, key = CS.UnityEngine.Input, CS.UnityEngine.KeyCode
+    local left = input.GetKey(key.A) or input.GetKey(key.LeftArrow)
+    local right = input.GetKey(key.D) or input.GetKey(key.RightArrow)
+    local up = input.GetKey(key.W) or input.GetKey(key.UpArrow)
+    local down = input.GetKey(key.S) or input.GetKey(key.DownArrow)
+    return (right and 1 or 0) - (left and 1 or 0), (up and 1 or 0) - (down and 1 or 0)
+end
+
+function UIPlaneBattleView:_UpdateKeyboardInput(dt)
+    if dt <= 0 or not self:_CanMovePlayerPlane() or not CS.UnityEngine.Application.isFocused then return end
+    -- 输入框正在编辑文字时，不把 WASD/方向键作为飞行输入。
+    local events = CS.UnityEngine.EventSystems.EventSystem.current
+    local selected = events and events.currentSelectedGameObject
+    if selected ~= nil and not IsNull(selected) then
+        local field = selected:GetComponent(typeof(CS.UnityEngine.UI.InputField))
+        local tmpField = selected:GetComponent(typeof(CS.TMPro.TMP_InputField))
+        if (field ~= nil and field.isFocused) or (tmpField ~= nil and tmpField.isFocused) then return end
+    end
+    local x, y = self:_GetKeyboardMoveDirection()
+    local length = math.sqrt(x * x + y * y)
+    if length == 0 then return end
+    local input, key = CS.UnityEngine.Input, CS.UnityEngine.KeyCode
+    local focused = input.GetKey(key.LeftShift) or input.GetKey(key.RightShift)
+    local distance = KEYBOARD_MOVE_SPEED * (focused and KEYBOARD_FOCUS_SPEED or 1) * dt / length
+    self:_MovePlayerPlane(x * distance, y * distance)
+end
+
+function UIPlaneBattleView:_MovePlayerPlane(dx, dy)
+    if not self:_CanMovePlayerPlane() or (dx == 0 and dy == 0) then return end
 
     if not guideShownInSession then
         guideShownInSession = true
@@ -923,20 +1182,50 @@ function UIPlaneBattleView:_OnDragPlayerPlane(data)
     end
 
     local pos = self.playerPlaneRt.anchoredPosition
-    local scale = self.inputCanvas ~= nil and self.inputCanvas.scaleFactor or 1
-    local newX = pos.x + data.delta.x / math.max(0.01, scale)
-    local leftBound, rightBound = -SAFE_HALF_WIDTH, SAFE_HALF_WIDTH
-    for _, unit in ipairs(self.heroEscorts or {}) do
-        leftBound = math.max(leftBound, -SCREEN_HALF_W + 30 - unit.formationOffset.x)
-        rightBound = math.min(rightBound, SCREEN_HALF_W - 30 - unit.formationOffset.x)
-    end
+    local newX = pos.x + dx
+    local newY = pos.y + dy
+    local leftBound, rightBound, bottomBound, topBound = self:_GetPlayerMoveBounds()
     newX = math.max(leftBound, math.min(rightBound, newX))
+    newY = math.max(bottomBound, math.min(topBound, newY))
 
-    self.playerPlaneRt.anchoredPosition = Vector2(newX, pos.y)
-    if self.secondaryWeapon ~= nil then self.secondaryWeapon:MoveEmitter(newX) end
-    -- EventSystem 的拖动可能晚于战斗 Update；必须在同次输入中同步僚机，
-    -- 否则快速拖动会出现主机先移动、编队下一帧才追上的画面。
+    local previousHeroes
+    if self.heroCombat ~= nil then
+        previousHeroes = {}
+        for _, member in ipairs(self.heroCombat.state.members) do
+            local p = member.rt.anchoredPosition
+            previousHeroes[member.hero.id] = { x = p.x, y = p.y }
+        end
+    end
+    self.playerPlaneRt.anchoredPosition = Vector2(newX, newY)
+    if self.secondaryWeapon ~= nil then self.secondaryWeapon:MoveEmitter(newX, newY) end
+    -- EventSystem 的拖动可能晚于战斗 Update，同次输入同步编队并扫掠整段路径。
     self:_RefreshWingmanFormation()
+    self:_CheckEnemyBulletHits(0, newX - pos.x, newY - pos.y, previousHeroes)
+    if not self.isBattleOver then self:_UpdateLaserObstacles(0, previousHeroes) end
+    if not self.isBattleOver then self:_UpdateGates(0, pos.x, pos.y) end
+end
+
+--- 主机可进入战场下方三分之二；满编仍需给顶部 HUD 预留安全距离。
+function UIPlaneBattleView:_GetPlayerMoveBounds()
+    local rect = self.battleContentTf.rect
+    local halfWidth = math.min(SCREEN_HALF_W, rect.width * 0.5)
+    local leftBound = math.max(-SAFE_HALF_WIDTH, -halfWidth + PLANE_SIZE.x * 0.5 + 12)
+    local rightBound = math.min(SAFE_HALF_WIDTH, halfWidth - PLANE_SIZE.x * 0.5 - 12)
+    local frontExtent = PLANE_SIZE.y * 0.5
+    for _, unit in ipairs(self.heroEscorts or {}) do
+        if not unit.isDead then
+            local halfSize = unit.rt.sizeDelta * 0.5
+            frontExtent = math.max(frontExtent, unit.formationOffset.y + halfSize.y)
+        end
+    end
+    local supportOffset = #(self.heroEscorts or {}) > 0 and 165 or 0
+    -- 提前预留满编增援空间，过门增员时不缩小活动区或把主机突然推回去。
+    for _, off in ipairs(FormationLayout.GetOffsets(WINGMAN_MAX)) do
+        frontExtent = math.max(frontExtent, off.y + supportOffset + 26)
+    end
+    local topBound = math.max(PLAYER_MIN_Y,
+        math.min(rect.height * 2 / 3 - PLANE_SIZE.y * 0.5, rect.height - 380 - frontExtent))
+    return leftBound, rightBound, PLAYER_MIN_Y, topBound
 end
 
 --- 供门/编队读取主机当前坐标
@@ -963,14 +1252,28 @@ function UIPlaneBattleView:_SetWingmanCount(count)
     if diff > 0 then
         for _ = 1, diff do
             local wingman = PlaneUnit.New(self:_GetUnitParent(), "wingman")
-            if showUpgrade then wingman.flightVisual:PlayJoin() end
+            wingman.fireCd = (#self.wingmen % 3) * WINGMAN_FIRE_INTERVAL / 3
+            wingman.flightVisual:SetSupportStyle()
+            if showUpgrade then
+                local index = #self.wingmen + 1
+                local side = (index % 2 == 0) and -1 or 1
+                local batch = math.floor((index - 1) / 2)
+                wingman.flightVisual:PlayJoin(batch * 0.07, side)
+            end
             table.insert(self.wingmen, wingman)
         end
     elseif diff < 0 then
         for _ = 1, -diff do
             local wingman = table.remove(self.wingmen)
             if wingman ~= nil then
-                wingman:Destroy()
+                local x, y = wingman:GetLocalPos()
+                if self.isResolvingGate and wingman.flightVisual ~= nil then
+                    wingman.flightVisual:PlayLeave((#self.retiringWingmen % 3) * 0.055, ((#self.retiringWingmen % 2) == 0) and -1 or 1)
+                    table.insert(self.retiringWingmen, wingman)
+                    self:_SpawnCombatFx("explosion.png", x, y, 64, Color(1, 0.48, 0.25, 0.9), 0.32)
+                else
+                    wingman:Destroy()
+                end
             end
         end
     end
@@ -984,14 +1287,23 @@ end
 function UIPlaneBattleView:_RefreshWingmanFormation()
     local offsets = FormationLayout.GetOffsets(#self.wingmen)
     local px, py = self:GetPlayerPlanePos()
+    local halfWidth = math.min(SCREEN_HALF_W, self.battleContentTf.rect.width * .5)
+    local shift = FormationLayout.GetHorizontalShift(offsets, px, halfWidth - 28)
     for i, wingman in ipairs(self.wingmen) do
         local off = offsets[i]
         if off ~= nil then
-            wingman:SetLocalPos(px + off.x, py + off.y + (#(self.heroEscorts or {}) > 0 and 165 or 0))
+            wingman:SetLocalPos(px + off.x + shift, py + off.y + (#(self.heroEscorts or {}) > 0 and 165 or 0))
         end
     end
+    local heroOffsets, heroHalfWidth = {}, 0
     for _, unit in ipairs(self.heroEscorts or {}) do
-        unit:SetLocalPos(px + unit.formationOffset.x, py + unit.formationOffset.y)
+        heroOffsets[#heroOffsets + 1] = unit.formationOffset
+        heroHalfWidth = math.max(heroHalfWidth, unit.rt.sizeDelta.x * .5)
+    end
+    -- 靠边时护航队列向内收，保留机间距离；槽位保持稳定，减员不会突然换位。
+    local heroShift = FormationLayout.GetHorizontalShift(heroOffsets, px, halfWidth - heroHalfWidth - 12)
+    for _, unit in ipairs(self.heroEscorts or {}) do
+        unit:SetLocalPos(px + unit.formationOffset.x + heroShift, py + unit.formationOffset.y)
     end
 end
 
@@ -1002,7 +1314,9 @@ function UIPlaneBattleView:_CreateHeroAircraft()
     for _, hero in ipairs(self.battleTeam.members) do
         if hero.slot ~= 1 then
             local unit = PlaneUnit.New(self:_GetUnitParent(), "wingman", nil, hero.aircraft.sprite)
+            unit.flightVisual:SetEscortStyle()
             unit.hero, unit.formationOffset = hero, offsets[hero.slot]
+            unit.fireCd = (#self.heroEscorts % 3) * WINGMAN_FIRE_INTERVAL / 3
             unit.collideRadius = 24
             table.insert(self.heroEscorts, unit)
         end
@@ -1015,6 +1329,11 @@ end
 --- ---------------------------------------------------------------
 
 function UIPlaneBattleView:Update()
+    if self.bossAudio then
+        local paused = self.isChoicePaused or self.isInLevelSelect or (self.isBattleOver and not self.bossDefeat)
+            or CS.UnityEngine.Time.deltaTime <= 0
+        self.bossAudio:Update(paused,self.logic and self.logic:GetBuffRemaining("freeze") > 0)
+    end
     -- 逻辑已结算也继续播放短暂的击毁演出，随后才打开结果面板。
     if self.bossDefeat ~= nil then
         self:_UpdateBossDefeat(CS.UnityEngine.Time.deltaTime)
@@ -1024,7 +1343,15 @@ function UIPlaneBattleView:Update()
         return
     end
 
+    -- 三选一奖励卡打开时只保留 UI 输入，战场、时间轴、子弹和临时增益全部暂停。
+    if self.isChoicePaused then
+        self:_RestoreBattleShakeOffset()
+        return
+    end
+
     local dt = CS.UnityEngine.Time.deltaTime
+    self:_UpdateKeyboardInput(dt)
+    if self.isBattleOver or self.isChoicePaused or self.bossDefeat ~= nil then return end
     self.battleTime = self.battleTime + dt
     self.heroCombat:Tick(dt)
     if self.isBattleOver or self.bossDefeat ~= nil then return end
@@ -1041,12 +1368,16 @@ function UIPlaneBattleView:Update()
     self:_UpdateWingmanFire(dt)
     self:_UpdateBossPhase()
     self:_UpdateEnemies(dt)
+    self:_UpdateBossCinematic(dt)
+    self:_UpdateBattleShake(dt)
     self:_UpdateCombatFx(dt)
     self:_UpdateBossWarning(dt)
     self:_UpdateGates(dt)
+    self:_UpdateLaserObstacles(dt)
     if self.isBattleOver then return end
+    if self.isChoicePaused then return end
     self:_UpdateBuckets(dt)
-    self.bulletPool:Update(dt)
+    self.bulletPool:Update(dt, self.enemies)
     self:_CheckBulletCollisions()
     if self.bossDefeat ~= nil then return end
     local px, py = self:GetPlayerPlanePos()
@@ -1067,26 +1398,46 @@ function UIPlaneBattleView:Update()
         self:_ConsumeSpawnTimeline()
         self:_CheckBattleEnd()
     end
+    self:_RefreshBattleDrawOrder()
 end
 
 function UIPlaneBattleView:_UpdateFlightVisuals(dt)
-    local x = self:GetPlayerPlanePos()
+    local haste = math.max(self.logic and self.logic:GetBuffRemaining("haste") or 0,
+        self.heroCombat and self.heroCombat.state.hasteRemaining or 0)
+    local weaponMode = self.logic and self.logic:GetWeaponMode() or "spread"
+    local x, y = self:GetPlayerPlanePos()
     if self.playerFlightVisual ~= nil then
+        self.playerFlightVisual:SetHaste(haste)
         self.playerFlightVisual:SetWeaponLevel(self:_GetBattleWeaponLevel())
-        self.playerFlightVisual:Update(dt, x, self.battleTime)
+        self.playerFlightVisual:SetWeaponMode(weaponMode)
+        self.playerFlightVisual:Update(dt, x, self.battleTime, y)
     end
     for i, wingman in ipairs(self.wingmen) do
         if wingman.flightVisual ~= nil then
+            wingman.flightVisual:SetHaste(haste)
+            wingman.flightVisual:SetWeaponMode(weaponMode)
             wingman.flightVisual.phase = i * 0.7
-            local wx = wingman:GetLocalPos()
-            wingman.flightVisual:Update(dt, wx, self.battleTime)
+            local wx, wy = wingman:GetLocalPos()
+            wingman.flightVisual:Update(dt, wx, self.battleTime, wy)
+        end
+    end
+    for i = #self.retiringWingmen, 1, -1 do
+        local wingman = self.retiringWingmen[i]
+        if wingman == nil or wingman.flightVisual == nil or wingman.flightVisual:IsLeaveDone() then
+            if wingman ~= nil then wingman:Destroy() end
+            table.remove(self.retiringWingmen, i)
+        else
+            local wx, wy = wingman:GetLocalPos()
+            wingman.flightVisual:Update(dt, wx, self.battleTime, wy)
         end
     end
     for _, unit in ipairs(self.heroEscorts or {}) do
         if not unit.isDead then
-            local x = unit:GetLocalPos()
+            unit.flightVisual:SetHaste(haste)
+            unit.flightVisual:SetWeaponMode(weaponMode)
+            local x, y = unit:GetLocalPos()
             unit.flightVisual:SetWeaponLevel(self:_GetBattleWeaponLevel())
-            unit.flightVisual:Update(dt,x,self.battleTime)
+            unit.flightVisual:Update(dt,x,self.battleTime,y)
         end
     end
 end
@@ -1117,31 +1468,138 @@ function UIPlaneBattleView:_RefreshBossPhase(boss, isInitial)
         return
     end
 
+    local previousPhase = boss.phaseId
     boss.phaseId = selected.phaseId
+    boss:SetBossPhase(selected.phaseId)
     boss.movePattern = selected.movePattern
-    local skill = selected.skills and selected.skills[1]
+    boss.attackSkills, boss.attackSkillIndex, boss.volleyIndex = selected.skills, 1, 0
+    self:_ConfigureBossAttack(boss)
     boss.swayAmplitude = selected.movePattern == "figure_eight" and 220
         or (selected.movePattern == "horizontal_patrol" and 150 or 0)
     boss.swayFrequency = selected.movePattern == "figure_eight" and 1.65 or 0.9
     boss.verticalSwayAmplitude = selected.movePattern == "figure_eight" and 58 or 0
-    boss.fireInterval = skill and tonumber(skill.interval) or 0
-    boss.shotCount = skill and tonumber(skill.bulletCount) or 1
-    boss.spreadAngle = skill and tonumber(skill.spreadAngle) or 0
     boss.fireTimer = 0
     boss.pendingShot = nil
+    boss.attackRecovery = nil
+    boss.cannonFireTime = 0
     self:_HideBossAim()
 
+    if selected.phaseId >= 2 and boss.counterMode then
+        if boss.counterMode == "homing" then boss.swayFrequency = boss.swayFrequency * 1.3 end
+    end
+
     if not isInitial then
+        if self.bossAudio then self.bossAudio:StopAll() end
+        boss.phaseTransition = { age = 0, duration = 0.72, from = previousPhase, to = boss.phaseId }
+        local x, y = boss:GetLocalPos()
+        self:_SpawnCombatFx("pulse_ring.png", x, y, 300, BossPresentation.Color(boss.bossTheme.accent, .55), .4,
+            {startScale = 1, endScale = .5})
         if selected.phaseId >= 2 and (boss.rageShield or 0) <= 0 then
             boss.rageShieldMax = math.max(180, math.floor((boss.maxHp or 1000) * 0.12))
+            if boss.counterMode == "pierce" then boss.rageShieldMax = math.floor(boss.rageShieldMax * 1.6) end
             boss.rageShield = boss.rageShieldMax
-            self:_ShowBossPhaseNotice((cfg.bossName or "首领") .. "·狂暴阶段 · 护盾启动")
-            local x, y = boss:GetLocalPos()
-            self:_SpawnCombatFx("shield_hit.png", x, y, 300, Color(0.32, 0.72, 1, 0.95), 0.75)
+            local counter = boss.counterMode == "pierce" and " · 穿透反制：强化护盾"
+                or (boss.counterMode == "homing" and " · 追踪反制：高速横移" or "")
+            if boss.counterLargeFormation then counter = counter .. " · 编队反制：弹幕加密" end
+            self:_ShowBossPhaseNotice((cfg.bossName or "首领") .. "·狂暴阶段 · 护盾启动" .. counter)
+            self:_SpawnCombatFx("shield_hit.png", x, y, 300, BossPresentation.Color(BossPresentation.Shield, .65), .75)
         else
             self:_ShowBossPhaseNotice((cfg.bossName or "首领") .. "·狂暴阶段")
         end
     end
+end
+
+function UIPlaneBattleView:_ConfigureBossAttack(boss)
+    local skill = boss.attackSkills and boss.attackSkills[boss.attackSkillIndex or 1]
+    boss.fireInterval = skill and tonumber(skill.interval) or 0
+    boss.shotCount = skill and tonumber(skill.bulletCount) or 1
+    if boss.phaseId >= 2 and boss.counterLargeFormation then boss.shotCount = math.min(15, boss.shotCount + 2) end
+    boss.spreadAngle = skill and tonumber(skill.spreadAngle) or 0
+    boss.attackPattern = skill and skill.skillId or "spread_shot"
+    boss.burstCount = math.max(1, math.min(3, math.floor(tonumber(skill and skill.burstCount) or 1)))
+    boss.burstInterval = math.max(.2, tonumber(skill and skill.burstInterval) or .4)
+    boss.recoveryDuration = math.max(0, tonumber(skill and skill.recoveryDuration) or 0)
+    boss.recoveryMultiplier = math.max(1, math.min(2, tonumber(skill and skill.recoveryMultiplier) or 1))
+end
+
+function UIPlaneBattleView:_UpdateBossCinematic(dt)
+    local boss = self.boss
+    if dt <= 0 or boss == nil or boss.isDead or boss.rt == nil or IsNull(boss.rt) then return end
+    if self.logic and self.logic:GetBuffRemaining("freeze") > 0 then return end
+    local theme = boss.bossTheme or BossPresentation.Get(boss.phaseId)
+    if boss.entryActive then
+        local _, y = boss:GetLocalPos()
+        local progress = math.max(0, math.min(1, 1 - math.max(0, y - boss.stationY) / 600))
+        boss.entryProgress = progress
+        local scale = 0.72 + 0.28 * progress
+        boss.rt.localScale = Vector3(scale, scale, 1)
+        if boss.stationEntered then
+            boss.entryActive = false
+            boss.rt.localScale = Vector3.one
+            if not boss.entryImpactPlayed then
+                boss.entryImpactPlayed = true
+                local x, y = boss:GetLocalPos()
+                self:_SpawnCombatFx("pulse_ring.png", x, y, 240, BossPresentation.Color(theme.accent, .7), .55,
+                    {startScale = .7, endScale = 1.8})
+                self:_SpawnCombatFx("impact.png", x, y - 42, 150, BossPresentation.Color(theme.core, .8), .3)
+                self:_StartBattleShake(5, .2)
+                self:_PlayBossSound("entry")
+            end
+        end
+    end
+    local transition = boss.phaseTransition
+    if transition ~= nil then
+        transition.age = transition.age + dt
+        local p = math.min(1, transition.age / transition.duration)
+        local bump = math.sin(p * math.pi) * 0.22
+        boss.rt.localScale = Vector3(1 + bump, 1 + bump, 1)
+        if p >= .55 and not transition.released then
+            transition.released = true
+            local x, y = boss:GetLocalPos()
+            self:_SpawnCombatFx("pulse_ring.png", x, y, 230, BossPresentation.Color(theme.accent, .8), .45,
+                {startScale = .65, endScale = 1.8})
+            self:_SpawnCombatFx("impact.png", x, y, 140, BossPresentation.Color(theme.core, .75), .24)
+            self:_StartBattleShake(7, .26)
+            self:_PlayBossSound("phase")
+        end
+        if p >= 1 then boss.phaseTransition = nil; boss.rt.localScale = Vector3.one end
+    end
+    local recovery = boss.attackRecovery
+    if recovery and recovery.settle <= 0 and not recovery.announced then
+        recovery.announced = true
+        local x, y = boss:GetLocalPos()
+        self:_SpawnCombatFx("pulse_ring.png", x, y, 210, Color(.45, 1, .65, .65), .42,
+            { startScale = .85, endScale = 1.45 })
+    end
+end
+
+-- Shake the shared battle container, never individual collision coordinates or HUD.
+function UIPlaneBattleView:_StartBattleShake(strength, duration)
+    if not self.battleContentTf or IsNull(self.battleContentTf) then return end
+    local base = self.battleShake and self.battleShake.base or self.battleContentTf.anchoredPosition
+    self.battleShake = {base = base, age = 0, strength = strength, duration = duration}
+end
+
+function UIPlaneBattleView:_RestoreBattleShakeOffset()
+    if self.battleShake and self.battleContentTf and not IsNull(self.battleContentTf) then
+        self.battleContentTf.anchoredPosition = self.battleShake.base
+    end
+end
+
+function UIPlaneBattleView:_ResetBattleShake()
+    self:_RestoreBattleShakeOffset()
+    self.battleShake = nil
+end
+
+function UIPlaneBattleView:_UpdateBattleShake(dt)
+    local shake = self.battleShake
+    if not shake or dt <= 0 then return end
+    if not self.battleContentTf or IsNull(self.battleContentTf) then self.battleShake = nil; return end
+    shake.age = shake.age + dt
+    if shake.age >= shake.duration then self:_ResetBattleShake(); return end
+    local amplitude = shake.strength * (1 - shake.age / shake.duration) ^ 2
+    self.battleContentTf.anchoredPosition = Vector2(shake.base.x + math.sin(shake.age * 97) * amplitude,
+        shake.base.y + math.sin(shake.age * 131) * amplitude * .6)
 end
 
 --- ---------------------------------------------------------------
@@ -1151,34 +1609,59 @@ end
 function UIPlaneBattleView:_UpdateWingmanFire(dt)
     if dt <= 0 then return end
     local level = self:_GetBattleWeaponLevel()
+    local mode = self.logic and self.logic:GetWeaponMode() or "spread"
+    if self.primaryWeaponMode ~= mode then
+        self.primaryWeaponMode, self.primaryFireTimer, self.primaryBurstShot = mode, 0, false
+    end
     local fireRate = self.heroCombat and self.heroCombat.state:GetFireRate() or 1
+    if self.logic ~= nil then
+        fireRate = math.max(fireRate, self.logic:GetFireRateMultiplier()) * self.logic:GetPrimaryFireRateMultiplier()
+    end
     self.primaryFireTimer = (self.primaryFireTimer or 0) + dt * fireRate
-    self.primaryFireTimer = math.min(self.primaryFireTimer, PRIMARY_FIRE_INTERVAL * 3)
-    while self.primaryFireTimer >= PRIMARY_FIRE_INTERVAL do
-        self.primaryFireTimer = self.primaryFireTimer - PRIMARY_FIRE_INTERVAL
+    local interval = self:_GetPrimaryFireInterval(mode, level)
+    self.primaryFireTimer = math.min(self.primaryFireTimer, .9)
+    local volleys = 0
+    while self.primaryFireTimer + 1e-7 >= interval and volleys < 3 do
+        self.primaryFireTimer = math.max(0, self.primaryFireTimer - interval)
         local x, y = self:GetPlayerPlanePos()
-        self:_FirePlayerVolley(x, y + 46, PRIMARY_BULLET_DAMAGE, level, self.playerFlightVisual, true, self.battleHero.id)
+        -- 不同节奏保持近似原始直击 DPS，穿透/追踪的战术收益来自轨迹。
+        local damageScale = mode == "pierce" and interval / PRIMARY_FIRE_INTERVAL
+            or (mode == "homing" and (.26 - .02 * math.min(2, level)) / PRIMARY_FIRE_INTERVAL or 1)
+        if mode == "homing" then x = x + (self.primaryBurstShot and 12 or -12) end
+        local primaryBoost = self.logic and self.logic:GetPrimaryDamageMultiplier() or 1
+        self:_FirePlayerVolley(x, y + 46, PRIMARY_BULLET_DAMAGE * damageScale * primaryBoost, level, self.playerFlightVisual, true, self.battleHero.id)
+        self.primaryBurstShot = mode == "homing" and not self.primaryBurstShot or false
+        interval = self:_GetPrimaryFireInterval(mode, level)
+        volleys = volleys + 1
     end
 
-    self.wingmanFireTimer = self.wingmanFireTimer + dt * fireRate
-    self.wingmanFireTimer = math.min(self.wingmanFireTimer, WINGMAN_FIRE_INTERVAL * 3)
-    while self.wingmanFireTimer >= WINGMAN_FIRE_INTERVAL do
-        self.wingmanFireTimer = self.wingmanFireTimer - WINGMAN_FIRE_INTERVAL
-        for _, unit in ipairs(self.heroEscorts or {}) do
-            if not unit.isDead then
-                local x,y = unit:GetLocalPos()
-                self:_FirePlayerVolley(x,y+30,WINGMAN_BULLET_DAMAGE,level,unit.flightVisual,false,unit.hero.id)
-            end
-        end
-        if #self.wingmen > 0 then
-            local logicalCount = self.logic and self.logic:GetWingmanCount() or #self.wingmen
-            local multiplier = math.max(1, math.min(24, logicalCount) / #self.wingmen)
-            for _, wingman in ipairs(self.wingmen) do
-                local x, y = wingman:GetLocalPos()
-                self:_FirePlayerVolley(x,y+30,WINGMAN_BULLET_DAMAGE * multiplier,level,wingman.flightVisual,false)
-            end
+    -- 每架机保持原频率与伤害，分三相开火，避免所有炮口同帧闪亮。
+    local function fireUnit(unit, damage, sourceId, phase)
+        unit.fireCd = math.min((unit.fireCd or phase or 0) + dt * fireRate, WINGMAN_FIRE_INTERVAL * 3)
+        while unit.fireCd >= WINGMAN_FIRE_INTERVAL do
+            unit.fireCd = unit.fireCd - WINGMAN_FIRE_INTERVAL
+            local x, y = unit:GetLocalPos()
+            local primaryBoost = self.logic and self.logic:GetPrimaryDamageMultiplier() or 1
+            self:_FirePlayerVolley(x,y+30,damage * primaryBoost,level,unit.flightVisual,false,sourceId)
         end
     end
+    for i, unit in ipairs(self.heroEscorts or {}) do
+        if not unit.isDead then
+            fireUnit(unit,WINGMAN_BULLET_DAMAGE,unit.hero.id,((i-1)%3)*WINGMAN_FIRE_INTERVAL/3)
+        end
+    end
+    local logicalCount = self.logic and self.logic:GetWingmanCount() or #self.wingmen
+    local multiplier = #self.wingmen > 0 and math.max(1, math.min(24, logicalCount) / #self.wingmen) or 1
+    for _, wingman in ipairs(self.wingmen) do
+        fireUnit(wingman,WINGMAN_BULLET_DAMAGE * multiplier)
+    end
+end
+
+function UIPlaneBattleView:_GetPrimaryFireInterval(mode, level)
+    level = math.min(2, math.max(0, level or 0))
+    if mode == "pierce" then return .4 - .025 * level end
+    if mode == "homing" then return self.primaryBurstShot and .09 or (.43 - .04 * level) end
+    return PRIMARY_FIRE_INTERVAL
 end
 
 function UIPlaneBattleView:_GetBattleWeaponLevel()
@@ -1186,14 +1669,25 @@ function UIPlaneBattleView:_GetBattleWeaponLevel()
     return self.battleTeam and self.battleTeam.weaponLevel or 0
 end
 
---- 主炮与僚机共享升级弹道；主炮不乘编队数量，伤害仍走现有命中/数字门路径。
+--- 主炮和英雄护航保留升级弹道；普通增援只发一颗，避免全编队铺满同一种散射。
 function UIPlaneBattleView:_FirePlayerVolley(x, y, damage, level, visual, primary, sourceId)
     local fired = false
+    local mode = self.logic and self.logic:GetWeaponMode() or "spread"
     local function fire(offset, velocity, ratio)
-        local accepted = self.bulletPool:Fire(x + offset, y, 1, damage * ratio, "player", velocity, level, primary, sourceId)
+        local accepted = self.bulletPool:Fire(x + offset, y, 1, damage * ratio, "player", velocity, level, primary, sourceId, false, mode)
         fired = accepted or fired
     end
-    if level == 1 then
+    if not primary and sourceId == nil then
+        local ratio = mode == "pierce" and (1 + level * .25)
+            or (mode == "homing" and (.9 + level * .22) or (1 + math.min(2, level) * .25))
+        -- 原散射两发合计 1.3、三发合计 1.5，单发支援维持总直击伤害。
+        if mode == "spread" and level == 1 then ratio = 1.3 end
+        fire(0, 0, ratio)
+    elseif mode == "pierce" then
+        fire(0, 0, 1 + level * 0.25)
+    elseif mode == "homing" then
+        fire(0, 0, 0.9 + level * 0.22)
+    elseif level == 1 then
         fire(-7, 0, 0.65)
         fire(7, 0, 0.65)
     elseif level >= 2 then
@@ -1201,19 +1695,20 @@ function UIPlaneBattleView:_FirePlayerVolley(x, y, damage, level, visual, primar
     else
         fire(0, 0, 1)
     end
-    if fired and visual ~= nil then visual:PlayFire(level) end
+    if fired and visual ~= nil then visual:PlayFire(level, mode) end
 end
 
 --- 副武器只打敌机，复用同一死亡结算，首领击毁后立即停下本帧副武器更新。
-function UIPlaneBattleView:_OnSecondaryHit(target, damage, x, y)
+function UIPlaneBattleView:_OnSecondaryHit(target, damage, x, y, weaponKind)
     if target == nil or target.isDead or self.isBattleOver then return false end
+    if self.logic ~= nil then damage = damage * self.logic:GetSecondaryDamageMultiplier() end
     local dead = self:_TakeBattleTargetDamage(target, damage, x, y)
     local actualDamage = self._lastDamageApplied or 0
     self:_RecordBattleDamage(target, actualDamage, self.battleHero and self.battleHero.id)
     if dead then
         self:_OnEnemyDead(target)
-    elseif self.battleTime >= (target.nextImpactAt or 0) then
-        self:_SpawnCombatFx("impact.png", x, y, 55, Color(0.45, 0.85, 1, 0.95), 0.16)
+    elseif actualDamage > 0 and self.battleTime >= (target.nextImpactAt or 0) then
+        self:_SpawnWeaponImpact(weaponKind or "missile", x, y)
         target.nextImpactAt = self.battleTime + 0.1
     end
     return self.bossDefeat ~= nil or self.isBattleOver
@@ -1224,14 +1719,29 @@ end
 --- ---------------------------------------------------------------
 
 function UIPlaneBattleView:_UpdateEnemies(dt)
+    local freeze = self.logic and self.logic:GetBuffRemaining("freeze") or 0
     local i = 1
     while i <= #self.enemies do
         local enemy = self.enemies[i]
         -- 首领蓄力时锁定位置，预警线和随后发射的弹道保持一致。
-        if enemy.pendingShot == nil then
-            enemy:Update(dt)
+        local frozen = freeze > 0
+        if not frozen then
+            enemy:Update(dt, enemy.pendingShot ~= nil or enemy.attackRecovery ~= nil or enemy.phaseTransition ~= nil)
+            self:_UpdateEnemyFire(enemy, dt)
         end
-        self:_UpdateEnemyFire(enemy, dt)
+        enemy:UpdateRoleVisual(frozen and 0 or dt)
+        enemy:UpdateBossWeaponVisual(frozen and 0 or dt)
+        if not frozen and enemy.enemyRole == "charger" and enemy.roleState then
+            local phase=enemy.roleState.phase
+            if phase=="warning" and not enemy.chargeWarningHeard then
+                enemy.chargeWarningHeard=true
+                self:_PlayEnemySound("lock")
+            elseif phase=="charge" and not enemy.chargeLaunchHeard then
+                enemy.chargeLaunchHeard=true
+                self:_PlayEnemySound("charge")
+            end
+        end
+        enemy:UpdateFreezeVisual(freeze, self.battleTime)
         local _, y = enemy:GetLocalPos()
         if y < BOTTOM_RECYCLE_Y then
             enemy:Destroy()
@@ -1245,25 +1755,48 @@ end
 --- 敌方射击使用波次 JSON 的 behavior.fireInterval。
 --- 敌弹使用独立阵营，由护盾命中检测消费。
 function UIPlaneBattleView:_UpdateEnemyFire(enemy, dt)
-    if dt <= 0 or enemy == nil or enemy.isDead or (enemy.fireInterval or 0) <= 0 then
+    if dt <= 0 or enemy == nil or enemy.isDead or enemy.entryActive or enemy.phaseTransition ~= nil or (enemy.fireInterval or 0) <= 0 then
+        return
+    end
+    local recovery = enemy.attackRecovery
+    if recovery ~= nil then
+        -- 先让最后一轮弹幕通过完整可移动区域，再提示集中输出。
+        local settle = math.min(dt, recovery.settle)
+        recovery.settle = recovery.settle - settle
+        recovery.remaining = math.max(0, recovery.remaining - (dt - settle))
+        if recovery.remaining <= 0 then enemy.attackRecovery = nil end
         return
     end
     local pending = enemy.pendingShot
     if pending ~= nil then
         pending.remaining = math.max(0, pending.remaining - dt)
-        for _, line in ipairs(self.bossAimLines) do
-            line.img.color = Color(1, 0.23, 0.12, 0.18 + 0.25 * (1 - pending.remaining / pending.duration))
+        if enemy.kind == "boss" then
+            local theme = pending.bossTheme or BossPresentation.Get(enemy.phaseId)
+            for _, line in ipairs(self.bossAimLines) do
+                line.img.color = BossPresentation.Color(theme.accent, 0.18 + 0.25 * (1 - pending.remaining / pending.duration))
+            end
+        else
+            enemy:ShowAttackWarning(#pending.bullets, pending.spread, pending.y, 1 - pending.remaining / pending.duration, false, pending.bullets)
         end
         if pending.remaining <= 0 then
-            self:_FireEnemyVolley(pending.x, pending.y, pending.count, pending.spread)
-            enemy.pendingShot = nil
-            enemy.fireTimer = 0
-            self:_HideBossAim()
+            if pending.fired == nil then
+                pending.fired, pending.burstTimer = 0, 0
+            else
+                pending.burstTimer = pending.burstTimer - dt
+            end
+            while pending.burstTimer <= 1e-7 and pending.fired < pending.burstCount do
+                self:_FireEnemyVolley(pending.x, pending.y, pending.count, pending.spread, pending)
+                pending.fired = pending.fired + 1
+                pending.burstTimer = pending.burstTimer + pending.burstInterval
+                enemy:PlayAttackFire()
+                if enemy.kind == "boss" then self:_PlayBossSound("volley") end
+            end
+            if pending.fired >= pending.burstCount then self:_FinishEnemyAttack(enemy, pending) end
         end
         return
     end
     local x, y = enemy:GetLocalPos()
-    if y < 360 or y > 1400 then
+    if y < 360 or y > math.min(1400, (enemy.canvasHeight or 1500) - 100) then
         return
     end
     if enemy.kind == "boss" and not enemy.stationEntered then
@@ -1272,11 +1805,33 @@ function UIPlaneBattleView:_UpdateEnemyFire(enemy, dt)
     enemy.fireTimer = (enemy.fireTimer or 0) + dt
     local count = math.max(1, math.min(15, enemy.shotCount or 1))
     local spread = math.max(0, math.min(140, enemy.spreadAngle or 0))
-    local warning = math.min(BOSS_SHOT_WARNING, enemy.fireInterval * 0.5)
-    if enemy.kind == "boss" and enemy.fireTimer >= enemy.fireInterval - warning then
-        enemy.pendingShot = { x = x, y = y - 28, count = count, spread = spread,
-            remaining = warning, duration = warning }
-        self:_ShowBossAim(enemy.pendingShot)
+    local pattern = enemy.attackPattern or "spread_shot"
+    local warning = enemy.kind == "boss" and math.min(BOSS_SHOT_WARNING, enemy.fireInterval * .5)
+        or (enemy.warningDuration or .75)
+    if pattern == "sweep_shot" or pattern == "gap_shot" then warning = math.max(1.1, warning) end
+    if (enemy.kind == "boss" or enemy.enemyRole == "armored" or pattern == "aimed_shot" or pattern == "gap_shot" or pattern == "sweep_shot") and enemy.fireTimer >= math.max(0, enemy.fireInterval - warning) then
+        local px, py = self:GetPlayerPlanePos()
+        local left, right, bottom, top = self:_GetPlayerMoveBounds()
+        local half = 50
+        for _, hero in ipairs(self.heroEscorts or {}) do
+            if not hero.isDead then half = math.max(half, math.abs(hero.formationOffset.x) + (hero.collideRadius or 24)) end
+        end
+        local shot = EnemyAttackPattern.Build(pattern, {x=x, y=y-28, count=count, spread=spread,
+            playerX=px, playerY=py, halfWidth=math.min(SCREEN_HALF_W, self.battleContentTf.rect.width*.5),
+            formationHalfWidth=half, left=left, right=right, bottom=bottom, top=top,
+            index=math.floor((enemy.volleyIndex or 0)/math.max(1, #(enemy.attackSkills or {})))+1})
+        shot.remaining, shot.duration = warning, warning
+        shot.burstCount = enemy.kind == "boss" and (enemy.burstCount or 1) or 1
+        shot.burstInterval = enemy.burstInterval or .4
+        if enemy.kind == "boss" then shot.bossTheme = enemy.bossTheme or BossPresentation.Get(enemy.phaseId) end
+        enemy.pendingShot = shot
+        if enemy.kind == "boss" then
+            self:_ShowBossAim(enemy.pendingShot)
+            self:_PlayBossSound("charge")
+        else
+            enemy:ShowAttackWarning(#shot.bullets, spread, y - 28, 0, false, shot.bullets)
+            self:_PlayEnemySound("lock")
+        end
         return
     end
     if enemy.fireTimer < enemy.fireInterval then
@@ -1286,11 +1841,37 @@ function UIPlaneBattleView:_UpdateEnemyFire(enemy, dt)
     self:_FireEnemyVolley(x, y - 28, count, spread)
 end
 
-function UIPlaneBattleView:_FireEnemyVolley(x, y, count, spread)
-    for shot = 1, count do
-        local ratio = count == 1 and 0 or ((shot - 1) / (count - 1) - 0.5)
-        local angle = ratio * spread * math.pi / 180
-        self.bulletPool:Fire(x, y, -1, 1, "enemy", math.tan(angle) * 310)
+function UIPlaneBattleView:_FinishEnemyAttack(enemy, shot)
+    enemy.pendingShot, enemy.fireTimer = nil, 0
+    enemy.volleyIndex = (enemy.volleyIndex or 0) + 1
+    if enemy.kind == "boss" then
+        local duration = enemy.recoveryDuration or 0
+        if duration > 0 then
+            local _, _, bottom = self:_GetPlayerMoveBounds()
+            local halfWidth = math.min(SCREEN_HALF_W, self.battleContentTf.rect.width * .5)
+            local clearance = 0
+            for _, b in ipairs(shot.bullets) do
+                local travel = b.vy < 0 and math.max(0, (b.y - bottom + 50) / -b.vy)
+                    or (halfWidth * 2 + 50) / math.max(1, math.abs(b.vx))
+                clearance = math.max(clearance, travel)
+            end
+            enemy.attackRecovery = { settle = clearance + .15, remaining = duration,
+                duration = duration, multiplier = enemy.recoveryMultiplier or 1 }
+        end
+        if enemy.attackSkills and #enemy.attackSkills > 1 then
+            enemy.attackSkillIndex = (enemy.attackSkillIndex or 1) % #enemy.attackSkills + 1
+            self:_ConfigureBossAttack(enemy)
+        end
+        self:_HideBossAim()
+    else
+        enemy:HideAttackWarning()
+    end
+end
+
+function UIPlaneBattleView:_FireEnemyVolley(x, y, count, spread, snapshot)
+    local attack = snapshot or EnemyAttackPattern.Build("spread_shot", {x=x, y=y, count=count, spread=spread})
+    for _, b in ipairs(attack.bullets) do
+        self.bulletPool:Fire(b.x, b.y, -1, 1, "enemy", b.vx, nil, nil, nil, nil, nil, b.vy, attack.bossTheme)
     end
 end
 
@@ -1298,7 +1879,7 @@ end
 function UIPlaneBattleView:_ShowBossAim(shot)
     if self.bossAimGo == nil or IsNull(self.bossAimGo) then
         self.bossAimGo = GameObject("BossAttackWarning", RectTransform)
-        self.bossAimGo.transform:SetParent(self.battleContentTf, false)
+        self.bossAimGo.transform:SetParent(self.attackWarningRootTf or self.battleContentTf, false)
         local rt = self.bossAimGo:GetComponent(RectTransform)
         rt.anchorMin = Vector2(0.5, 0)
         rt.anchorMax = Vector2(0.5, 0)
@@ -1306,7 +1887,7 @@ function UIPlaneBattleView:_ShowBossAim(shot)
     end
     self.bossAimGo:GetComponent(RectTransform).anchoredPosition = Vector2(shot.x, shot.y)
     self.bossAimGo:SetActive(true)
-    for i = 1, shot.count do
+    for i, bullet in ipairs(shot.bullets) do
         local line = self.bossAimLines[i]
         if line == nil then
             local go = GameObject("AimLine" .. tostring(i), RectTransform)
@@ -1320,16 +1901,70 @@ function UIPlaneBattleView:_ShowBossAim(shot)
             line = { go = go, rt = rt, img = img }
             self.bossAimLines[i] = line
         end
-        local ratio = shot.count == 1 and 0 or ((i - 1) / (shot.count - 1) - 0.5)
-        local angle = ratio * shot.spread
-        line.rt.sizeDelta = Vector2(3, math.max(1, shot.y) / math.cos(angle * math.pi / 180))
-        line.rt.localRotation = CS.UnityEngine.Quaternion.Euler(0, 0, angle)
-        line.img.color = Color(1, 0.23, 0.12, 0.18)
+        line.rt.anchoredPosition = Vector2(bullet.x-shot.x, bullet.y-shot.y)
+        line.rt.sizeDelta = Vector2(3, bullet.length)
+        line.rt.localRotation = CS.UnityEngine.Quaternion.Euler(0, 0, bullet.angle)
+        line.img.color = BossPresentation.Color((shot.bossTheme or BossPresentation.Get()).accent, .18)
         line.go:SetActive(true)
     end
-    for i = shot.count + 1, #self.bossAimLines do
+    for i = #shot.bullets + 1, #self.bossAimLines do
         self.bossAimLines[i].go:SetActive(false)
     end
+    self:_ShowBossAttackGuide(shot)
+end
+
+-- Reuse a small guide; its bounds come from the same locked snapshot as the bullets.
+function UIPlaneBattleView:_ShowBossAttackGuide(shot)
+    if self.bossAttackGuide == nil then
+        local guide = {}
+        for _, name in ipairs({"Fill", "EdgeLeft", "EdgeRight", "Hint"}) do
+            local go = GameObject("BossGuide" .. name, RectTransform)
+            go.transform:SetParent(self.bossAimGo.transform, false)
+            local rt = go:GetComponent(RectTransform)
+            rt.anchorMin, rt.anchorMax = Vector2(.5, .5), Vector2(.5, .5)
+            local part = { go = go, rt = rt }
+            if name == "Hint" then
+                part.text = go:AddComponent(TMPText)
+                part.text.fontSize, part.text.alignment = 22, TMPAlign.Center
+                part.text.raycastTarget, part.text.enableWordWrapping = false, false
+                part.text.outlineWidth, part.text.outlineColor = .18, Color(0, 0, 0, 1)
+                _RequestChineseFont(part.text)
+            else
+                part.img = go:AddComponent(Image)
+                part.img.raycastTarget = false
+            end
+            guide[name] = part
+        end
+        self.bossAttackGuide = guide
+    end
+    local guide = self.bossAttackGuide
+    local _, _, bottom = self:_GetPlayerMoveBounds()
+    local halfWidth = math.min(SCREEN_HALF_W, self.battleContentTf.rect.width * .5)
+    local gap, sweep = shot.pattern == "gap_shot", shot.pattern == "sweep_shot"
+    for _, name in ipairs({"Fill", "EdgeLeft", "EdgeRight"}) do guide[name].go:SetActive(gap or sweep) end
+    local hintX, hintY = 0, bottom + 150
+    if gap or sweep then
+        local left = gap and math.max(-halfWidth, shot.gapCenter - shot.gapHalfWidth) or -halfWidth
+        local right = gap and math.min(halfWidth, shot.gapCenter + shot.gapHalfWidth) or halfWidth
+        local y = gap and (shot.y + bottom) * .5 or shot.targetY
+        local height = gap and math.max(1, shot.y - bottom) or 126
+        local x, width = (left + right) * .5, right - left
+        local color = gap and Color(.25, 1, .65, .065) or Color(1, .3, .18, .075)
+        guide.Fill.rt.anchoredPosition = Vector2(x - shot.x, y - shot.y)
+        guide.Fill.rt.sizeDelta, guide.Fill.img.color = Vector2(width, height), color
+        for i, name in ipairs({"EdgeLeft", "EdgeRight"}) do
+            local edge = guide[name]
+            edge.rt.anchoredPosition = gap and Vector2((i == 1 and left or right) - shot.x, y - shot.y)
+                or Vector2(-shot.x, y + (i == 1 and -1 or 1) * height * .5 - shot.y)
+            edge.rt.sizeDelta = gap and Vector2(2, height) or Vector2(width, 2)
+            edge.img.color = gap and Color(.25, 1, .65, .65) or Color(1, .4, .2, .65)
+        end
+        hintX, hintY = gap and x or 0, gap and bottom + 150 or shot.targetY + 100
+    end
+    guide.Hint.rt.anchoredPosition = Vector2(hintX - shot.x, hintY - shot.y)
+    guide.Hint.rt.sizeDelta = Vector2(430, 38)
+    guide.Hint.text.text = gap and "缺口弹幕 · 移入绿框" or (sweep and "横扫来袭 · 上下闪避" or "瞄准锁定 · 横向闪避")
+    guide.Hint.text.color = gap and Color(.45, 1, .75, 1) or Color(1, .8, .45, 1)
 end
 
 function UIPlaneBattleView:_HideBossAim()
@@ -1347,51 +1982,238 @@ function UIPlaneBattleView:_PlayGatePulse(color)
     self:_SpawnCombatFx("shield_hit.png", px, py + 25, 160, color, 0.35)
 end
 
+function UIPlaneBattleView:_PlayWeaponUpgradeFx(level)
+    local px, py = self:GetPlayerPlanePos()
+    self:_SpawnCombatFx("shield_hit.png", px, py + 28, 230, Color(0.35, 0.95, 1, 0.95), 0.58)
+    self:_SpawnCombatFx("impact.png", px, py + 34, 125, Color(1, 0.82, 0.28, 0.95), 0.34)
+    for _, unit in ipairs(self.wingmen or {}) do
+        local x, y = unit:GetLocalPos()
+        self:_SpawnCombatFx("shield_hit.png", x, y, 74, Color(0.4, 0.95, 1, 0.78), 0.3)
+    end
+    if self.secondaryWeapon ~= nil then self.secondaryWeapon:Reset() end
+    self:_PlayGateSound("upgrade")
+end
+
+--- 所有门共用节流，散射/多机命中不会同帧叠加音效；仍走全局 Effect 音量/静音设置。
+function UIPlaneBattleView:_PlayGateSound(event)
+    local path = GATE_SOUNDS[event]
+    if path == nil then return end
+    self.gateSoundTimes = self.gateSoundTimes or {}
+    local group = event == "hit" and "hit" or ((event == "gain" or event == "loss") and "pass" or "tier")
+    local now = CS.UnityEngine.Time.realtimeSinceStartup
+    local interval = group == "hit" and 0.12 or 0.25
+    if now - (self.gateSoundTimes[group] or -math.huge) < interval then return end
+    self.gateSoundTimes[group] = now
+    CS.GameEntry.Sound:PlayEffect(path, false, group == "hit" and 0.24 or 0.55)
+end
+
+function UIPlaneBattleView:_PlayBossSound(event)
+    if not self.bossAudio then self.bossAudio = BossAudio.New() end
+    return self.bossAudio:Play(event)
+end
+
+-- Combat cues use the existing Effect group, respect its mute/volume, and never loop.
+function UIPlaneBattleView:_PlayEnemySound(event)
+    local paths={light=SoundAssets.STG_EnemyLightDown,heavy=SoundAssets.STG_EnemyHeavyDown,
+        charge_down=SoundAssets.STG_EnemyChargeDown,lock=SoundAssets.STG_EnemyLock,charge=SoundAssets.STG_EnemyCharge}
+    local path=paths[event]
+    if not path then return end
+    local group=(event=="lock" or event=="charge") and "warning" or "death"
+    local now=CS.UnityEngine.Time.realtimeSinceStartup
+    self.enemySoundTimes=self.enemySoundTimes or {}
+    if now-(self.enemySoundTimes[group] or -math.huge)<(group=="warning" and .28 or .12) then return end
+    self.enemySoundTimes[group]=now
+    local id=CS.GameEntry.Sound:PlayEffect(path,false,group=="warning" and .32 or .42)
+    self.enemySoundIds=self.enemySoundIds or {}
+    table.insert(self.enemySoundIds,id)
+    if #self.enemySoundIds>16 then CS.GameEntry.Sound:StopSound(table.remove(self.enemySoundIds,1)) end
+end
+
 --- 返回主机即将经过的数字门选择预览；只做表现，不提前执行门效果。
 function UIPlaneBattleView:_GetGatePreview(gate)
-    if gate == nil or gate.stgGate == nil then return nil end
+    if gate == nil then return nil end
+    local _, gateY = gate:GetLocalPos()
+    local _, playerY = self:GetPlayerPlanePos()
+    local distance = gateY - playerY
+    if distance < -80 or distance > 430 then return nil end
+    -- 旧版表驱动的阈值门没有 StgGate 逻辑对象，也必须提前说明后果。
+    if gate.stgGate == nil then
+        local current = tonumber(self.wingmanCount) or 0
+        if gate.kind == "lock" then
+            local required = tonumber(gate.threshold) or 0
+            local enough = current >= required
+            local color = enough and Color(0.35, 1, 0.65, 1) or Color(1, 0.72, 0.3, 1)
+            return enough and "编队达标 · 可通过" or string.format("编队不足 · 还差 %d 架", required - current),
+                enough and "保持航线通过检查门" or "优先选择增援门，当前穿过将判负",
+                color, "legacy-lock:" .. tostring(required) .. ":" .. tostring(current), 820
+        end
+        local text = gate.legacyText ~= nil and tostring(gate.legacyText.text or "") or ""
+        local negative = gate.kind == "subtract" or string.find(text, "-", 1, true) ~= nil
+        local x = gate:GetLocalPos()
+        local leftSide = x < 0
+        return negative and "危险门 · 需要避开" or "数字门 · 可获得增援",
+            negative and "向另一侧移动，避免编队损失" or "保持航线通过，领取当前奖励",
+            negative and Color(1, 0.42, 0.28, 1) or Color(0.35, 0.92, 1, 1),
+            "legacy:" .. tostring(gate.kind) .. ":" .. text, nil,
+            { left = { state = negative and (leftSide and "bad" or "good") or (leftSide and "good" or "neutral"), text = negative and (leftSide and "危险" or "推荐") or (leftSide and "通过" or "观察") }, right = { state = negative and (leftSide and "good" or "bad") or (leftSide and "neutral" or "good"), text = negative and (leftSide and "推荐" or "危险") or (leftSide and "观察" or "通过") }, recommended = negative and (leftSide and "right" or "left") or (leftSide and "left" or "right") }
+    end
     local g = gate.stgGate
+    if g:IsChoiceGate() then
+        local choiceEffects = require("Game.STG.Trigger.StgTriggerEnum").EffectTable
+        local routeChoice = true
+        for _, id in ipairs(g:GetChoicePool()) do
+            if not choiceEffects[id] or choiceEffects[id].type ~= 100 then routeChoice = false end
+        end
+        if routeChoice then
+            return "航线构筑 · 三选一", "穿门后选择编队、穿透或追踪航线", Color(0.55, 0.82, 1, 1), "route-choice:" .. tostring(g.trapConfig.trapId), nil
+        end
+        return "战术补给 · 三选一", "穿门后暂停战场，选择一项临时增益", Color(0.55, 0.82, 1, 1), "choice:" .. tostring(g.trapConfig.trapId), nil
+    end
+    if not g:IsUnlocked() then
+        local progress, required = g:GetUnlockProgress()
+        return "目标门 · 尚未解锁", string.format("%s %.0f / %.0f · 解锁后穿门领取",
+            g.unlockMode == "bucket_damage" and "目标伤害" or "敌机击破", progress, required),
+            Color(.65, .78, .95, 1), "locked:" .. tostring(g) .. ":" .. progress, nil
+    end
+    if g:IsHeroChargeGate() then
+        return "英雄技能充能", string.format("%s · 通过充能 %.0f%%", gate.chargeTargetName or "英雄", g.trapConfig.heroChargePercent),
+            Color(.8, .7, 1, 1), "hero-charge:" .. tostring(g), nil
+    end
     local TriggerEnum = require "Game.STG.Trigger.StgTriggerEnum"
     local EffectTable = TriggerEnum.EffectTable
     local function effectText(effectId)
         local meta = effectId ~= nil and EffectTable[effectId] or nil
         if meta == nil then return "待计算" end
-        if meta.type == TriggerEnum.Type.UpgradeWeapon then return "武器升级" end
-        if meta.type == TriggerEnum.Type.RepairHull then return "装甲 +" .. tostring(meta.para or 1) end
-        if meta.type == TriggerEnum.Type.MultiplyWingman then return "编队 ×" .. tostring(meta.para or 2) end
-        return meta.text or "效果"
+        local reward = GateRewardPreview.Build(meta, self:_GetGateRewardState())
+        return reward.available and (reward.title .. " " .. reward.value) or (reward.title .. " · " .. reward.button)
     end
-    local _, gateY = gate:GetLocalPos()
-    local _, playerY = self:GetPlayerPlanePos()
-    local distance = gateY - playerY
-    if distance < -80 or distance > 430 then return nil end
     if g.gateType == "gate_duet" then
-        local left = effectText(g.leftEffectId)
-        local right = effectText(g.rightEffectId)
+        local left = (g.leftValue or 0) < 0 and string.format("%+d 僚机", g.leftValue) or effectText(g.leftEffectId)
+        local right = (g.rightValue or 0) < 0 and string.format("%+d 僚机", g.rightValue) or effectText(g.rightEffectId)
         local leftColor = (g.leftValue or 0) < 0 and Color(1, 0.42, 0.28, 1) or Color(0.35, 0.92, 1, 1)
         local rightColor = (g.rightValue or 0) < 0 and Color(1, 0.42, 0.28, 1) or Color(0.35, 0.92, 1, 1)
+        local ls, rs = gate:GetStgSideState(true), gate:GetStgSideState(false)
+        local leftState = ls.negative and "bad" or "good"
+        local rightState = rs.negative and "bad" or "good"
+        local recommended = (ls.negative and not rs.negative) and "right" or ((rs.negative and not ls.negative) and "left" or "both")
         return "左右选边 · 左 " .. left .. " / 右 " .. right,
             "向左飞：" .. left .. "　向右飞：" .. right,
-            leftColor, "duet:" .. tostring(g.leftValue) .. ":" .. tostring(g.rightValue) .. ":" .. left .. ":" .. right
+            leftColor, "duet:" .. tostring(g.leftValue) .. ":" .. tostring(g.rightValue) .. ":" .. left .. ":" .. right, nil,
+            { left = { state = leftState, text = left }, right = { state = rightState, text = right }, recommended = recommended }
     end
     local text = effectText(g.effectId)
     local negative = (g.value or 0) < 0 or (EffectTable[g.effectId] ~= nil and EffectTable[g.effectId].type == TriggerEnum.Type.RemoveWingman)
     local color = negative and Color(1, 0.42, 0.28, 1) or Color(0.35, 0.92, 1, 1)
     if g.gateType == "gate_step" then
-        return "火力充能 · 当前 " .. tostring(math.floor(g.accumulatedDamage or 0)), "通过后领取：" .. text, Color(0.65, 0.72, 1, 1), "step:" .. tostring(g.accumulatedDamage) .. ":" .. text
+        return "火力充能 · 当前 " .. tostring(math.floor(g.accumulatedDamage or 0)), "通过后领取：" .. text, Color(0.65, 0.72, 1, 1), "step:" .. tostring(g.accumulatedDamage) .. ":" .. text, nil,
+            { left = { state = "neutral", text = "保持航线" }, right = { state = "neutral", text = "保持航线" }, recommended = "both" }
     end
-    return negative and "危险门 · 选择后会减员" or "数字门 · 选择奖励", "通过后领取：" .. text, color, "gate:" .. tostring(g.value) .. ":" .. text
+    local gx = gate:GetLocalPos()
+    local centered = math.abs(gx) < 40
+    local leftSide = gx < 0
+    local guide
+    if centered then
+        guide = { left = { state = negative and "bad" or "good", text = negative and "危险" or "通过" },
+            right = { state = negative and "bad" or "good", text = negative and "危险" or "通过" }, recommended = "both" }
+    elseif negative then
+        guide = { left = { state = leftSide and "bad" or "good", text = leftSide and "危险" or "推荐" },
+            right = { state = leftSide and "good" or "bad", text = leftSide and "推荐" or "危险" },
+            recommended = leftSide and "right" or "left" }
+    else
+        guide = { left = { state = leftSide and "good" or "neutral", text = leftSide and "通过" or "观察" },
+            right = { state = leftSide and "neutral" or "good", text = leftSide and "观察" or "通过" },
+            recommended = leftSide and "left" or "right" }
+    end
+    return negative and "危险门 · 选择后会减员" or "数字门 · 选择奖励", "通过后领取：" .. text, color, "gate:" .. tostring(g.value) .. ":" .. text, nil, guide
 end
 
-function UIPlaneBattleView:_UpdateGates(dt)
+function UIPlaneBattleView:_GetGateRewardState()
+    local heroState = self.heroCombat and self.heroCombat.state
+    return {
+        gold = self.logic and self.logic:GetGold() or 0,
+        weaponLevel = self:_GetBattleWeaponLevel(),
+        weaponMode = self.logic and self.logic:GetWeaponMode() or "spread",
+        routeChoice = self.logic and self.logic:GetRouteChoice() or "balanced",
+        wingmanCount = self.logic and self.logic:GetWingmanCount() or #self.wingmen,
+        members = heroState and heroState.members or {},
+        primaryMultiplier = self.logic and self.logic:GetPrimaryDamageMultiplier() or 1,
+        secondaryMultiplier = self.logic and self.logic:GetSecondaryDamageMultiplier() or 1,
+        heroSkillCooldownMultiplier = self.logic and self.logic:GetHeroSkillCooldownMultiplier() or 1,
+        hasteRemaining = math.max(self.logic and self.logic:GetBuffRemaining("haste") or 0,
+            heroState and heroState.hasteRemaining or 0),
+        freezeRemaining = self.logic and self.logic:GetBuffRemaining("freeze") or 0,
+    }
+end
+
+function UIPlaneBattleView:_ResumeGateChoice()
+    self.isChoicePaused = false
+    if self.bossAudio then self.bossAudio:Update(false,self.logic and self.logic:GetBuffRemaining("freeze") > 0) end
+    self.gateChoicePanel:Hide()
+    -- A bullet waiting at the plane must not cause unavoidable damage on menu dismissal.
+    for _, member in ipairs(self.heroCombat and self.heroCombat.state.members or {}) do
+        if not member.dead then member.invincible = math.max(member.invincible or 0, 0.6) end
+    end
+end
+
+function UIPlaneBattleView:_SkipGateChoice()
+    if not self.isChoicePaused or self.logic == nil or self.logic.pendingGateChoices == nil then return false end
+    local TriggerEnum = require "Game.STG.Trigger.StgTriggerEnum"
+    local state = self:_GetGateRewardState()
+    for _, id in ipairs(self.logic.pendingGateChoices) do
+        if GateRewardPreview.Build(TriggerEnum.EffectTable[id], state).available then return false end
+    end
+    if not self.logic:SkipGateChoice() then return false end
+    self:_ResumeGateChoice()
+    self.gateFeedback:ShowMessage("继续作战", "补给均无收益，本次未领取额外增益")
+    return true
+end
+
+function UIPlaneBattleView:_ApplyGateChoice(effectId)
+    if not self.isChoicePaused or self.logic == nil then return false end
+    local TriggerEnum = require "Game.STG.Trigger.StgTriggerEnum"
+    local preview = GateRewardPreview.Build(TriggerEnum.EffectTable[effectId], self:_GetGateRewardState())
+    if not preview.available then return false end
+    local before = self.logic:GetWingmanCount()
+    self.isResolvingGate = true
+    local ok = self.logic:ResolveGateChoice(effectId)
+    self.isResolvingGate = false
+    if not ok then return false end
+    self:_ResumeGateChoice()
+    local meta = TriggerEnum.EffectTable[effectId]
+    if ok and meta ~= nil and self.gateFeedback ~= nil then
+        self.gateFeedback:ShowMessage(preview.title .. " · 已部署", preview.receipt, Color(0.45, 1, 0.78, 1))
+        self:_PlayGatePulse(Color(0.45, 1, 0.78, 0.85))
+        self:_PlayGateSound("gain")
+        local after = self.logic:GetWingmanCount()
+        if after ~= before then self.gateFeedback:Show(before, after) end
+    end
+    return ok
+end
+
+function UIPlaneBattleView:_OpenGateChoice(gate)
+    local ids = gate and gate.stgGate and gate.stgGate:GetChoicePool() or {}
+    local TriggerEnum = require "Game.STG.Trigger.StgTriggerEnum"
+    if self.isChoicePaused or self.gateChoicePanel == nil or self.logic == nil then return false end
+    if not self.logic:BeginGateChoice(ids) then
+        Logger.LogError("#STG# 三选一配置无效，需要3个不同且存在的 effectId")
+        return false
+    end
+    self.isChoicePaused = self.gateChoicePanel:Show(self.logic.pendingGateChoices, TriggerEnum.EffectTable, self:_GetGateRewardState())
+    if self.isChoicePaused and self.bossAudio then self.bossAudio:Update(true,false) end
+    if not self.isChoicePaused then self.logic:SkipGateChoice() end
+    return self.isChoicePaused
+end
+
+function UIPlaneBattleView:_UpdateGates(dt, previousPlayerX, previousPlayerY)
     local px, py = self:GetPlayerPlanePos()
     local i = 1
     local previewGate, previewDistance = nil, math.huge
     while i <= #self.gates do
         local gate = self.gates[i]
+        if gate.kind == "lock" then gate:RefreshThresholdDisplay(self.wingmanCount) end
         gate:Update(dt)
 
-        if not gate.hasTriggered and gate.stgGate ~= nil then
+        if not gate.hasTriggered then
             local _, gateY = gate:GetLocalPos()
             local distance = gateY - py
             if distance >= -80 and distance < previewDistance then
@@ -1399,14 +2221,19 @@ function UIPlaneBattleView:_UpdateGates(dt)
             end
         end
 
-        if gate:CheckTrigger(px, py) then
+        local passed, passX = gate:CheckTrigger(px, py, previousPlayerX, previousPlayerY)
+        if passed then
             local before = self.logic and self.logic:GetWingmanCount() or #self.wingmen
+            local resolved, negative = true, gate.kind == "subtract"
             self.isResolvingGate = true
             if gate.stgGate ~= nil then
                 -- ★ STG 门：逻辑实例结算（内部走 StgBattleLogic:ExecuteEffect）
-                local gateX = gate:GetLocalPos()
-                local isLeft = px <= gateX  -- 双选门以自身中心分栏，支持编辑器横向偏移。
-                gate.stgGate:OnPass(isLeft)
+                local isLeft = gate:IsLeftAt(passX)
+                negative = gate:GetStgSideState(isLeft).negative
+                resolved = gate.stgGate:OnPass(isLeft)
+                if resolved == "choice" then
+                    self:_OpenGateChoice(gate)
+                end
             elseif gate.kind == "lock" then
                 -- Legacy 锁定门
                 if self.wingmanCount >= (gate.threshold or 0) then
@@ -1421,6 +2248,7 @@ function UIPlaneBattleView:_UpdateGates(dt)
                 self:_ExecuteTrigger(gate.triggerMeta)
             end
             self.isResolvingGate = false
+            if resolved and resolved ~= "choice" and gate.kind ~= "lock" then self:_PlayGateSound(negative and "loss" or "gain") end
             local after = self.logic and self.logic:GetWingmanCount() or #self.wingmen
             if after ~= before and self.gateFeedback ~= nil then
                 self.gateFeedback:Show(before, after)
@@ -1430,6 +2258,10 @@ function UIPlaneBattleView:_UpdateGates(dt)
             -- 已结算的门立即回收，避免停留在编队上遮挡收益表现。
             gate:Destroy()
             table.remove(self.gates, i)
+            if self.isChoicePaused then
+                self.gateFeedback:HidePreview()
+                return
+            end
         elseif gate:IsOutOfBounds(BOTTOM_RECYCLE_Y) then
             gate:Destroy()
             table.remove(self.gates, i)
@@ -1439,10 +2271,35 @@ function UIPlaneBattleView:_UpdateGates(dt)
     end
     if self.gateFeedback ~= nil then
         if previewGate ~= nil then
-            local title, detail, color, key = self:_GetGatePreview(previewGate)
-            if title ~= nil then self.gateFeedback:ShowPreview(title, detail, color, key) end
+            local title, detail, color, key, positionY, routeGuide = self:_GetGatePreview(previewGate)
+            if title ~= nil then self.gateFeedback:ShowPreview(title, detail, color, key, positionY, routeGuide)
+            else self.gateFeedback:HidePreview() end
         else
             self.gateFeedback:HidePreview()
+        end
+    end
+end
+
+function UIPlaneBattleView:_RecordGateTargetProgress(mode, targetId, delta)
+    if self.gateTargetProgress == nil then
+        self.gateTargetProgress = { enemy_count = { [""] = 0 }, bucket_damage = {} }
+    end
+    local bucket = self.gateTargetProgress[mode]
+    if bucket == nil then bucket = {}; self.gateTargetProgress[mode] = bucket end
+    bucket[targetId] = (bucket[targetId] or 0) + math.max(0, tonumber(delta) or 0)
+    for _, visual in ipairs(self.gates or {}) do
+        local g = visual.stgGate
+        if g ~= nil and not g:IsUnlocked() and g.unlockMode == mode then
+            if mode == "bucket_damage" then g:OnTargetBucketAttacked(targetId, bucket[targetId] or 0)
+            elseif g.unlockTargetId == "" or g.unlockTargetId == targetId then g:TryUnlock(bucket[g.unlockTargetId] or 0) end
+            visual:RefreshStgDisplay()
+            if g:IsUnlocked() then
+                visual:RefreshStgLayout()
+                visual:ShowUnlocked()
+                self:_PlayGateSound("upgrade")
+                local gx, gy = visual:GetLocalPos()
+                self:_SpawnCombatFx("shield_hit.png", gx, gy, 180, Color(0.35, 0.8, 1, 0.9), 0.45)
+            end
         end
     end
 end
@@ -1467,6 +2324,21 @@ function UIPlaneBattleView:_UpdateBuckets(dt)
         else
             i = i + 1
         end
+    end
+end
+
+function UIPlaneBattleView:_UpdateLaserObstacles(dt, previousHeroes)
+    local members = self.heroCombat and self.heroCombat.state.members or {}
+    local i = 1
+    while i <= #(self.laserObstacles or {}) do
+        local laser = self.laserObstacles[i]
+        local function damage(member, amount)
+            if self.heroCombat ~= nil and not self.isBattleOver then self.heroCombat:Damage(member.hero.id, amount) end
+        end
+        if previousHeroes then laser:CheckHits(members, damage, previousHeroes) end
+        local out = laser:Update(dt, members, damage)
+        if out then laser:Destroy(); table.remove(self.laserObstacles, i) else i = i + 1 end
+        if self.isBattleOver then return end
     end
 end
 
@@ -1528,8 +2400,8 @@ function UIPlaneBattleView:_CheckBulletsAgainstGates(bullets)
 end
 
 --- 每架英雄机独立装甲和短暂无敌，碰撞使用相对扫掠线段。
-function UIPlaneBattleView:_CheckEnemyBulletHits(dt)
-    if self.heroCombat ~= nil then self.heroCombat:CheckEnemyBullets() end
+function UIPlaneBattleView:_CheckEnemyBulletHits(dt, moveX, moveY, previousHeroes)
+    if self.heroCombat ~= nil then self.heroCombat:CheckEnemyBullets(moveX, moveY, previousHeroes) end
 end
 
 function UIPlaneBattleView:_CheckBulletsAgainstTarget(bullets, target, onHit)
@@ -1539,7 +2411,7 @@ function UIPlaneBattleView:_CheckBulletsAgainstTarget(bullets, target, onHit)
     local i = 1
     while i <= #bullets do
         local b = bullets[i]
-        if b.faction == "enemy" then
+        if b.faction == "enemy" or (b.hitTargets and b.hitTargets[target]) then
             i = i + 1
         else
             local pos = b.rt.anchoredPosition
@@ -1550,11 +2422,13 @@ function UIPlaneBattleView:_CheckBulletsAgainstTarget(bullets, target, onHit)
                 local actualDamage = self._lastDamageApplied or 0
                 self:_RecordBattleDamage(target, actualDamage, b.sourceId)
                 -- 同一目标密集命中合并火花，避免多僚机射击时遮住敌机。
-                if not dead and target.kind ~= nil and self.battleTime >= (target.nextImpactAt or 0) then
-                    self:_SpawnCombatFx("impact.png", pos.x, pos.y, 48, Color(1, 0.88, 0.5, 0.95), 0.16)
+                if not dead and actualDamage > 0 and target.kind ~= nil and self.battleTime >= (target.nextImpactAt or 0) then
+                    self:_SpawnWeaponImpact(b.heroSkill and "skill" or b.weaponMode, pos.x, pos.y)
                     target.nextImpactAt = self.battleTime + 0.08
                 end
-                self.bulletPool:Remove(b)
+                if b.hitTargets then b.hitTargets[target] = true end
+                b.remainingHits = (b.remainingHits or 1) - 1
+                if b.remainingHits <= 0 then self.bulletPool:Remove(b) else i = i + 1 end
                 if onHit ~= nil then
                     onHit(dead)
                 end
@@ -1575,8 +2449,8 @@ function UIPlaneBattleView:_DamageFromHeroSkill(target, damage, sourceId, x, y)
     self:_RecordBattleDamage(target, self._lastDamageApplied or 0, sourceId)
     if dead then
         self:_OnEnemyDead(target)
-    else
-        self:_SpawnCombatFx("impact.png",x,y,95,Color(.6,.85,1,1),.25)
+    elseif (self._lastDamageApplied or 0) > 0 then
+        self:_SpawnWeaponImpact("skill",x,y)
     end
 end
 
@@ -1585,29 +2459,40 @@ function UIPlaneBattleView:_TakeBattleTargetDamage(target, damage, x, y)
     self._lastDamageApplied = 0
     if target == nil or target.isDead then return true end
     damage = math.max(0, tonumber(damage) or 0)
+    local recovery = target.kind == "boss" and target.attackRecovery
+    if recovery and recovery.settle <= 0 and recovery.remaining > 0 then
+        damage = damage * recovery.multiplier
+    end
     if target.kind == "boss" and (target.rageShield or 0) > 0 then
         local absorbed = math.min(target.rageShield, damage)
         target.rageShield = target.rageShield - absorbed
         damage = damage - absorbed
         if self.battleTime >= (target.nextShieldFxAt or 0) then
             local bx, by = target:GetLocalPos()
-            self:_SpawnCombatFx("shield_hit.png", x or bx, y or by, 115, Color(0.35, 0.8, 1, 0.9), 0.18)
+            self:_SpawnCombatFx("shield_hit.png", x or bx, y or by, 115, BossPresentation.Color(BossPresentation.Shield, .9), .18)
             target.nextShieldFxAt = self.battleTime + 0.1
         end
         if target.rageShield <= 0 then
+            self:_PlayBossSound("shield_break")
             local bx, by = target:GetLocalPos()
-            self:_ShowBossPhaseNotice("狂暴护盾已击破")
-            self:_SpawnCombatFx("shield_hit.png", bx, by, 360, Color(0.45, 0.9, 1, 1), 0.5)
+            self:_ShowBossPhaseNotice("狂暴护盾已击破", BossPresentation.Shield)
+            self:_SpawnCombatFx("pulse_ring.png", bx, by, 260, BossPresentation.Color(BossPresentation.Shield, .85), .5,
+                {startScale = .8, endScale = 1.6})
         end
         if damage <= 0 then return false end
     end
-    self._lastDamageApplied = damage
-    return target:TakeDamage(damage)
+    local beforeHp = math.max(0, target.hp or 0)
+    self._lastDamageApplied = math.min(beforeHp, damage)
+    local dead = target:TakeDamage(damage)
+    if target.bucketId ~= nil and target.bucketId ~= "" then
+        self:_RecordGateTargetProgress("bucket_damage", target.bucketId, math.min(beforeHp, damage))
+    end
+    return dead
 end
 
 function UIPlaneBattleView:_RecordBattleDamage(target, damage, sourceId)
     if self.battleStats == nil or (target.kind ~= "enemy" and target.kind ~= "boss") then return end
-    local amount = math.min(math.max(0,target.hp or 0),math.max(0,damage or 0))
+    local amount = math.max(0,damage or 0) -- 调用者传入命中前血量封顶的实际扣血，击杀后 HP 已为 0。
     local key = sourceId or "reinforcement"
     self.battleStats.damage[key] = (self.battleStats.damage[key] or 0) + amount
 end
@@ -1615,9 +2500,14 @@ end
 function UIPlaneBattleView:_OnEnemyDead(enemy)
     for i, e in ipairs(self.enemies) do
         if e == enemy then
+            if enemy.kind == "enemy" then
+                self:_RecordGateTargetProgress("enemy_count", "", 1)
+                if enemy.stgTemplateId ~= nil and enemy.stgTemplateId ~= "" then
+                    self:_RecordGateTargetProgress("enemy_count", enemy.stgTemplateId, 1)
+                end
+            end
             local x, y = enemy:GetLocalPos()
-            self:_SpawnCombatFx("explosion.png", x, y, enemy.kind == "boss" and 250 or 115, Color(1, 1, 1, 1))
-            self:_SpawnCombatFx("impact.png", x, y, enemy.kind == "boss" and 220 or 95, Color(1, 0.7, 0.3, 0.95))
+            self:_SpawnEnemyDefeatFx(enemy,x,y)
             self:_SpawnGoldFlyup(x, y)
             if enemy.kind == "boss" then
                 self:_HideBossAim()
@@ -1637,7 +2527,65 @@ function UIPlaneBattleView:_OnEnemyDead(enemy)
     end
 end
 
+function UIPlaneBattleView:_SpawnEnemyDefeatFx(enemy,x,y)
+    local profile=EnemyRolePresentation.Get(enemy.enemyRole)
+    local heavy=enemy.enemyRole=="armored" or enemy.kind=="boss"
+    local size=profile and profile.deathSize or (heavy and 250 or 115)
+    local c=profile and profile.deathColor or {1,.8,.4}
+    if profile then self:_PlayEnemySound(profile.deathSound) end
+    -- 死亡结算立即完成；池中的闪光、火团和余烬在目标销毁后独立播放。
+    self:_SpawnCombatFx("impact.png",x,y,size*.65,Color(1,.92,.68,1),.12,
+        {startScale=.7,endScale=1.25,fadePower=2})
+    self:_SpawnCombatFx("explosion.png",x,y,size,Color(1,c[2],c[3],1),heavy and .46 or .3,
+        {delay=.035,startScale=.35,endScale=1.1,fadeIn=.025})
+    self:_SpawnCombatFx("explosion.png",x,y+10,size*.8,Color(.24,.28,.34,.3),heavy and .65 or .4,
+        {delay=.16,startScale=.65,endScale=1.35,fadeIn=.1})
+    if heavy then
+        self:_SpawnCombatFx("pulse_ring.png",x,y,size*1.25,Color(1,.65,.2,.6),.4,
+            {delay=.04,startScale=.25,endScale=1.25,fadePower=2})
+        for i,offset in ipairs({{-30,15},{30,-10}}) do
+            self:_SpawnCombatFx("explosion.png",x+offset[1],y+offset[2],size*.5,Color(1,.85,.5,1),.3,
+                {delay=.1+i*.065,startScale=.35,endScale=1.15})
+        end
+    end
+    local count=heavy and 4 or 2
+    for i=1,count do
+        local fx=self:_AcquireCombatFx(FX_DIR.."energy_bolt.png",x,y,enemy.enemyRole=="swarm" and 18 or 28,Color(c[1],c[2],c[3],.9),.35,false)
+        if fx then
+            fx.animation={startScale=1,endScale=.35,width=.4}
+            local angle=i/count*math.pi*2
+            fx.vx,fx.vy=math.cos(angle)*150,math.sin(angle)*150
+            if enemy.enemyRole=="charger" then fx.vy=160;fx.vx=(i==1 and -1 or 1)*80 end
+            fx.spin=i%2==0 and 240 or -240
+        end
+    end
+end
+
+--- 同一目标仍共享命中节流；每种弹道只用少量局部节点，避免覆盖数字门和敌弹。
+function UIPlaneBattleView:_SpawnWeaponImpact(kind,x,y)
+    if kind=="missile" or kind=="homing" then
+        local size=kind=="missile" and 76 or 52
+        self:_SpawnCombatFx("explosion.png",x,y,size,Color(1,.85,.5,.9),.22,
+            {startScale=.35,endScale=1.1,fadePower=1.5})
+        self:_SpawnCombatFx("impact.png",x,y,size*.7,Color(1,.95,.75,1),.1,
+            {startScale=.8,endScale=1.1,fadePower=2})
+    elseif kind=="pierce" or kind=="skill" then
+        self:_SpawnCombatFx("energy_bolt.png",x,y,kind=="skill" and 110 or 82,Color(1,.85,.4,.9),.16,
+            {width=.2,startScale=.8,endScale=1.25,fadePower=2})
+        self:_SpawnCombatFx("impact.png",x,y,46,Color(1,.95,.75,1),.12,
+            {width=1.4,height=.65,startScale=.65,endScale=1.15})
+    elseif kind=="laser" then
+        self:_SpawnCombatFx("impact.png",x,y,45,Color(.45,.9,1,.95),.12,
+            {width=1.35,height=.65,startScale=.7,endScale=1.1})
+    else
+        self:_SpawnCombatFx("impact.png",x,y,44,Color(1,.88,.5,.95),.14,
+            {startScale=.65,endScale=1.1,fadePower=1.5})
+    end
+end
+
 function UIPlaneBattleView:_BeginBossDefeat(x, y)
+    self:_ResetBattleShake()
+    self:_PlayBossSound("defeat")
     self.bossDefeat = { age = 0, nextBurst = 1, x = x, y = y }
     if self.secondaryWeapon ~= nil then self.secondaryWeapon:Reset() end
     self.bulletPool:Clear()
@@ -1663,6 +2611,7 @@ function UIPlaneBattleView:_UpdateBossDefeat(dt)
         self.bossDefeat = nil
         if self.isBattleOver then self:_ShowResultPanel(true) end
     end
+    self:_RefreshBattleDrawOrder()
 end
 
 --- 击毁反馈中的金币只做表现，实际金币结算仍由 StgBattleLogic → OnGoldChanged 管理。
@@ -1685,7 +2634,7 @@ function UIPlaneBattleView:_AcquireCombatFx(path, x, y, size, color, lifetime, g
     end
     if fx == nil then
         local go = GameObject("CombatFx", RectTransform)
-        go.transform:SetParent(self.battleContentTf, false)
+        go.transform:SetParent(self.combatFxRootTf or self.battleContentTf, false)
         local rt = go:GetComponent(RectTransform)
         rt.anchorMin = Vector2(0.5, 0)
         rt.anchorMax = Vector2(0.5, 0)
@@ -1696,6 +2645,9 @@ function UIPlaneBattleView:_AcquireCombatFx(path, x, y, size, color, lifetime, g
         fx = { go = go, rt = rt, img = img, path = path }
     end
     fx.age, fx.lifetime, fx.size = 0, lifetime, size
+    fx.vx,fx.vy,fx.spin=nil,nil,nil
+    fx.animation=nil
+    fx.rt.localRotation=CS.UnityEngine.Quaternion.identity
     fx.color, fx.gold, fx.rise = color or Color(1, 1, 1, 1), gold, gold and 95 or 0
     fx.rt.anchoredPosition = Vector2(x, y)
     fx.rt.sizeDelta = Vector2(size, size)
@@ -1703,30 +2655,53 @@ function UIPlaneBattleView:_AcquireCombatFx(path, x, y, size, color, lifetime, g
     fx.rt:SetAsLastSibling()
     fx.go:SetActive(true)
     table.insert(self.combatFx, fx)
+    return fx
 end
 
-function UIPlaneBattleView:_SpawnCombatFx(spriteName, x, y, size, color, lifetime)
-    self:_AcquireCombatFx(FX_DIR .. spriteName, x, y, size, color, lifetime or FX_LIFETIME, false)
+function UIPlaneBattleView:_SpawnCombatFx(spriteName, x, y, size, color, lifetime, animation)
+    local fx=self:_AcquireCombatFx(FX_DIR .. spriteName, x, y, size, color, lifetime or FX_LIFETIME, false)
+    if fx and animation then
+        fx.animation=animation
+        fx.age=-(animation.delay or 0)
+        local scale=animation.startScale or .55
+        fx.rt.sizeDelta=Vector2(size*scale*(animation.width or 1),size*scale*(animation.height or 1))
+        fx.rt.localRotation=CS.UnityEngine.Quaternion.Euler(0,0,animation.angle or 0)
+        if fx.age<0 or animation.fadeIn then fx.img.color=Color(fx.color.r,fx.color.g,fx.color.b,0) end
+        fx.go:SetActive(fx.age>=0)
+    end
+    return fx
 end
 
 function UIPlaneBattleView:_UpdateCombatFx(dt)
+    if dt<=0 then return end
     local i = #self.combatFx
     while i >= 1 do
         local fx = self.combatFx[i]
         if fx.go == nil or IsNull(fx.go) then
             table.remove(self.combatFx, i)
         else
+            local oldAge=fx.age
             fx.age = fx.age + dt
-            local progress = math.min(1, fx.age / fx.lifetime)
+            local activeDt=math.max(0,fx.age)-math.max(0,oldAge)
+            local progress = math.max(0,math.min(1, fx.age / fx.lifetime))
+            local animation=fx.animation or {}
+            fx.go:SetActive(fx.age>=0 and progress<1)
             if fx.gold then
                 local p = fx.rt.anchoredPosition
-                fx.rt.anchoredPosition = Vector2(p.x, p.y + (fx.rise or 0) * dt)
+                fx.rt.anchoredPosition = Vector2(p.x, p.y + (fx.rise or 0) * activeDt)
                 fx.rt.sizeDelta = Vector2(fx.size * (1 - progress * 0.3), fx.size * (1 - progress * 0.3))
             else
-                fx.rt.sizeDelta = Vector2(fx.size * (0.55 + progress * 0.9), fx.size * (0.55 + progress * 0.9))
+                local scale=(animation.startScale or .55)+progress*((animation.endScale or 1.45)-(animation.startScale or .55))
+                fx.rt.sizeDelta = Vector2(fx.size*scale*(animation.width or 1),fx.size*scale*(animation.height or 1))
+            end
+            if fx.vx or fx.vy then
+                local p=fx.rt.anchoredPosition
+                fx.rt.anchoredPosition=Vector2(p.x+(fx.vx or 0)*activeDt,p.y+(fx.vy or 0)*activeDt)
+                fx.rt.localRotation=CS.UnityEngine.Quaternion.Euler(0,0,(animation.angle or 0)+(fx.spin or 0)*math.max(0,fx.age))
             end
             local c = fx.color or Color(1, 1, 1, 1)
-            fx.img.color = Color(c.r, c.g, c.b, (1 - progress) * c.a)
+            local fadeIn=animation.fadeIn and math.max(0,math.min(1,fx.age/animation.fadeIn)) or (fx.age>=0 and 1 or 0)
+            fx.img.color = Color(c.r, c.g, c.b, fadeIn*(1-progress)^(animation.fadePower or 1)*c.a)
             if progress >= 1 then
                 fx.go:SetActive(false)
                 if #self.combatFxFree < MAX_FREE_COMBAT_FX then
@@ -1746,11 +2721,11 @@ function UIPlaneBattleView:_ShowBossWarning(name)
         local go = GameObject("BossWarning", RectTransform)
         go.transform:SetParent(self.hudContentTf, false)
         local rt = go:GetComponent(RectTransform)
-        rt.anchorMin = Vector2(0.5, 0.5)
-        rt.anchorMax = Vector2(0.5, 0.5)
-        rt.pivot = Vector2(0.5, 0.5)
-        rt.anchoredPosition = Vector2(0, 150)
-        rt.sizeDelta = Vector2(600, 90)
+        rt.anchorMin = Vector2(0.5, 1)
+        rt.anchorMax = Vector2(0.5, 1)
+        rt.pivot = Vector2(0.5, 1)
+        rt.anchoredPosition = Vector2(0, -348)
+        rt.sizeDelta = Vector2(600, 60)
         local bg = go:AddComponent(Image)
         bg.color = Color(0.52, 0.04, 0.05, 0.88)
         bg.raycastTarget = false
@@ -1762,7 +2737,9 @@ function UIPlaneBattleView:_ShowBossWarning(name)
         textRt.offsetMin = Vector2(0, 0)
         textRt.offsetMax = Vector2(0, 0)
         local text = textGo:AddComponent(TMPText)
-        text.fontSize = 36
+        text.fontSize = 28
+        text.enableWordWrapping, text.enableAutoSizing = false, true
+        text.fontSizeMin, text.fontSizeMax = 18, 28
         text.fontStyle = CS.TMPro.FontStyles.Bold
         text.alignment = TMPAlign.Center
         text.color = Color(1, 0.92, 0.7, 1)
@@ -1770,14 +2747,16 @@ function UIPlaneBattleView:_ShowBossWarning(name)
         _RequestChineseFont(text)
         self.bossWarningGo = go
         self.bossWarningText = text
+        self.bossWarningBg = bg
     end
+    self:_SetBossWarningColor((self.boss and self.boss.bossTheme or BossPresentation.Get()).accent)
     self.bossWarningText.text = "警报  " .. tostring(name) .. " 接近"
     self.bossWarningGo:SetActive(true)
     self.bossWarningTimer = 1.8
 end
 
 --- 阶段转换沿用首领预警条，避免额外常驻 UI 遮挡弹幕；提示结束后自动隐藏。
-function UIPlaneBattleView:_ShowBossPhaseNotice(text)
+function UIPlaneBattleView:_ShowBossPhaseNotice(text, tint)
     if self.bossWarningGo == nil or IsNull(self.bossWarningGo) then
         self:_ShowBossWarning("首领")
     end
@@ -1787,7 +2766,15 @@ function UIPlaneBattleView:_ShowBossPhaseNotice(text)
     if self.bossWarningGo ~= nil and not IsNull(self.bossWarningGo) then
         self.bossWarningGo:SetActive(true)
     end
+    self:_SetBossWarningColor(tint or (self.boss and self.boss.bossTheme or BossPresentation.Get()).accent)
     self.bossWarningTimer = 1.35
+end
+
+function UIPlaneBattleView:_SetBossWarningColor(tint)
+    if self.bossWarningBg then
+        self.bossWarningBg.color = Color(tint[1] * .34, tint[2] * .34, tint[3] * .34, .9)
+    end
+    if self.bossWarningText then self.bossWarningText.color = Color(.8 + tint[1] * .2, .8 + tint[2] * .2, .8 + tint[3] * .2, 1) end
 end
 
 function UIPlaneBattleView:_UpdateBossWarning(dt)
@@ -1843,6 +2830,7 @@ function UIPlaneBattleView:_SpawnByRow(row)
         table.insert(self.enemies, boss)
     elseif row.type == 5 then -- 锁定门（阈值门，横跨全屏不分左右）
         local gate = GateComponent.New(self:_GetUnitParent(), 0, SPAWN_TOP_Y, row.para, nil, "lock")
+        gate:ConfigureThresholdGate(_RequestChineseFont, self.wingmanCount)
         table.insert(self.gates, gate)
     end
 end
@@ -1888,6 +2876,7 @@ function UIPlaneBattleView:_OnBattleWin()
     end
     self.isBattleOver = true
     if self.heroCombat then self.heroCombat:CancelPending() end
+    if self.heroCombat then self.heroCombat:ClearDamageFeedback() end
     if self.secondaryWeapon ~= nil then self.secondaryWeapon:Reset() end
     self:_HideBossAim()
     Logger.Log('#PlaneBattle# 战斗胜利 levelId=' .. tostring(self.levelId))
@@ -1903,6 +2892,7 @@ function UIPlaneBattleView:_OnBattleLose()
     end
     self.isBattleOver = true
     if self.heroCombat then self.heroCombat:CancelPending() end
+    if self.heroCombat then self.heroCombat:ClearDamageFeedback() end
     if self.secondaryWeapon ~= nil then self.secondaryWeapon:Reset() end
     self:_HideBossAim()
     Logger.Log('#PlaneBattle# 战斗失败 levelId=' .. tostring(self.levelId))
@@ -1998,7 +2988,7 @@ function UIPlaneBattleView:_CreateHud()
     bossRt.anchorMin = Vector2(0.5, 1)
     bossRt.anchorMax = Vector2(0.5, 1)
     bossRt.pivot = Vector2(0.5, 1)
-    bossRt.anchoredPosition = Vector2(0, -176)
+    bossRt.anchoredPosition = Vector2(0, -216)
     bossRt.sizeDelta = Vector2(520, 44)
     local bossBg = bossGo:AddComponent(Image)
     bossBg.color = Color(0.06, 0.03, 0.08, 0.9)
@@ -2026,10 +3016,25 @@ function UIPlaneBattleView:_CreateHud()
     bossText.alignment = TMPAlign.Center
     bossText.color = Color(1, 1, 1, 1)
     bossText.raycastTarget = false
+    bossText.enableWordWrapping, bossText.enableAutoSizing = false, true
+    bossText.fontSizeMin, bossText.fontSizeMax = 18, 26
     self:_RequestHudFont(bossText)
     self.hudBossRoot = bossGo
     self.hudBossFillRt = bossFillRt
+    self.hudBossFill = bossFill
     self.hudBossText = bossText
+
+    local statusGo = GameObject("AttackStatus", RectTransform)
+    statusGo.transform:SetParent(bossGo.transform, false)
+    local statusRt = statusGo:GetComponent(RectTransform)
+    statusRt.anchorMin, statusRt.anchorMax = Vector2(.5, 0), Vector2(.5, 0)
+    statusRt.pivot = Vector2(.5, 1)
+    statusRt.anchoredPosition, statusRt.sizeDelta = Vector2(0, -48), Vector2(620, 32)
+    local statusText = statusGo:AddComponent(TMPText)
+    statusText.fontSize, statusText.alignment = 22, TMPAlign.Center
+    statusText.enableWordWrapping, statusText.raycastTarget = false, false
+    self:_RequestHudFont(statusText)
+    self.hudBossStatusText = statusText
 
     local shieldGo = GameObject("Shield", RectTransform)
     shieldGo.transform:SetParent(self.hudContentTf, false)
@@ -2037,7 +3042,7 @@ function UIPlaneBattleView:_CreateHud()
     shieldRt.anchorMin = Vector2(0.5, 1)
     shieldRt.anchorMax = Vector2(0.5, 1)
     shieldRt.pivot = Vector2(0.5, 1)
-    shieldRt.anchoredPosition = Vector2(0, -228)
+    shieldRt.anchoredPosition = Vector2(0, -268)
     shieldRt.sizeDelta = Vector2(520, 32)
     local shieldBg = shieldGo:AddComponent(Image)
     shieldBg.color = Color(0.02, 0.12, 0.22, 0.92)
@@ -2084,6 +3089,34 @@ function UIPlaneBattleView:_CreateHud()
     self:_RequestHudFont(timeText)
     self.hudTimeText = timeText
 
+    local buffGo = GameObject("HudTimedBuff", RectTransform)
+    buffGo.transform:SetParent(self.hudContentTf, false)
+    local buffRt = buffGo:GetComponent(RectTransform)
+    buffRt.anchorMin, buffRt.anchorMax = Vector2(0.5, 1), Vector2(0.5, 1)
+    buffRt.pivot = Vector2(0.5, 1)
+    buffRt.anchoredPosition = Vector2(0, -182)
+    buffRt.sizeDelta = Vector2(650, 30)
+    local buffText = buffGo:AddComponent(TMPText)
+    buffText.fontSize, buffText.alignment = 20, TMPAlign.Center
+    buffText.enableWordWrapping = false
+    buffText.color, buffText.raycastTarget = Color(0.55, 0.92, 1, 1), false
+    self:_RequestHudFont(buffText)
+    self.hudTimedBuffText = buffText
+    buffGo:SetActive(false)
+
+    local routeGo = GameObject("HudRoute", RectTransform)
+    routeGo.transform:SetParent(self.hudContentTf, false)
+    local routeRt = routeGo:GetComponent(RectTransform)
+    routeRt.anchorMin, routeRt.anchorMax = Vector2(0.5, 1), Vector2(0.5, 1)
+    routeRt.pivot = Vector2(0.5, 1)
+    routeRt.anchoredPosition, routeRt.sizeDelta = Vector2(0, -155), Vector2(650, 24)
+    local routeText = routeGo:AddComponent(TMPText)
+    routeText.fontSize, routeText.alignment = 20, TMPAlign.Center
+    routeText.enableWordWrapping, routeText.raycastTarget = false, false
+    self:_RequestHudFont(routeText)
+    self.hudRouteText = routeText
+    routeGo:SetActive(false)
+
     -- 关卡名：顶部居中
     local nameGo = GameObject("HudLevelName", RectTransform)
     nameGo.transform:SetParent(self.hudContentTf, false)
@@ -2091,11 +3124,13 @@ function UIPlaneBattleView:_CreateHud()
     nameRt.anchorMin = Vector2(0.5, 1)
     nameRt.anchorMax = Vector2(0.5, 1)
     nameRt.pivot = Vector2(0.5, 1)
-    nameRt.anchoredPosition = Vector2(0, -42)
-    nameRt.sizeDelta = Vector2(250, 48)
+    nameRt.anchoredPosition = Vector2(30, -38)
+    nameRt.sizeDelta = Vector2(350, 48)
     local nameText = nameGo:AddComponent(TMPText)
     nameText.text = ""
-    nameText.fontSize = 32
+    nameText.fontSize = 28
+    nameText.enableWordWrapping = false
+    nameText.enableAutoSizing, nameText.fontSizeMin, nameText.fontSizeMax = true, 22, 28
     nameText.fontStyle = CS.TMPro.FontStyles.Bold
     nameText.alignment = TMPAlign.Center
     nameText.color = Color(1, 1, 1, 1)
@@ -2110,8 +3145,8 @@ function UIPlaneBattleView:_CreateHud()
     coinIconRt.anchorMin = Vector2(0, 1)
     coinIconRt.anchorMax = Vector2(0, 1)
     coinIconRt.pivot = Vector2(0, 1)
-    coinIconRt.anchoredPosition = Vector2(30, -103)
-    coinIconRt.sizeDelta = Vector2(28, 28)
+    coinIconRt.anchoredPosition = Vector2(100, -49)
+    coinIconRt.sizeDelta = Vector2(22, 22)
     local coinIconImg = coinIconGo:AddComponent(Image)
     coinIconImg.raycastTarget = false
     coinIconImg:LoadSprite(RES_DIR .. "PlaneBattle_icon_coin.png")
@@ -2122,11 +3157,14 @@ function UIPlaneBattleView:_CreateHud()
     goldRt.anchorMin = Vector2(0, 1)
     goldRt.anchorMax = Vector2(0, 1)
     goldRt.pivot = Vector2(0, 1)
-    goldRt.anchoredPosition = Vector2(66, -103)
-    goldRt.sizeDelta = Vector2(160, 42)
+    goldRt.anchoredPosition = Vector2(128, -43)
+    goldRt.sizeDelta = Vector2(90, 38)
     local goldText = goldGo:AddComponent(TMPText)
     goldText.text = "0"
-    goldText.fontSize = 28
+    goldText.fontSize = 24
+    goldText.enableWordWrapping = false
+    goldText.enableAutoSizing, goldText.fontSizeMin, goldText.fontSizeMax = true, 16, 24
+    goldText.overflowMode = CS.TMPro.TextOverflowModes.Ellipsis
     goldText.fontStyle = CS.TMPro.FontStyles.Bold
     goldText.alignment = TMPAlign.Left
     goldText.color = Color(1, 0.85, 0.2, 1)
@@ -2212,7 +3250,7 @@ function UIPlaneBattleView:_CreateHud()
     hullRt.anchorMin = Vector2(0, 1)
     hullRt.anchorMax = Vector2(0, 1)
     hullRt.pivot = Vector2(0, 1)
-    hullRt.anchoredPosition = Vector2(100, -46)
+    hullRt.anchoredPosition = Vector2(30, -103)
     hullRt.sizeDelta = Vector2(150, 38)
     local hullText = hullGo:AddComponent(TMPText)
     hullText.fontSize = 26
@@ -2239,7 +3277,24 @@ function UIPlaneBattleView:_RefreshBossHud()
     end
     local fraction = math.max(0, math.min(1, (boss.hp or 0) / math.max(1, boss.maxHp or 1)))
     self.hudBossFillRt.anchorMax = Vector2(fraction, 1)
-    local phaseText = (boss.phaseId or 1) >= 2 and "狂暴阶段" or "阶段 1"
+    local theme = boss.bossTheme or BossPresentation.Get(boss.phaseId)
+    if self.hudBossFill then self.hudBossFill.color = BossPresentation.Color(theme.accent) end
+    local phaseText = theme.label
+    local recovery, pending = boss.attackRecovery, boss.pendingShot
+    local status = ""
+    if boss.entryActive then
+        status = "首领入场 · 聚能中"
+    elseif boss.phaseTransition then
+        status = "阶段转换 · 狂暴护盾启动"
+    elseif recovery then
+        status = recovery.settle > 0 and "弹幕通过中 · 保持躲避" or string.format("输出窗口 %.1fs · 伤害+%d%% · 释放技能",
+            recovery.remaining, math.floor((recovery.multiplier - 1) * 100 + .5))
+    elseif pending then
+        status = pending.fired and string.format("连续攻击 %d/%d · 保持躲避", pending.fired, pending.burstCount)
+            or string.format("攻击预警 · 即将连射 %d 轮", pending.burstCount)
+    end
+    self.hudBossStatusText.color = recovery and recovery.settle <= 0 and Color(.55, 1, .7, 1) or BossPresentation.Color(theme.core)
+    self.hudBossStatusText.text = status
     self.hudBossText.text = "首领·" .. phaseText .. "  "
         .. tostring(math.ceil(boss.hp or 0)) .. " / " .. tostring(math.ceil(boss.maxHp or 0))
     local shield = math.max(0, boss.rageShield or 0)
@@ -2309,7 +3364,7 @@ function UIPlaneBattleView:_RefreshHudHull()
 end
 
 --- ---------------------------------------------------------------
---- 操作引导：左右箭头 + 手指 + 文字提示，首次拖动后消失（本局会话内只显示一次）
+--- 四向拖动引导，首次拖动后消失（本局会话内只显示一次）。
 --- ---------------------------------------------------------------
 
 function UIPlaneBattleView:_CreateGuide()
@@ -2326,14 +3381,14 @@ function UIPlaneBattleView:_CreateGuide()
     groupRt.offsetMax = Vector2(0, 0)
     self.guideGroupGo = groupGo
 
-    local function addArrow(offsetX, text)
+    local function addArrow(offsetX, offsetY, text)
         local arrowGo = GameObject("Arrow", RectTransform)
         arrowGo.transform:SetParent(groupGo.transform, false)
         local arrowRt = arrowGo:GetComponent(RectTransform)
         arrowRt.anchorMin = Vector2(0.5, 0)
         arrowRt.anchorMax = Vector2(0.5, 0)
         arrowRt.pivot = Vector2(0.5, 0.5)
-        arrowRt.anchoredPosition = Vector2(offsetX, PLANE_BOTTOM_Y + 190)
+        arrowRt.anchoredPosition = Vector2(offsetX, PLANE_BOTTOM_Y + offsetY)
         arrowRt.sizeDelta = Vector2(60, 60)
         local arrowText = arrowGo:AddComponent(Text)
         arrowText.text = text
@@ -2344,8 +3399,10 @@ function UIPlaneBattleView:_CreateGuide()
         arrowText.raycastTarget = false
     end
 
-    addArrow(-120, "<")
-    addArrow(120, ">")
+    addArrow(-100, 210, "<")
+    addArrow(100, 210, ">")
+    addArrow(0, 285, "^")
+    addArrow(0, 135, "v")
 
     local handGo = GameObject("HandCursor", RectTransform)
     handGo.transform:SetParent(groupGo.transform, false)
@@ -2353,7 +3410,7 @@ function UIPlaneBattleView:_CreateGuide()
     handRt.anchorMin = Vector2(0.5, 0)
     handRt.anchorMax = Vector2(0.5, 0)
     handRt.pivot = Vector2(0.5, 0.5)
-    handRt.anchoredPosition = Vector2(0, PLANE_BOTTOM_Y + 200)
+    handRt.anchoredPosition = Vector2(0, PLANE_BOTTOM_Y + 210)
     handRt.sizeDelta = Vector2(42, 58)
     local handImg = handGo:AddComponent(Image)
     handImg.raycastTarget = false
@@ -2365,10 +3422,11 @@ function UIPlaneBattleView:_CreateGuide()
     hintRt.anchorMin = Vector2(0.5, 0)
     hintRt.anchorMax = Vector2(0.5, 0)
     hintRt.pivot = Vector2(0.5, 0.5)
-    hintRt.anchoredPosition = Vector2(0, PLANE_BOTTOM_Y + 160)
-    hintRt.sizeDelta = Vector2(320, 50)
+    hintRt.anchoredPosition = Vector2(0, PLANE_BOTTOM_Y + 80)
+    hintRt.sizeDelta = Vector2(550, 76)
     local hintText = hintGo:AddComponent(TMPText)
-    hintText.text = "按住 & 拖动"
+    hintText.text = CS.UnityEngine.Application.isMobilePlatform and "按住拖动 · 上下左右移动"
+        or "拖动 / WASD / 方向键 · 控制飞行\n按住 Shift · 慢速精细走位"
     hintText.fontSize = 23
     hintText.alignment = TMPAlign.Center
     hintText.color = Color(0.75, 0.9, 1, 0.85)
@@ -2408,6 +3466,7 @@ end
 --- ---------------------------------------------------------------
 
 function UIPlaneBattleView:_ShowResultPanel(isWin)
+    self:_ResetBattleShake()
     if self.resultView == nil then
         self.resultView = BattleResultPanel.New(self.transform, _RequestChineseFont,
             function() self:_ShowLevelSelect() end, function() self:_OnClickNextLevel() end)
@@ -2505,6 +3564,24 @@ end
 --- ---------------------------------------------------------------
 
 function UIPlaneBattleView:_ClearBattleObjects()
+    self:_ResetBattleShake()
+    if self.bossAudio then self.bossAudio:Delete(); self.bossAudio = nil end
+    self.primaryWeaponMode, self.primaryBurstShot = nil, nil
+    for _,id in ipairs(self.enemySoundIds or {}) do CS.GameEntry.Sound:StopSound(id) end
+    self.enemySoundIds,self.enemySoundTimes=nil,nil
+    self.isChoicePaused = false
+    self.pendingGateChoices = nil
+    if self.gateChoicePanel ~= nil then self.gateChoicePanel:Hide() end
+    if self.hudTimedBuffText ~= nil and not IsNull(self.hudTimedBuffText) then
+        self.hudTimedBuffText.text = ""
+        self.hudTimedBuffText.gameObject:SetActive(false)
+    end
+    self.hudTimedBuffKey = nil
+    self.hasRouteChoices = false
+    if self.hudRouteText ~= nil and not IsNull(self.hudRouteText) then
+        self.hudRouteText.text = ""
+        self.hudRouteText.gameObject:SetActive(false)
+    end
     if self.heroCombat ~= nil then self.heroCombat:Delete(); self.heroCombat = nil end
     for _, unit in ipairs(self.heroEscorts or {}) do unit:Destroy() end
     self.heroEscorts = {}
@@ -2523,10 +3600,12 @@ function UIPlaneBattleView:_ClearBattleObjects()
     end
     self.bossDefeat = nil
     if self.bossAimGo ~= nil and not IsNull(self.bossAimGo) then
+        self.bossAimGo:SetActive(false)
         self.bossAimGo:Destroy()
     end
     self.bossAimGo = nil
     self.bossAimLines = {}
+    self.bossAttackGuide = nil
     for _, fx in ipairs(self.combatFx or {}) do
         if fx.go ~= nil and not IsNull(fx.go) then
             fx.go:Destroy()
@@ -2548,6 +3627,10 @@ function UIPlaneBattleView:_ClearBattleObjects()
         wingman:Destroy()
     end
     self.wingmen = {}
+    for _, wingman in ipairs(self.retiringWingmen or {}) do
+        if wingman ~= nil then wingman:Destroy() end
+    end
+    self.retiringWingmen = {}
 
     for _, enemy in ipairs(self.enemies or {}) do
         enemy:Destroy()
@@ -2563,9 +3646,12 @@ function UIPlaneBattleView:_ClearBattleObjects()
         bucket:Destroy()
     end
     self.buckets = {}
+    for _, laser in ipairs(self.laserObstacles or {}) do laser:Destroy() end
+    self.laserObstacles = {}
 
     -- STG 门是纯逻辑对象，无 GameObject，清列表即可
     self.stgGates = {}
+    self.gateTargetProgress = nil
 
     if self.bulletPool ~= nil then
         self.bulletPool:Clear()
