@@ -115,3 +115,7 @@ atlas/
 # --- Game Tmp ---
 Assets/_Art_Tmp
 Assets/_Art_Tmp.meta
+
+# --- vibe coding ---
+.workbuddy
+.workbuddy/*
