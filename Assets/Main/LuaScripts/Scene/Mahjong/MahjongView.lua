@@ -12,6 +12,7 @@ local MahjongView = {}
 MahjongView.__index = MahjongView
 
 local Assets = require "DataCenter.Mahjong.MahjongAssets"
+local Tween = require "Scene.Mahjong.MahjongTween"
 
 -- 调试开关：打开后打印棋盘创建 / 消除 / 撤销 / 层级重排日志，排查完可置 false
 local DEBUG = true
@@ -24,9 +25,15 @@ end
 local GameObject = CS.UnityEngine.GameObject
 local Object = CS.UnityEngine.Object
 local Vector2 = CS.UnityEngine.Vector2
+local Vector3 = CS.UnityEngine.Vector3
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
 local UnityImage = typeof(CS.UnityEngine.UI.Image)
 local UnityButton = typeof(CS.UnityEngine.UI.Button)
+
+-- 被压住的牌点击时的抖动反馈
+local SHAKE_TIME = 0.28
+local SHAKE_AMP = 14        -- 像素
+local SHAKE_CYCLES = 3      -- 抖动来回次数
 
 -- 1 世界单位 ≈ 屏幕 70 像素（原正交相机 9.6 → 19.2 单位高，750×1334 参考下约 69.5）
 local CELL = 70
@@ -60,6 +67,7 @@ function MahjongView.New(board, container, opts)
     self.tileObjects = {}                       -- [tileId] = GameObject
     self.tileImage = {}                         -- [tileId] = UIImage（牌面，缓存）
     self.selectedId = nil
+    self.shaking = {}                           -- [tileId] = true：正在抖动，避免重复叠加
     return self
 end
 
@@ -219,15 +227,50 @@ function MahjongView:ApplyTileTint()
     end
 end
 
--- 单张牌被点入牌槽：立即隐藏并销毁棋盘上的牌节点（牌槽内由 MahjongTrayView 显示）
-function MahjongView:RemoveTile(tileId)
+-- 单张牌被点入牌槽：从棋盘摘下节点并返回它的世界坐标 / 世界缩放（供牌槽飞行动画用），
+-- 随后立即隐藏并销毁棋盘上的牌节点（牌槽内由 MahjongTrayView 显示）
+function MahjongView:DetachTile(tileId)
     local go = self.tileObjects[tileId]
-    if go then
+    self.tileObjects[tileId] = nil
+    self.tileImage[tileId] = nil
+    self.shaking[tileId] = nil
+    if not go then return nil, nil end
+    local worldPos, lossy = nil, nil
+    if not IsNull(go) then
+        worldPos = go.transform.position
+        lossy = go.transform.lossyScale
         go:SetActive(false)
         Object.Destroy(go)
     end
-    self.tileObjects[tileId] = nil
-    self.tileImage[tileId] = nil
+    return worldPos, lossy
+end
+
+-- 兼容旧调用：点入槽即移除棋盘牌节点
+function MahjongView:RemoveTile(tileId)
+    self:DetachTile(tileId)
+end
+
+-- 点击被压住的牌：左右抖动一下作为「不可选」反馈
+function MahjongView:ShakeTile(tileId)
+    local go = self.tileObjects[tileId]
+    if not go or IsNull(go) then return end
+    if self.shaking[tileId] then return end
+    local rt = go.transform
+    local base = rt.anchoredPosition
+    self.shaking[tileId] = true
+    DLog("ShakeTile id=%d base=(%.1f,%.1f)", tileId, base.x, base.y)
+    Tween.Run(SHAKE_TIME, function(_, k)
+        -- 牌可能已被摘走 / 销毁：直接放弃
+        if IsNull(go) or self.tileObjects[tileId] ~= go then return end
+        local amp = SHAKE_AMP * (1 - k)
+        local dx = math.sin(k * math.pi * 2 * SHAKE_CYCLES) * amp
+        rt.anchoredPosition = Vector2(base.x + dx, base.y)
+    end, function()
+        self.shaking[tileId] = nil
+        if not IsNull(go) and self.tileObjects[tileId] == go then
+            rt.anchoredPosition = base
+        end
+    end, Tween.Linear)
 end
 
 -- 消除动画：两张牌销毁（保留兼容旧调用；Vita 玩法由 RemoveTile + 牌槽刷新驱动）
@@ -279,6 +322,7 @@ function MahjongView:Destroy()
     self.tileObjects = {}
     self.tileImage = {}
     self.cellObjects = {}
+    self.shaking = {}
 end
 
 return MahjongView

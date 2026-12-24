@@ -39,9 +39,19 @@ function MahjongLoseCtrl:RestartLevel()
     self:CloseSelf()
 end
 
---- 关闭自身
+--- 关闭失败窗：自动回退最后一次点牌，让牌槽腾出空位、局面可以继续
+--- 返回是否成功恢复（无快照可退时保持暂停，需要重开本关）
 function MahjongLoseCtrl:CloseSelf()
+    local g = Game()
+    local resumed = true
+    if g and g:IsPaused() then
+        resumed = g:ResumeAfterLose() or false
+    end
     UIManager:GetInstance():DestroyWindow(UIWindowNames.MahjongLose)
+    if not resumed then
+        UIUtil.ShowTips("No moves left, please restart the level")
+    end
+    return resumed
 end
 
 return MahjongLoseCtrl

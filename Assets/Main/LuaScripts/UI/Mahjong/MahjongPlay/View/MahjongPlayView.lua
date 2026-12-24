@@ -20,6 +20,7 @@
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
 local MahjongTrayView = require "Scene.Mahjong.MahjongTrayView"
+local MahjongTween = require "Scene.Mahjong.MahjongTween"
 local MahjongPlayView = BaseClass("MahjongPlayView", UIBaseView)
 local base = UIBaseView
 
@@ -35,7 +36,10 @@ local REF_W, REF_H = 2048, 2732
 local TRAY_GAP = 14        -- 牌槽顶边与 HeaderGui 下沿的间距
 local TRAY_BOARD_GAP = 18  -- 牌槽底边与棋盘顶边的最小间距（保证两个 UI 永不重叠）
 local FOOTER_GAP = 10      -- 棋盘底边与 FooterGui 的最小间距
-local MIN_BOARD_SCALE = 0.3
+-- 棋盘最小缩放：空间不足时宁可把棋盘压小，也不要让牌压到底部按钮上
+local MIN_BOARD_SCALE = 0.2
+-- 窗口刚创建、rect 尚未生效时，布局最多延后重试的帧数
+local LAYOUT_RETRY_MAX = 5
 
 local function GetRect(tr)
     if not tr then return nil end
@@ -47,6 +51,8 @@ function MahjongPlayView:OnCreate()
     self:ComponentDefine()
     -- 顶部 4 格牌槽（Vita 类玩法：点牌飞入槽，同图案成对消除，槽满失败）
     self.trayView = MahjongTrayView.New(self.transform, self.boardContainer)
+    -- 牌槽视图交给玩法层：点牌入槽飞行动画、提示时槽位高亮都走它
+    MahjongGame.GetInstance():SetTrayView(self.trayView)
     self:StartGame()
     -- 布局必须在棋盘建好之后：需要棋盘实际内容高度来避让牌槽
     self:AdaptLayout()
@@ -105,7 +111,22 @@ function MahjongPlayView:AdaptLayout()
     local rootRT = self.rectTransform
     if not rootRT then return end
     local rootH = rootRT.rect.height
-    if not rootH or rootH <= 0 then return end
+    if not rootH or rootH <= 0 then
+        -- 窗口刚创建时 rect 可能还没生效：延后几帧重试，否则牌槽会停在默认位置与棋盘重叠
+        self.layoutValid = false
+        self.layoutRetry = (self.layoutRetry or 0) + 1
+        if self.layoutRetry <= LAYOUT_RETRY_MAX then
+            TimerManager:GetInstance():DelayNextFrameAction(function()
+                if self:IsDestroy() then return end
+                self:AdaptLayout()
+            end)
+        else
+            Logger.Log("[MahjongPlayView] layout retry exhausted, keep prefab defaults")
+        end
+        return
+    end
+    self.layoutValid = true
+    self.layoutRetry = 0
 
     -- Header / Footer 实际占用高度（rect 不含缩放，需乘自身 localScale）
     local headerH = 0
@@ -164,6 +185,8 @@ function MahjongPlayView:RefreshLayoutIfNeeded()
     local game = MahjongGame.GetInstance()
     if game and game.board ~= self.lastBoard then
         self:AdaptLayout()
+    elseif self.layoutValid == false then
+        self:AdaptLayout()   -- 上次布局因 rect 未就绪而跳过，这里补一次
     end
 end
 
@@ -317,6 +340,10 @@ end
 
 function MahjongPlayView:OnDestroy()
     self:StopBgm()
+    local game = MahjongGame.GetInstance()
+    if game then game:SetTrayView(nil) end
+    -- 停掉所有麻将补间（飞行 / 抖动 / 槽位脉冲），避免回调碰到已销毁节点
+    MahjongTween.StopAll()
     if self.trayView then
         self.trayView:Destroy()
         self.trayView = nil

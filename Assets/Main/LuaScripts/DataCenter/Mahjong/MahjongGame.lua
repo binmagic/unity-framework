@@ -46,7 +46,13 @@ function MahjongGame.New(opts)
     self.paused = false       -- 已弹胜负窗 / 结算中，暂停点牌
     self.won = false          -- 本关已通关：锁定撤销 / 洗牌 / 提示，避免存档与局面不一致
     self.loseReason = nil     -- "tray"（牌槽满）/ "nomoves"（无安全可点牌）
+    self.trayView = nil       -- 牌槽视图（由 MahjongPlayView 注入）：飞行动画 / 槽位高亮
     return self
+end
+
+--- 注入牌槽视图（窗口创建时调用；传 nil 解绑）
+function MahjongGame:SetTrayView(trayView)
+    self.trayView = trayView
 end
 
 -- 全局唯一实例（SceneLoader 启动后，各 Lua 窗口 Ctrl 通过此入口取玩法权威）
@@ -92,6 +98,7 @@ function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
     self.gridContainer = gridContainer
     self.renderOpts = renderOpts or {}
     self.renderOpts.highlightFree = self.data:IsFreeHighlight()
+    if self.trayView then self.trayView:ClearHint() end
 
     if gridContainer then
         -- 若已有旧棋盘（重开关卡），先销毁避免叠加
@@ -176,6 +183,9 @@ function MahjongGame:OnTileClicked(tileId)
     if not self.board:IsFreeToMatch(tile) then
         DLog("OnTileClicked blocked tileId=%d row=%d col=%d layer=%d",
             tileId, tile.row or 0, tile.col or 0, tile.layer or 0)
+        -- 不可选反馈：抖动 + 音效（无专门的「不可点」音效，复用弹窗点击音）
+        SoundUtil.PlayEffect(SoundAssets.Mahjong_PopUpClick)
+        if self.view then self.view:ShakeTile(tileId) end
         return
     end
 
@@ -184,15 +194,27 @@ function MahjongGame:OnTileClicked(tileId)
     self:PushSnapshot()
 
     -- 1) 从棋盘移入牌槽**末尾**（牌槽内保持放入顺序，不排序）
+    --    先摘下棋盘节点拿到世界坐标，再交给牌槽视图做飞行动画
+    local worldPos, lossy = nil, nil
+    if self.view then worldPos, lossy = self.view:DetachTile(tileId) end
     self.board:RemoveTile(tileId)
     self.board:RecalcAfterRemoval()
     self.tray[#self.tray + 1] = {id = tileId, spriteId = tile.spriteId}
+    local flyIndex = #self.tray
     SoundUtil.PlayEffect(SoundAssets.Mahjong_SelectTile)
 
     if self.view then
-        self.view:RemoveTile(tileId)
         self.view:ClearHint()
         self.view:RefreshSprites()
+    end
+    if self.trayView then
+        self.trayView:ClearHint()
+        if worldPos then
+            self.trayView:FlyFrom(worldPos, lossy, tile.spriteId, tileId, flyIndex, function()
+                -- 落位后按当前牌槽状态刷新一次（期间可能已被消除 / 撤销）
+                if self.trayView then self.trayView:SetTray(self.tray) end
+            end)
+        end
     end
 
     -- 2) 牌槽内**相邻**两张图案相同 → 消除（消除后右侧左移，可能连锁）
@@ -293,8 +315,10 @@ function MahjongGame:GetTrayTail()
 end
 
 --- 计算提示：优先提示能与牌槽**末尾**那张相邻凑对的牌，其次提示可选牌中的一对
+---@return table 提示的牌数组
+---@return number|nil 需要同步高亮的牌槽格（1..4），仅「与牌槽末尾凑对」时返回
 function MahjongGame:FindHintTiles()
-    if not self.board then return {} end
+    if not self.board then return {}, nil end
     local free = self.board:GetFreeTiles()
     local bySprite = {}
     for _, t in ipairs(free) do
@@ -307,26 +331,35 @@ function MahjongGame:FindHintTiles()
     if tail then
         local list = bySprite[tail.spriteId]
         if list and #list > 0 then
-            return {list[1]}
+            return {list[1]}, #self.tray
         end
     end
     -- 否则找两张可选同图案牌（依次点入即相邻）
     for _, list in pairs(bySprite) do
-        if #list >= 2 then return {list[1], list[2]} end
+        if #list >= 2 then return {list[1], list[2]}, nil end
     end
-    return {}
+    return {}, nil
 end
 
 -- 提示
 function MahjongGame:UseHint()
     if not self.board or self.won then return end
     if self.data:GetHints() <= 0 then return end
-    local tiles = self:FindHintTiles()
+    local tiles, trayIndex = self:FindHintTiles()
     if #tiles > 0 then
         self.data:AddHint(-1)
         Achievements.GetInstance():OnEvent("hint")
         if self.view then self.view:ShowHint(tiles) end
-        DLog("UseHint tiles=%d hintLeft=%d", #tiles, self.data:GetHints())
+        -- 提示的是「与牌槽末尾凑对」时，同步点亮牌槽对应那一格
+        if self.trayView then
+            if trayIndex then
+                self.trayView:ShowHint(trayIndex)
+            else
+                self.trayView:ClearHint()
+            end
+        end
+        DLog("UseHint tiles=%d trayIndex=%s hintLeft=%d",
+            #tiles, tostring(trayIndex), self.data:GetHints())
         self:BroadcastHud()
     end
 end
@@ -354,6 +387,7 @@ function MahjongGame:UseShuffle()
         self.view:RefreshSprites()
         self.view:ClearHint()
     end
+    if self.trayView then self.trayView:ClearHint() end
     -- 不清空撤销栈：快照自带完整棋盘 + 牌槽状态，洗牌后撤销同样一致
     DLog("UseShuffle shuffleLeft=%d tray=%d tiles=%d",
         self.data:GetShuffles(), #self.tray, self.board:GetTileCount())
@@ -396,8 +430,27 @@ function MahjongGame:Undo()
         self.view:RefreshSprites()
         self.view:ClearHint()
     end
+    if self.trayView then self.trayView:ClearHint() end
     self:BroadcastPossible()
     self:BroadcastHud()
+end
+
+--- 是否处于「已弹失败窗」的暂停状态
+function MahjongGame:IsPaused()
+    return self.paused == true and self.won ~= true
+end
+
+--- 失败窗点「关闭」后继续游戏：回退最后一次点牌，腾出牌槽空位
+--- 返回是否成功恢复（无快照可退时保持暂停，需要重开本关）
+function MahjongGame:ResumeAfterLose()
+    if not self:IsPaused() then return true end
+    if #self.undoStack <= 0 then
+        DLog("ResumeAfterLose aborted: no undo snapshot")
+        return false
+    end
+    DLog("ResumeAfterLose -> undo one step")
+    self:Undo()   -- Undo 内部会解除 paused / loseReason 并刷新 HUD
+    return true
 end
 
 function MahjongGame:OnWin()
@@ -461,6 +514,7 @@ function MahjongGame:Destroy()
     self.board = nil
     self.gridContainer = nil
     self.renderOpts = nil
+    self.trayView = nil
     self.tray = {}
     self.undoStack = {}
 end

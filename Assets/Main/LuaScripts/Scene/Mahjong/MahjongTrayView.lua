@@ -3,15 +3,18 @@
 -- 职责：在游戏页根节点下创建一个顶部居中的 4 格槽面板，按 MahjongGame.tray 刷新每格牌面
 -- 节点：TrayGui（面板，锚点顶部居中）→ Slot_1..Slot_4 → Tile（牌面 Image）
 -- 说明：纯视图，不含规则；资源走 MahjongAssets，加载走框架 UIImage:LoadSprite
+--       额外负责「点牌入槽」的飞行动画（FlyFrom）与「提示」时的槽位高亮（ShowHint）
 --]]
 local MahjongTrayView = {}
 MahjongTrayView.__index = MahjongTrayView
 
 local Assets = require "DataCenter.Mahjong.MahjongAssets"
+local Tween = require "Scene.Mahjong.MahjongTween"
 
 local GameObject = CS.UnityEngine.GameObject
 local Object = CS.UnityEngine.Object
 local Vector2 = CS.UnityEngine.Vector2
+local Vector3 = CS.UnityEngine.Vector3
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
 local UnityImage = typeof(CS.UnityEngine.UI.Image)
 
@@ -23,6 +26,18 @@ local PANEL_W = SLOT_COUNT * SLOT_W + (SLOT_COUNT - 1) * SLOT_GAP + PAD * 2
 local PANEL_H = SLOT_H + PAD * 2
 -- 顶部 HeaderGui 下方间距由 MahjongPlayView 按实际 Header 高度动态设置（SetTopOffset）
 local PANEL_Y = -330
+
+-- 飞行动画时长（秒）
+local FLY_TIME = 0.24
+-- 棋盘牌在 Board 本地单位下的尺寸（与 MahjongView 的 TILE_W / TILE_H 保持一致），
+-- 用来让飞行牌起飞瞬间的视觉大小与棋盘牌完全相同，避免起飞时尺寸跳变
+local SRC_TILE_W = 179 / 100 * 70
+local SRC_TILE_H = 222 / 100 * 70
+-- 槽位底纹默认 / 高亮颜色
+local BG_COLOR = {1, 1, 1, 0.35}
+local BG_HINT_COLOR = {1, 0.92, 0.6, 0.85}
+local TILE_COLOR = {1, 1, 1, 1}
+local TILE_HINT_COLOR = {1, 0.856, 0.504, 1}
 
 local function NewRect(name, parent, anchorX, anchorY, x, y, w, h)
     local go = GameObject(name, RectTransform)
@@ -36,6 +51,10 @@ local function NewRect(name, parent, anchorX, anchorY, x, y, w, h)
     return go
 end
 
+local function SetColor(img, c)
+    if img and c then img:SetColorRGBA(c[1], c[2], c[3], c[4]) end
+end
+
 --- 创建牌槽面板（root 为游戏页窗口根节点，uiContainer 负责托管 UIImage 组件）
 function MahjongTrayView.New(root, uiContainer)
     local self = setmetatable({}, MahjongTrayView)
@@ -43,6 +62,11 @@ function MahjongTrayView.New(root, uiContainer)
     self.uiContainer = uiContainer
     self.slots = {}
     self.scale = 1
+    self.flying = {}       -- [tileId] = 飞行句柄：正在飞入槽的牌，槽内正式牌面先不显示
+    self.flyers = {}       -- 飞行中的临时节点，销毁时统一清理
+    self.flyCount = 0      -- 正在飞行的牌数：>0 时冻结牌槽显示
+    self.pendingTray = nil -- 冻结期间收到的最新牌槽数据
+    self.hintIndex = nil   -- 当前高亮的槽位
 
     local go = NewRect("TrayGui", root, 0.5, 1, 0, PANEL_Y, PANEL_W, PANEL_H)
     local rt = go.transform
@@ -65,7 +89,7 @@ function MahjongTrayView.New(root, uiContainer)
         sRaw.raycastTarget = false
         local sbg = uiContainer:AddComponent(UIImage, slotGo)
         sbg:LoadSprite(Assets.GetCellSpritePath())
-        sbg:SetColorRGBA(1, 1, 1, 0.35)
+        sbg:SetColorRGBA(BG_COLOR[1], BG_COLOR[2], BG_COLOR[3], BG_COLOR[4])
 
         local tileGo = NewRect("Tile", slotGo.transform, 0.5, 0.5, 0, 0, SLOT_W - 8, SLOT_H - 8)
         local tRaw = tileGo:AddComponent(UnityImage)
@@ -93,24 +117,139 @@ function MahjongTrayView:GetTopOffset() return self.topOffset or -PANEL_Y end
 function MahjongTrayView:GetPanelHeight() return PANEL_H * (self.scale or 1) end
 
 --- 按 tray 数组刷新 4 个槽位（tray[i] = {id, spriteId}，可能不足 4 个）
+--- 有牌正在飞入时**不立刻应用**，只记录 pending，等最后一张落位后统一刷新，
+--- 避免「逻辑先变、动画后到」造成的错位（牌已经在槽里 / 已被消除，飞行牌才到）
 function MahjongTrayView:SetTray(tray)
+    if self.flyCount > 0 then
+        self.pendingTray = tray or {}
+        return
+    end
+    self:ApplyTray(tray)
+end
+
+--- 真正把牌槽数据应用到 4 个槽位
+function MahjongTrayView:ApplyTray(tray)
     tray = tray or {}
     for i = 1, SLOT_COUNT do
         local s = self.slots[i]
         local rec = tray[i]
-        if rec then
+        local hidden = rec ~= nil and self.flying[rec.id] ~= nil
+        if rec and not hidden then
             -- key 含主题索引：切换主题后同一张牌也要重新加载牌面
             local key = tostring(rec.id) .. ":" .. tostring(rec.spriteId) .. ":" .. tostring(Assets.GetThemeIndex())
             if s.key ~= key then
                 s.key = key
                 Assets.LoadTileSprite(s.tile, rec.spriteId)
                 s.tileGo:SetActive(true)
+                -- 牌面换了就复位颜色（提示高亮不应残留到别的牌上）
+                if self.hintIndex ~= i then SetColor(s.tile, TILE_COLOR) end
             end
         elseif s.key ~= nil then
             s.key = nil
             s.tileGo:SetActive(false)
         end
     end
+end
+
+--- 点牌入槽飞行动画：从棋盘牌的世界坐标飞到目标槽位
+---@param worldPos Vector3 起点（棋盘牌的世界坐标）
+---@param lossyScale Vector3|nil 起点的世界缩放（用于保持起飞时的视觉大小）
+---@param spriteId number 牌面
+---@param tileId number 牌 id（飞行期间隐藏槽内正式牌面）
+---@param slotIndex number 目标槽位（1..4）
+---@param onDone fun()|nil 落位回调
+function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotIndex, onDone)
+    if not self.panel or not self.panelRT or worldPos == nil then
+        if onDone then onDone() end
+        return
+    end
+    local idx = slotIndex or 1
+    if idx < 1 then idx = 1 end
+    if idx > SLOT_COUNT then idx = SLOT_COUNT end
+    local slot = self.slots[idx]
+
+    -- 起点：棋盘牌世界坐标 → 面板本地坐标（面板本地原点 = 面板 pivot）
+    local startPos = self.panelRT:InverseTransformPoint(worldPos)
+    local panelLossy = self.panelRT.lossyScale
+    local px = (panelLossy and panelLossy.x ~= 0) and panelLossy.x or 1
+    local py = (panelLossy and panelLossy.y ~= 0) and panelLossy.y or 1
+    local sx = (lossyScale and lossyScale.x or px) / px * (SRC_TILE_W / (SLOT_W - 8))
+    local sy = (lossyScale and lossyScale.y or py) / py * (SRC_TILE_H / (SLOT_H - 8))
+
+    local go = NewRect("FlyTile", self.panelRT, 0.5, 0.5, 0, 0, SLOT_W - 8, SLOT_H - 8)
+    local raw = go:AddComponent(UnityImage)
+    raw.raycastTarget = false
+    local img = self.uiContainer:AddComponent(UIImage, go)
+    Assets.LoadTileSprite(img, spriteId)
+    go.transform:SetAsLastSibling()
+    -- 关键：创建当帧就摆到起点。NewRect 默认放在面板中心（也就是牌槽位置），
+    -- 若等下一帧补间回调再挪回去，就会出现「牌先出现在格子里，然后又飞一遍」。
+    go.transform.localPosition = Vector3(startPos.x, startPos.y, 0)
+    go.transform.localScale = Vector3(sx, sy, 1)
+
+    local flyer = { go = go, id = tileId }
+    self.flyers[#self.flyers + 1] = flyer
+    self.flying[tileId] = flyer   -- 记录句柄：同一张牌重复起飞时只由最后一次负责解锁
+    self.flyCount = self.flyCount + 1
+
+    Tween.Run(FLY_TIME, function(k)
+        if IsNull(go) then return end
+        -- 终点每帧读取，避免飞行途中布局变化（换关 / 适配）导致落点偏移
+        local endPos = slot.root.transform.localPosition
+        local tr = go.transform
+        tr.localPosition = Vector3(
+            startPos.x + (endPos.x - startPos.x) * k,
+            startPos.y + (endPos.y - startPos.y) * k,
+            0)
+        tr.localScale = Vector3(sx + (1 - sx) * k, sy + (1 - sy) * k, 1)
+    end, function()
+        if self.flying[tileId] == flyer then self.flying[tileId] = nil end
+        for i = #self.flyers, 1, -1 do
+            if self.flyers[i] == flyer then table.remove(self.flyers, i) break end
+        end
+        if not IsNull(go) then Object.Destroy(go) end
+        self.flyCount = self.flyCount - 1
+        if self.flyCount < 0 then self.flyCount = 0 end
+        -- 最后一张落位：一次性应用冻结期间攒下的牌槽状态
+        if self.flyCount == 0 and self.pendingTray ~= nil then
+            local pending = self.pendingTray
+            self.pendingTray = nil
+            self:ApplyTray(pending)
+        end
+        if onDone then onDone() end
+    end, Tween.EaseOutCubic)
+end
+
+--- 提示高亮：点亮指定槽位（与棋盘上被提示的牌呼应）
+function MahjongTrayView:ShowHint(index)
+    self:ClearHint()
+    if not index then return end
+    local s = self.slots[index]
+    if not s then return end
+    self.hintIndex = index
+    SetColor(s.tile, TILE_HINT_COLOR)
+    SetColor(s.bg, BG_HINT_COLOR)
+    -- 轻微脉冲一次
+    local rt = s.root.transform
+    Tween.Run(0.5, function(k)
+        if IsNull(rt) then return end
+        local p = 1 + 0.08 * math.sin(k * math.pi)
+        rt.localScale = Vector3(p, p, 1)
+    end, function()
+        if not IsNull(rt) then rt.localScale = Vector3(1, 1, 1) end
+    end, Tween.Linear)
+end
+
+--- 清除槽位高亮
+function MahjongTrayView:ClearHint()
+    local idx = self.hintIndex
+    if not idx then return end
+    self.hintIndex = nil
+    local s = self.slots[idx]
+    if not s then return end
+    SetColor(s.tile, TILE_COLOR)
+    SetColor(s.bg, BG_COLOR)
+    if not IsNull(s.root) then s.root.transform.localScale = Vector3(1, 1, 1) end
 end
 
 --- 随屏幕适配缩放（与 HeaderGui / FooterGui 同一比例）
@@ -122,6 +261,14 @@ function MahjongTrayView:SetScale(scale)
 end
 
 function MahjongTrayView:Destroy()
+    for _, f in ipairs(self.flyers or {}) do
+        if f.go and not IsNull(f.go) then Object.Destroy(f.go) end
+    end
+    self.flyers = {}
+    self.flying = {}
+    self.flyCount = 0
+    self.pendingTray = nil
+    self.hintIndex = nil
     if self.panel then
         Object.Destroy(self.panel)
         self.panel = nil
