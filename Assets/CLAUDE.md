@@ -12,8 +12,9 @@
 ## 目录结构
 
 ```
-unity-lianlian-copy/
+unity-framework/
 ├── Assets/                     # Unity 主资源目录（业务代码全在此，工程根仅 IDE/构建产物）
+│   ├── _Art_{命名空间}/         # 美术资源根目录（png/精灵图/图集等，见下方规范）
 │   ├── Main/                   # 游戏核心资源和代码
 │   │   ├── Scripts/            # C# 代码（主仓库直接追踪，非子模块）
 │   │   ├── LuaScripts/         # Lua 热更新脚本（9 个顶层目录，~169 文件）
@@ -37,6 +38,21 @@ unity-lianlian-copy/
 ```
 
 > 本工程从上游 SLG 母工程裁剪而来。母工程曾有 `MapEditor/`、`Tools/`、`proj_android/`、`proj_xcode/`、`proj_CN/` 等目录，本工程未包含；`Scripts`、`DataTable` 在母工程是 Git 子模块，本工程为主仓库直接追踪。`Docs/` 为本工程新建，非母工程遗留。
+
+---
+
+## 美术资源目录规范（`Assets/_Art_{命名空间}/`）
+
+**所有美术资源一律放在 `Assets/_Art_{命名空间}/...` 下，不限于 UI 目录。**
+
+- **目录格式**：`Assets/_Art_{命名空间}/`，`{命名空间}` 为 PascalCase 的模块/项目标识，如 `_Art_LianLian`、`_Art_Mahjong`、`_Art_LastDay`、`_Art_Barrel`。一个模块一个目录。
+- **归属资源**：各类 `.png`、精灵图（Sprite）、图集（SpriteAtlas / `.spriteatlasv2`）、`.jpg`/`.psd`/`.tga` 等图片源文件，以及由它们衍生的贴图、材质、美术字体、plist 等美术资产。
+- **内部组织**：按资源用途分子目录（参照 `_Art_LianLian/` 的 `ItemSprites/`、`Direction/`、`Line/`、`Skin/`、`Audio/`），不按 UI/非 UI 划分；目录需带标准 folder `.meta`。
+- **路径引用**：代码中一律用 `Assets/_Art_{命名空间}/...` 完整路径，配合 `LoadSprite`、`UIAssets`、`VFXAssets` 等机制使用。
+- **禁止**：把美术资源散放在 `Assets/Main/Prefabs/`、`Assets/Main/Sprites/`、`Assets/{模块}/Sprites/` 等非 `_Art_` 目录；新建不带 `_Art_` 前缀的美术顶层目录；`{命名空间}` 用小写/下划线/自创缩写。
+- **音效例外**：框架 `SoundAssets` 播放的音效仍按 `SoundAssets` 规则放 `Assets/Main/Sound/`；模块自带音频可随美术包放 `Audio/`。
+- **边界**：UI 窗口 prefab 仍按 `UIConfig.PrefabPath` 放 `Assets/Main/Prefabs/UI/`（与 Lua 目录镜像），不受本规范约束；本规范管的是图片/精灵图/图集等美术源资源。
+- 完整格式与禁止事项见 `Assets/.claude/rules.md` 的「美术资源目录规范（_Art_{命名空间}）」章节。
 
 ---
 
