@@ -87,7 +87,7 @@ self.panel:SetSizeDelta(v) / SetSizeDeltaXY(x,y)
 
 ```lua
 self.img = self:AddComponent(UIImage, "Icon")
-self.img:LoadSprite("Assets/Main/Sprites/UI/xxx.png", defaultPath)  -- 加载图集图片
+self.img:LoadSprite("Assets/_Art_LastDay/UI/xxx.png", defaultPath)  -- 加载图集图片（路径须在 _Art_{命名空间}/ 下）
 self.img:LoadHeadEx(uid, pic, picVer, default, cb)  -- 加载玩家头像
 self.img:SetFillAmount(0.5)        -- 填充比例（进度条）
 self.img:SetColor(c) / SetColorRGBA(r,g,b,a) / SetAlpha(a)
@@ -309,7 +309,7 @@ self.num:TweenToNum(targetNum, duration, delay, scale, callback)
 
 1. **文本首选 `UITextMeshProUGUIEx`**，本地化文本用 `SetLocalText(dialogId)` 而非硬编码字符串
 2. **按钮回调优先 `BindCallback(self, self.Method)`**（降 GC），简单逻辑可用闭包
-3. **图片路径**统一走 `LoadSprite`（自动触发图集加载），路径以 `.png` 结尾
+3. **图片路径**统一走 `LoadSprite`（自动触发图集加载），路径以 `.png` 结尾，且必须位于 `Assets/_Art_{命名空间}/` 下（见 `rules.md`「美术资源目录规范」）
 4. **列表用 UIScrollView**（MoveIn/MoveOut 回调 + AddComponent 挂 cell），大数据量用循环/网格滚动
 5. **transform 操作**（位置/缩放/显隐/尺寸）所有组件通用（继承自 UIBaseContainer）
 6. **组件实例缓存到 `self.xxx`**，在 `ComponentDefine()` 中统一 AddComponent

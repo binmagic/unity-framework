@@ -18,6 +18,7 @@
 - prefab 目录结构与 Lua 模块目录**镜像对应**（`Prefabs/UI/UIBagView/` ↔ Lua `UI/UIBagView/`）
 - prefab 文件名 = Lua Config 中 `PrefabPath` 指向的名字，通常 = View 类名（如 `UIBagView.prefab`）
 - 新建通用子部件优先放 `UICommonSubPartNew/` 并加 `_new` 后缀
+- **图片/精灵图/图集等美术资源不属于 prefab 目录**，统一放 `Assets/_Art_{命名空间}/`（见 `rules.md`「美术资源目录规范」），通过 `LoadSprite` / 图集引用
 
 ---
 
@@ -213,3 +214,4 @@ UIXxxView (根, RectTransform 居中固定尺寸)
 8. **禁止按钮/文本随意造新尺寸**（复用 `UICommonSubPartNew` 档位）
 9. **禁止 prefab 存放路径与 Lua Config 的 PrefabPath 不一致**
 10. **禁止 prefab 目录结构脱离 Lua 模块目录的镜像关系**
+11. **禁止把 png / 精灵图 / 图集等美术资源放在非 `Assets/_Art_{命名空间}/` 目录**
