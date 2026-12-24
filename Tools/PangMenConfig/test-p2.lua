@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen 的 P2 纯逻辑模块
--- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster 的关键行为与 H5 对齐，失败时以非零退出
+-- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster/Market/Plot/Guide 的关键行为与 H5 对齐，失败时以非零退出
 -- [POS]: P2 模拟层回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 --]]
@@ -56,6 +56,9 @@ local PangMenBuildingFunctions = require "Game.PangMen.Simulation.PangMenBuildin
 local PangMenBattle = require "Game.PangMen.Simulation.PangMenBattle"
 local PangMenMonster = require "Game.PangMen.Simulation.PangMenMonster"
 local PangMenAi = require "Game.PangMen.Simulation.PangMenAi"
+local PangMenMarket = require "Game.PangMen.DataCenter.PangMenMarket"
+local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
+local PangMenGuide = require "Game.PangMen.Services.PangMenGuide"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -853,6 +856,140 @@ check(coreBattle.spawned >= 1, 'battle monster spawned')
 check(coreRoom.alive == false, 'battle core room dead')
 check(coreDoor.alive == false, 'battle core door broken')
 eq(coreBattle.human.out, true, 'battle core player out')
+
+-- ---- 坊市数据源 ----
+local marketProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return 1000000 end,
+    todayStr = function() return '2026-12-24' end,
+})
+local market = PangMenMarket.New(cfg, marketProfile)
+eq(market:tabs(), { '灵材', '符箓', '阵法', '珍宝' }, 'market tabs')
+eq({ #market:itemsOfTab('灵材'), #market:itemsOfTab('符箓'), #market:itemsOfTab('阵法'), #market:itemsOfTab('珍宝') },
+    { 9, 20, 15, 9 }, 'market tab item counts')
+eq({ market:itemsOfTab('灵材')[1].kind, market:itemsOfTab('灵材')[1].id },
+    { 'material', 60001 }, 'market material item')
+eq({ market:itemsOfTab('符箓')[1].kind, market:itemsOfTab('符箓')[1].id, market:itemsOfTab('符箓')[1].def.id },
+    { 'shop', 16001, 16001 }, 'market shop item')
+eq({ market:itemsOfTab('珍宝')[1].kind, market:itemsOfTab('珍宝')[1].id },
+    { 'treasure', 50001 }, 'market treasure item')
+local shelfMaterial = market:shelfItems('灵材')
+eq({ #shelfMaterial, shelfMaterial[1].id, shelfMaterial[2].id, shelfMaterial[3].id,
+    shelfMaterial[4].id, shelfMaterial[5].id, shelfMaterial[6].id },
+    { 6, 60001, 60001, 60001, 60003, 60003, 60003 }, 'market material shelf')
+eq({ market:shelfItems('符箓')[1].id, market:shelfItems('符箓')[2].id, market:shelfItems('符箓')[3].id,
+    market:shelfItems('符箓')[4].id, market:shelfItems('符箓')[5].id, market:shelfItems('符箓')[6].id },
+    { 16001, 18001, 16001, 18001, 18002, 18001 }, 'market shop shelf')
+eq({ market:shelfItems('阵法')[1].id, market:shelfItems('阵法')[2].id, market:shelfItems('阵法')[3].id,
+    market:shelfItems('阵法')[4].id, market:shelfItems('阵法')[5].id, market:shelfItems('阵法')[6].id },
+    { 22001, 21001, 22001, 22002, 20001, 22001 }, 'market array shelf')
+eq({ market:shelfItems('珍宝')[1].id, market:shelfItems('珍宝')[2].id, market:shelfItems('珍宝')[3].id,
+    market:shelfItems('珍宝')[4].id, market:shelfItems('珍宝')[5].id, market:shelfItems('珍宝')[6].id },
+    { 50002, 50003, 50003, 50004, 50001, 50003 }, 'market treasure shelf')
+local shelf = market:shelf('灵材')
+eq({ #shelf, shelf[1].shelfKey, shelf[1].shelfSlot, shelf[1].stock }, { 6, '灵材:0', 0, 99 }, 'market shelf stock')
+eq(marketProfile:shelfStockOf('灵材:0', 0), 99, 'market shelf stock lookup')
+eq(market:priceText({ row = { currencyType = 'ad' } }), '看广告', 'market price ad')
+eq(market:priceText({ row = { lingShiPrice = 0 } }), '免费', 'market price free')
+eq(market:priceText({ row = { lingShiPrice = 12 } }), '12 灵石', 'market price lingShi')
+eq(market:limitTag({ kind = 'material', id = 60001, row = {} }), nil, 'market limit none')
+local limitedItem = { kind = 'material', id = 60001, row = { limitTotal = 5 } }
+eq(market:limitTag(limitedItem), { cls = 'limit', text = '0/5' }, 'market limit total')
+marketProfile.data.market.totals['material:60001'] = 5
+eq(market:limitTag(limitedItem), { cls = 'sold', text = '已达总限购' }, 'market limit reached')
+marketProfile.data.market.totals['material:60001'] = 0
+marketProfile:addToBag('material', 60001, 2)
+eq(market:ownedOf('material', 60001), 2, 'market owned material')
+eq(market:ownedOf('shop', 16001), 0, 'market owned shop')
+eq(market:qualityOf({ kind = 'currency' }), 0, 'market quality currency')
+eq(market:qualityOf({ kind = 'material', row = { quality = 5 } }), 5, 'market quality row')
+eq(market:qualityOf({ kind = 'material', row = { quality = 99 } }), 9, 'market quality clamp')
+eq(market:qualityOf({ kind = 'material', row = { quality = 0 } }), 1, 'market quality default')
+eq(market:freeRefreshLeft(), 3, 'market free refresh')
+marketProfile.data.market.freeUsed = 1
+eq(market:freeRefreshLeft(), 2, 'market free refresh used')
+marketProfile.data.market.freeUsed = 0
+eq({ market:nameOf('material', 60001), market:nameOf('shop', 16001), market:nameOf('shop', 999999) },
+    { '灵土-灰', '眩晕符-白', '#999999' }, 'market names')
+
+-- ---- 剧情 ----
+local plotProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return 1000000 end,
+    todayStr = function() return '2026-12-24' end,
+})
+local plot = PangMenPlot.New(cfg, plotProfile)
+eq(plot:row('Prologue_1').trigger, 'Prologue_1', 'plot row')
+eq(plot:row('Nope'), nil, 'plot missing row')
+eq({ plot:isAction('PopUpCareerSelection'), plot:isAction('PopUpAnything'), plot:isAction('Nope') },
+    { true, true, false }, 'plot actions')
+eq({ plot:hl('职业选择弹窗'), plot:hl('挂机按钮'), plot:hl('未知'), plot:hl('') },
+    { '职业选择', '挂机', '未知', '' }, 'plot highlight alias')
+local plotLines = plot:collect('Prologue_1')
+eq({ #plotLines.lines, plotLines.lines[1].trigger, plotLines.lines[5].trigger, plotLines.action },
+    { 5, 'Prologue_1', 'Prologue_5', 'PopUpCareerSelection' }, 'plot collect')
+eq(#plot:collect('Prologue_1', { limit = 2 }).lines, 2, 'plot collect limit')
+eq(plot:collect('Prologue_1', { limit = 2 }).action, nil, 'plot collect limit action')
+eq(#plot:collect('Prologue_1', { limit = 0 }).lines, 0, 'plot collect zero')
+eq(plot:collect('Nope'), { lines = {}, action = nil }, 'plot collect missing')
+eq(plot:done('Prologue_1'), false, 'plot not done')
+local plotFired = plot:fireOnce('Prologue_1')
+eq({ #plotFired.lines, plotFired.action, plotFired.fired }, { 5, 'PopUpCareerSelection', true }, 'plot fireOnce')
+eq(plot:done('Prologue_1'), true, 'plot done after fireOnce')
+eq(plot:fireOnce('Prologue_1').fired, false, 'plot fireOnce only once')
+
+-- ---- 师父引导 ----
+local guideProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return 1000000 end,
+    todayStr = function() return '2026-12-24' end,
+})
+local guidePlot = PangMenPlot.New(cfg, guideProfile)
+local guide = PangMenGuide.New(cfg, guideProfile, guidePlot)
+local guideShown, guideHidden, guideHighlights, guideActions = {}, 0, {}, {}
+local guideTimer = nil
+local guideCancelled = {}
+guide.onShow = function(row) guideShown[#guideShown + 1] = row.trigger end
+guide.onHide = function() guideHidden = guideHidden + 1 end
+guide.onHighlight = function(key) guideHighlights[#guideHighlights + 1] = key end
+guide.onPlotAction = function(action) guideActions[#guideActions + 1] = action end
+guide.onTimer = function(seconds, fn) guideTimer = { seconds = seconds, fn = fn }; return 'timer-1' end
+guide.onCancelTimer = function(token) guideCancelled[#guideCancelled + 1] = token end
+eq(guide:sayPlot('Prologue_1'), false, 'guide needs host')
+guide:mount({})
+eq(guide:sayPlot('Prologue_1'), true, 'guide sayPlot')
+eq({ guide.current.trigger, #guide.queue, guideShown[1], guideActions[1] },
+    { 'Prologue_1', 4, 'Prologue_1', 'PopUpCareerSelection' }, 'guide sayPlot state')
+eq({ guideTimer.seconds, guideTimer.fn ~= nil }, { 9, true }, 'guide auto timer')
+eq(guideHighlights[#guideHighlights], '', 'guide initial highlight')
+guide:next()
+eq({ guide.current.trigger, #guide.queue, guideShown[2] }, { 'Prologue_2', 3, 'Prologue_2' }, 'guide next')
+eq(guideCancelled[1], 'timer-1', 'guide cancels timer')
+guide:setHighlight('挂机按钮')
+eq({ guide.highlight, guideHighlights[#guideHighlights] }, { '挂机', '挂机' }, 'guide highlight alias')
+guide:skipAll()
+eq({ guide.current, #guide.queue, guide.highlight }, { nil, 0, '' }, 'guide skipAll')
+eq(guideHidden >= 1, true, 'guide hide callback')
+guide:newSession()
+eq(guide:say('First_1'), true, 'guide say first')
+eq({ guide.current.trigger, #guide.queue }, { 'First_1', 0 }, 'guide say first state')
+eq(guide:say('First_1'), false, 'guide say session dedup')
+guide:skipAll()
+eq(guide:say('break_enter_first'), true, 'guide say persistent first')
+eq(guideProfile:tutorialDone('break_enter_first'), true, 'guide persistent first marked')
+guide:skipAll()
+guide:newSession()
+eq(guide:say('break_enter_first'), false, 'guide persistent first dedup')
+eq(guide:say('break_risk_1'), true, 'guide say risk')
+guide:skipAll()
+guide:newSession()
+eq(guide:say('break_risk_1'), true, 'guide new session resets dedup')
+eq(guide:say('Nope'), false, 'guide missing row')
+guide:skipAll()
+guideProfile:setGuideOn(false)
+eq(guide:say('First_1'), false, 'guide disabled by profile')
+eq(guide:sayPlot('Prologue_1'), false, 'guide plot disabled by profile')
+guideProfile:setGuideOn(true)
+guide.enabled = false
+eq(guide:say('First_1'), false, 'guide disabled by flag')
+guide.enabled = true
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P2 tests failed') end

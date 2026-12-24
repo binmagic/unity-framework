@@ -17,7 +17,7 @@ unity-project/
 │   ├── _Art_{命名空间}/         # 美术资源根目录（png/精灵图/图集等，见下方规范）
 │   ├── Main/                   # 游戏核心资源和代码
 │   │   ├── Scripts/            # C# 代码（主仓库直接追踪，非子模块）
-│   │   ├── LuaScripts/         # Lua 热更新脚本（9 个顶层目录，~280 文件）
+│   │   ├── LuaScripts/         # Lua 热更新脚本（9 个顶层目录，~283 文件）
 │   │   ├── DataTable/          # 数据表和本地化
 │   │   ├── LuaTxt/             # Lua 文本资源
 │   │   └── Prefabs/            # 预制体（UI/LianLian 等）
@@ -109,7 +109,7 @@ GameEntry.BuildAnimatorManager // 建筑动画
 | `DataCenter/` | 数据管理中枢 + 各业务 Manager |
 | `Net/` | 网络协议：消息定义、路由、消息类 |
 | `UI/` | UI 窗口（MVC），当前仅 Config 路由 |
-| `Game/` | 游戏业务模块（`Game/LianLian/` 预留脚手架；`Game/PangMen/` 迁移中，已落配置层、Profile/StorageBag/随机数与 Simulation 的 Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster 等 P2 纯逻辑） |
+| `Game/` | 游戏业务模块（`Game/LianLian/` 预留脚手架；`Game/PangMen/` 迁移中，已落配置层、Profile/StorageBag/随机数与 Simulation 的 Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster、Market/Plot/Guide 等 P2 纯逻辑） |
 | `Loading/` | 启动加载流程、热更版本检测 |
 
 > 本工程为连连看骨架，从上游 SLG 母工程裁剪而来；当前分支在迁移《旁门仙路》。母工程的 `Slg/`、`Scene/` 顶层目录**已移除**，其位置由 `Game/` 承接。
@@ -186,7 +186,7 @@ GameEntry.BuildAnimatorManager // 建筑动画
 |---|---|
 | C# 文件（Assets 总计） | ~738 |
 | C# 文件（排除 3rdParty） | ~390 |
-| Lua 脚本 | 280 |
+| Lua 脚本 | 283 |
 | Prefab 预制体 | ~406 |
 | Unity 场景 | 21 |
 | Shader / ShaderGraph | ~45 |
