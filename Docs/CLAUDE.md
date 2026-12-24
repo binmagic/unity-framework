@@ -1,0 +1,31 @@
+# Docs/
+
+> L2 | 父级: [../Assets/CLAUDE.md](../Assets/CLAUDE.md)
+
+设计文档目录。存放功能设计与技术实现文档，不含代码。
+
+文档采用**功能设计 / 技术实现成对**的组织方式：功能设计锁「做什么、交互如何、验收标准」，技术实现锁「现有代码约束、架构决策、数据模型、流水线、测试」。两者冲突时，功能范围以功能设计为准，实现方式以技术实现为准。这个分工让需求讨论与实现讨论不互相污染——改交互只动前者，换实现只动后者。
+
+## 成员清单
+
+cowart-recognize-ui-functional-design.md: 识图生成 UI 组件功能设计（Cowart 版，Web / tldraw 画布 + Harness Agent）。选中画布截图 → 视觉 LLM → 43 种封闭 stencil 白名单映射 → 原子落盘成可编辑线框。本工程的移植来源，非本工程实现。
+
+cowart-recognize-ui-technical-design.md: 上者的技术实现文档。核心价值在流水线定义、噪声过滤阈值（面积 0.001 / 短边 8px / 上限 80）、错误码语义划分（`MalformedResponse` 与 `RecognitionEmpty` 不可混用）——这三组约束被 Unity 版原样继承。
+
+unity-recognize-ui-functional-design.md: 识图标注功能设计。识别后不落盘 prefab/Lua。左栏原图绿框可点选、可拖动/缩放，右栏树拖拽改父子级。一次标注存成 Assets 下的 .uirecognize 项目文件，双击恢复原图、框、层级和选中项。
+
+unity-recognize-ui-technical-design.md: 上者的技术设计。当前流程见 §13（包含关系建树、框的绘制矩形、拖拽改 parentId）。§1–§12 的生成 prefab/Lua 方案已废止，窗口不再调用。
+
+unity-style-reference-generate-functional-design.md: 风格参考生图功能设计。识图窗口「模型」后增加「参考图」，弹出窗口带布局原图、一张风格参考图和当前树快照，生成组件布局不变、风格跟随参考图的新 UI 图。生成图可另存，「写回识别界面」则存成同目录新 png 并换到识图窗口，同时清空框。不替代 Tools/UI/生图。
+
+unity-style-reference-generate-technical-design.md: 上者的技术实现。新窗口自持请求，打 OpenAI `/v1/images/edits`（两张 png + 提示词），不走 `EditorHttpPump`（全局单请求，关窗会掐掉别人）也不走 `IVisionProvider`。节点框是 0–1 归一化，进清单前换算成像素。Endpoint、Model、ApiKey 取生图配置；Protocol 只作闸，不换实现，非 OpenAI 拒绝发送。
+
+unity-slice-ui-assets-functional-design.md: 切 UI 组件图片资源的功能设计。识图窗口增加「切图」，先按框切出组件，再逐张重绘成去掉边缘杂物和残留投影的资源。按组件会不会被拉伸决定九宫格或整图；阴影单独识别、单独切、单独重绘，宿主框裁剪时收紧。文字不提取。不改原图，不改 .uirecognize，不生成 prefab。只写设计，不写代码。
+
+unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` 加进 catalog 即进识别提示词。分组、收紧、文件名是纯函数，不改 `RecognizeNode`；`RecognizeTree.Contains` 是私有的，宿主关系改走 `parentId`。原图不可读，切图侧自己读源文件。重绘复用 `/v1/images/edits` 但只发一张切图，自有泵逐张排队，失败回退到切图原样。Sprite 与 RawImage 的导入设置分开写。
+
+STG/: 空目录（仅含 `.DS_Store`），用途待定。
+
+法则: 成员完整·一行一文件·父级链接·技术词前置
+
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

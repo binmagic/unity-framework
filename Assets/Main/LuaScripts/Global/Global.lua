@@ -1,4 +1,11 @@
 --[[
+-- [INPUT]: 依赖 Framework 的 BaseClass/Singleton/Logger/UI 全家桶、Common 的 SFS/工具库、Util 业务工具，以及本模块内 App/Config/EnumType 等
+-- [OUTPUT]: 不返回值；副作用是把 App/Setting/Config/DataCenter/LuaEntry/UIManager/MsgDefines 等数十个模块注入全局命名空间
+-- [POS]: Global 模块的唯一加载入口，严格按依赖顺序 require；GameMain 启动时最先执行，决定"哪些模块是全局的"
+-- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
+--]]
+
+--[[
 -- added by wsh @ 2017-11-30
 -- 1、加载全局模块，所有全局性的东西都在这里加载，好集中管理
 -- 2、模块定义时一律用local再return，模块是否是全局模块由本脚本决定，在本脚本加载的一律为全局模块
@@ -52,6 +59,10 @@ RenderSetting =require "Framework.Render.RenderSetting"
 -- LUA全局数据
 LuaEntry = require "DataCenter.Global.LuaEntry"
 AppStartupLoading = require "Loading.AppStartupLoading"
+
+-- 配置表访问层（提供 GetTableData / GetTableNumber / visitTable 等全局函数）
+-- 必须在 LuaEntry 之后、CommonUtil/SoundUtil 之前加载：它依赖 LuaEntry，而后两者依赖它
+LocalController = require "Common.LocalController"
 
 -- util 类
 CommonUtil = require "Util.CommonUtil"
@@ -116,6 +127,16 @@ UIConfig = require "UI.Config.UIConfig"
 UILayer = require "Framework.UI.UILayer"
 UIWindow = require "Framework.UI.UIWindow"
 UIManager = require "Framework.UI.UIManager"
+
+-- 打开窗体是否使用动画（barrel Global.lua:142 有，本项目裁剪时漏了）
+-- 这几个常量必须是 table：UIManager:OpenWindow(name, opts, userData...) 靠
+-- `type(arg1) == "table"` 区分 opts 和 userData。传 nil 会让后面的真实参数
+-- 被当成 opts 之后的可变参整体打包，GetUserData() 取到 nil ——
+-- 表现为「窗口开了但不知道显示哪条数据」（详情面板底部按钮全部不显示）。
+OpenWinAnimTrue = table.const_table({anim = true})
+OpenWinAnimFalse = table.const_table({anim = false})
+OpenWinAnimTrueWithMainHide = table.const_table({anim = true, UIMainAnim = UIMainAnimType.AllHide})
+OpenWinAnimFalseWithMainHide = table.const_table({anim = false, UIMainAnim = UIMainAnimType.AllHide})
 
 -- update & time
 Timer = require "Framework.Updater.Timer"

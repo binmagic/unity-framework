@@ -1,0 +1,281 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8dcc4fa32a5344698bf23a1e63520ae9, type: 3}
+  m_Name: UIRecognizeCatalog
+  m_EditorClassIdentifier: 
+  entries:
+  - typeId: ui-button
+    displayNameZh: "\u6309\u94AE"
+    defaultSize: {x: 200, y: 64}
+    canEditText: 1
+    defaultText: "\u6309\u94AE"
+    luaComponent: UIButton
+    textChildPath: Text
+    components: 0400000001000000
+    textChildComponents: 03000000
+    isContainer: 0
+    aliases:
+    - button
+    - btn
+    - "\u6309\u94AE"
+    - "\u4E3B\u6309\u94AE"
+  - typeId: ui-input
+    displayNameZh: "\u8F93\u5165\u6846"
+    defaultSize: {x: 400, y: 64}
+    canEditText: 1
+    defaultText: "\u8BF7\u8F93\u5165"
+    luaComponent: UITMPInput
+    textChildPath: 
+    components: 0700000001000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - input
+    - textfield
+    - "\u8F93\u5165\u6846"
+    - "\u6587\u672C\u6846"
+  - typeId: ui-textarea
+    displayNameZh: "\u591A\u884C\u8F93\u5165"
+    defaultSize: {x: 400, y: 160}
+    canEditText: 1
+    defaultText: "\u8BF7\u8F93\u5165"
+    luaComponent: UITMPInput
+    textChildPath: 
+    components: 0700000001000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - textarea
+    - "\u591A\u884C\u8F93\u5165"
+  - typeId: ui-search
+    displayNameZh: "\u641C\u7D22\u6846"
+    defaultSize: {x: 400, y: 56}
+    canEditText: 1
+    defaultText: "\u641C\u7D22"
+    luaComponent: UITMPInput
+    textChildPath: 
+    components: 0700000001000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - search
+    - searchbar
+    - "\u641C\u7D22\u6846"
+  - typeId: ui-toggle
+    displayNameZh: "\u5F00\u5173"
+    defaultSize: {x: 64, y: 64}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIToggle
+    textChildPath: 
+    components: 0500000001000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - toggle
+    - switch
+    - checkbox
+    - "\u5F00\u5173"
+    - "\u590D\u9009\u6846"
+  - typeId: ui-dropdown
+    displayNameZh: "\u4E0B\u62C9\u6846"
+    defaultSize: {x: 300, y: 56}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UITMPDropdown
+    textChildPath: 
+    components: 0600000001000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - dropdown
+    - select
+    - "\u4E0B\u62C9"
+    - "\u9009\u62E9\u5668"
+  - typeId: ui-text
+    displayNameZh: "\u6587\u672C"
+    defaultSize: {x: 200, y: 40}
+    canEditText: 1
+    defaultText: "\u6587\u672C"
+    luaComponent: UINewTMPText
+    textChildPath: 
+    components: 03000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - text
+    - label
+    - "\u6587\u672C"
+    - "\u6587\u5B57"
+  - typeId: ui-title
+    displayNameZh: "\u6807\u9898"
+    defaultSize: {x: 400, y: 64}
+    canEditText: 1
+    defaultText: "\u6807\u9898"
+    luaComponent: UINewTMPText
+    textChildPath: 
+    components: 03000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - title
+    - heading
+    - "\u6807\u9898"
+  - typeId: ui-image
+    displayNameZh: "\u56FE\u7247"
+    defaultSize: {x: 200, y: 200}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - image
+    - img
+    - picture
+    - "\u56FE\u7247"
+  - typeId: ui-icon
+    displayNameZh: "\u56FE\u6807"
+    defaultSize: {x: 64, y: 64}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - icon
+    - "\u56FE\u6807"
+  - typeId: ui-avatar
+    displayNameZh: "\u5934\u50CF"
+    defaultSize: {x: 96, y: 96}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - avatar
+    - head
+    - "\u5934\u50CF"
+  - typeId: ui-badge
+    displayNameZh: "\u89D2\u6807"
+    defaultSize: {x: 40, y: 40}
+    canEditText: 1
+    defaultText: 1
+    luaComponent: UIImage
+    textChildPath: Text
+    components: 01000000
+    textChildComponents: 03000000
+    isContainer: 0
+    aliases:
+    - badge
+    - "\u89D2\u6807"
+    - "\u7EA2\u70B9"
+  - typeId: ui-panel
+    displayNameZh: "\u9762\u677F"
+    defaultSize: {x: 400, y: 300}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 1
+    aliases:
+    - panel
+    - card
+    - container
+    - "\u9762\u677F"
+    - "\u5361\u7247"
+  - typeId: ui-navbar
+    displayNameZh: "\u9876\u90E8\u5BFC\u822A"
+    defaultSize: {x: 750, y: 96}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - navbar
+    - nav
+    - header
+    - "\u9876\u680F"
+    - "\u5BFC\u822A\u680F"
+  - typeId: ui-tabbar
+    displayNameZh: "\u5E95\u90E8\u6807\u7B7E\u680F"
+    defaultSize: {x: 750, y: 120}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - tabbar
+    - bottomnav
+    - "\u6807\u7B7E\u680F"
+    - "\u5E95\u680F"
+  - typeId: ui-tabs
+    displayNameZh: "\u9875\u7B7E"
+    defaultSize: {x: 400, y: 72}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - tabs
+    - tab
+    - "\u9875\u7B7E"
+    - "\u9009\u9879\u5361"
+  - typeId: ui-divider
+    displayNameZh: "\u5206\u5272\u7EBF"
+    defaultSize: {x: 750, y: 8}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - divider
+    - separator
+    - line
+    - "\u5206\u5272\u7EBF"
+  - typeId: ui-list-item
+    displayNameZh: "\u5217\u8868\u9879"
+    defaultSize: {x: 400, y: 120}
+    canEditText: 0
+    defaultText: 
+    luaComponent: UIImage
+    textChildPath: 
+    components: 01000000
+    textChildComponents: 
+    isContainer: 0
+    aliases:
+    - listitem
+    - cell
+    - row
+    - "\u5217\u8868\u9879"
+    - "\u6761\u76EE"

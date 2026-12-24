@@ -1,3 +1,9 @@
+--[[
+-- [INPUT]: 依赖 UI.Config.UIWindowNames 的窗口名常量
+-- [OUTPUT]: 不返回值；向全局命名空间注入 UIConfig/UIAssets/VFXAssets/SoundAssets 等资源表与 ProxyList/LoginErrorMessage 等枚举
+-- [POS]: Global 模块的全局资源与枚举总表，是全项目 prefab/特效/音效/错误码的唯一登记处；由 Global.lua 在依赖链末段 require
+-- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
+--]]
 
 --[[
 -- 枚举类
@@ -1224,6 +1230,11 @@ SoundAssets =
 --    SeasonLack = 5,--赛季lack
 --    SeasonWorldCost = 6,--赛季外城点击资源
 --}
+
+-- UI 相机 Z 轴偏移。barrel 定义在 Global/ConstDefine.lua:669，本框架裁剪时没有那个文件。
+-- UIBaseComponent.lua:286 的 GameObjectInstantiateAsync 回调里会读它，
+-- 缺失会让该回调在调用用户回调之前抛异常 —— 表现为「异步实例化的对象永远建不出来、且无报错」。
+UICameraOffsetZ = -10
 
 -- datatable 表名
 TableName =
