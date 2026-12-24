@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen 的 P2 纯逻辑模块
--- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands 的关键行为与 H5 对齐，失败时以非零退出
+-- [OUTPUT]: 无产物；断言 Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions 的关键行为与 H5 对齐，失败时以非零退出
 -- [POS]: P2 模拟层回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 --]]
@@ -51,6 +51,8 @@ local PangMenSettlement = require "Game.PangMen.Simulation.PangMenSettlement"
 local PangMenReadyRoom = require "Game.PangMen.Simulation.PangMenReadyRoom"
 local PangMenMap = require "Game.PangMen.Simulation.PangMenMap"
 local PangMenCommands = require "Game.PangMen.Simulation.PangMenCommands"
+local PangMenRoom = require "Game.PangMen.Simulation.PangMenRoom"
+local PangMenBuildingFunctions = require "Game.PangMen.Simulation.PangMenBuildingFunctions"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -645,6 +647,123 @@ local steerDiagonal = PangMenCommands.normalizeCommand({ type = 'steer', dx = 0.
 near(steerDiagonal.dx, 0.5, 1e-12, 'command steer diagonal dx')
 near(steerDiagonal.dy, 0.5, 1e-12, 'command steer diagonal dy')
 eq(PangMenCommands.normalizeCommand({ type = 'MOVE', x = 1, y = 2 }), nil, 'command type case sensitive')
+
+-- ---- 房间与建筑功能 ----
+local roomMap = PangMenMap.New(cfg, cfg:levelDef(40001))
+local roomTpl = roomMap.rooms[1]
+local roomFired = {}
+local roomUid = 100
+local roomBattle = {
+    cfg = cfg,
+    map = roomMap,
+    time = 0,
+    initialLingZha = 100,
+    rng = { chance = function() return true end },
+}
+function roomBattle:shopOwned() return 10 end
+function roomBattle:nextUid() roomUid = roomUid + 1; return roomUid end
+function roomBattle:talismanReach() return true end
+function roomBattle:floatText() end
+function roomBattle:monstersInRange() return { { x = 7, y = 4 }, { x = 8, y = 4 } } end
+function roomBattle:fire(b, target, atk)
+    roomFired[#roomFired + 1] = { defId = b.def.id, x = target.x, y = target.y, atk = atk }
+end
+local room = PangMenRoom.New(roomBattle, roomTpl)
+eq(room.id, 101, 'room id')
+eq(room.core.def.id, 10001, 'room core building id')
+eq(#room.buildings, 1, 'room initial building count')
+eq(#room.doors, 0, 'room initial door count')
+eq(#room:freeSlots(), 11, 'room initial free slots')
+check(room:buildingAt(3, 4) == room.core, 'room buildingAt core')
+local function roomHasEntry(id)
+    for _, e in ipairs(room:buildEntries()) do
+        if e.def.id == id then return true end
+    end
+    return false
+end
+check(roomHasEntry(12001), 'room build entry 12001')
+check(roomHasEntry(16001), 'room build entry shop 16001')
+check(not roomHasEntry(10001), 'room build entry excludes core')
+check(not roomHasEntry(11001), 'room build entry excludes door')
+eq(room:occupy({ isHuman = true }), true, 'room occupy')
+eq(room.ling, 100, 'room occupy initial ling')
+eq(#room.doors, 1, 'room occupy door count')
+eq(room.doors[1].building.def.id, 11001, 'room door def id')
+eq(room.doors[1].maxHp, 35, 'room door max hp')
+check(room:buildingAt(7, 4) == room.doors[1].building, 'room buildingAt door')
+local roomLack = room:build(12001, roomTpl.slots[1])
+eq({ roomLack.ok, roomLack.reason }, { false, '资源不足' }, 'room build resource lack')
+room.ling = 100000
+room.shen = 100000
+local roomBuild1 = room:build(12001, roomTpl.slots[1])
+eq(roomBuild1.ok, true, 'room build 12001 ok')
+eq(roomBuild1.building.def.id, 12001, 'room build 12001 def')
+eq({ room.ling, room.shen }, { 99800, 100000 }, 'room build 12001 cost')
+local roomBuildDup = room:build(12001, roomTpl.slots[1])
+eq({ roomBuildDup.ok, roomBuildDup.reason }, { false, '该格已有建筑' }, 'room build duplicate slot')
+for _, spec in ipairs({
+    { 14001, 2 }, { 20001, 3 }, { 21001, 4 }, { 22001, 5 },
+    { 13001, 6 }, { 16001, 7 }, { 19001, 8 },
+}) do
+    local r = room:build(spec[1], roomTpl.slots[spec[2]])
+    eq(r.ok, true, 'room build ' .. spec[1])
+end
+eq(#room.buildings, 9, 'room built count')
+eq(room.aura.attackDecel, 15, 'room aura attackDecel')
+eq(room.aura.rangePct, 15, 'room aura rangePct')
+eq(#room.aura.speedCells, 1, 'room aura speedCells count')
+eq(room.aura.speedCells[1].x, 4, 'room aura speed cell x')
+eq(room.repair.pct, 2, 'room repair pct')
+near(room:speedMulAt({ x = 4, y = 4 }), 1.2, 1e-12, 'room speedMul inside')
+near(room:speedMulAt({ x = 6, y = 6 }), 1, 1e-12, 'room speedMul outside')
+eq(room:repairSkill().ready, true, 'room repair ready initially')
+eq(room:useRepair().ok, true, 'room use repair')
+eq(room:repairSkill().ready, false, 'room repair cooldown')
+eq(room:repairSkill().active, true, 'room repair active')
+local repairSecond = room:useRepair()
+eq({ repairSecond.ok, repairSecond.reason }, { false, '冷却中 20 秒' }, 'room repair cooldown message')
+room.doors[1].hp = 20
+roomBattle.time = 1
+room:tick(1)
+near(room.doors[1].hp, 20.7, 1e-12, 'room tick repair heals door')
+eq({ room.ling, room.shen }, { 99793, 96286.5 }, 'room tick income')
+eq(#roomFired, 1, 'room tick fire count')
+eq(roomFired[1], { defId = 13001, x = 7, y = 4, atk = 4 }, 'room tick fire target')
+local b16001 = room:buildingAt(6, 4)
+local stunSecs = {}
+local stunMonster = {
+    stun = function(_, sec) stunSecs[#stunSecs + 1] = sec end,
+}
+eq(b16001.fn.onEvent(roomBattle, b16001, b16001.params, {
+    type = 'monsterSkillCast',
+    monster = stunMonster,
+}), true, 'room stun talisman event')
+eq(stunSecs, { 2 }, 'room stun talisman duration')
+local b19001 = room:buildingAt(3, 5)
+local damageAmount = 0
+local damageBattle = nil
+local damageMonster = {
+    dead = false,
+    hp = 10,
+    maxHp = 100,
+    damage = function(_, amount, btl) damageAmount = amount; damageBattle = btl end,
+}
+local directEvent = { type = 'monsterHpChanged', monster = damageMonster }
+eq(b19001.fn.onEvent(roomBattle, b19001, b19001.params, directEvent), true, 'room direct damage event')
+near(damageAmount, 5, 1e-12, 'room direct damage amount')
+check(damageBattle == roomBattle, 'room direct damage battle ref')
+eq(b19001.data.fired, true, 'room direct damage fired flag')
+eq(b19001.fn.onEvent(roomBattle, b19001, b19001.params, directEvent), false, 'room direct damage no recursion')
+near(PangMenBuildingFunctions.cellDist({ x = 3, y = 4 }, { x = 5, y = 5 }), 1.58113883008419, 1e-12, 'room cellDist')
+check(PangMenBuildingFunctions.getFunction('HuiFuLingLi') ~= nil, 'room getFunction known')
+eq(PangMenBuildingFunctions.getFunction('Nope'), nil, 'room getFunction unknown')
+room:coreAttacked()
+roomBattle.time = 2
+local lingBeforeDead = room.ling
+room:tick(1)
+eq(room.alive, false, 'room core attacked alive false')
+eq(room.ling, lingBeforeDead, 'room dead tick no income')
+eq(#roomFired, 1, 'room dead tick no fire')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P2 tests failed') end

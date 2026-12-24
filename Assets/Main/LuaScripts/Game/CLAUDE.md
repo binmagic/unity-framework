@@ -1,7 +1,7 @@
 # Game/
 > L2 | 父级: ../../../CLAUDE.md
 
-游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含 `LianLian/` 预留脚手架与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom/Map/Commands 等 P2 纯逻辑，后续模拟层按迁移方案继续。
+游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含 `LianLian/` 预留脚手架与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions 等 P2 纯逻辑，后续模拟层按迁移方案继续。
 
 ## LianLian 规划
 将在 `Game/LianLian/` 下落地连连看业务模块：
@@ -14,7 +14,7 @@
 - 配置表由 `Tools/PangMenConfig` 从 15 张 xlsx 生成到 `Assets/Main/DataTable/Lua/LuaDatatable/PangMen_*.lua`，表名注册在 `Global/EnumType.lua` 的 `TableName`。
 - `Game/PangMen/Config/`：运行时配置访问层，入口 `PangMenConfig` 单例；通过 `LocalController` 懒加载 `PangMen_*` 表，再按 H5 `core/config.js` 的语义做索引/派生/解析/校验。
 - `Game/PangMen/DataCenter/`：纯数据与算法模块，已落 `PangMenShape`、`PangMenProfile`（存档 v7/迁移/经济/职业/坊市/挂机/结算）、`PangMenStorageBag`（占格/移动/合成/售卖/升级）、`PangMenEmitter`、`PangMenRng`、`PangMenMarketRoll`；后续 `Market` 管理器、图鉴/剧情引导按迁移方案落在这里。
-- `Game/PangMen/Simulation/`：战斗与准备纯逻辑，已落 `PangMenSettlement`（掉落三段清单/胜负结算桥）、`PangMenReadyRoom`（机器人准备顺序/窗口/开局锁）、`PangMenMap`（关卡地图/洞府摆放/寻路）、`PangMenCommands`（输入指令校验/规范化）；后续建筑功能表/房间、战斗/AI/怪物。
+- `Game/PangMen/Simulation/`：战斗与准备纯逻辑，已落 `PangMenSettlement`（掉落三段清单/胜负结算桥）、`PangMenReadyRoom`（机器人准备顺序/窗口/开局锁）、`PangMenMap`（关卡地图/洞府摆放/寻路）、`PangMenCommands`（输入指令校验/规范化）、`PangMenRoom`（洞府房间/建造/光环/修门）、`PangMenBuildingFunctions`（建筑功能注册表）；后续战斗/AI/怪物。
 - UI 不放这里：旁门 UI 后续走顶层 `UI/`，前缀 `UI.PangMen.`。
 - 迁移方案与阶段进度见 `Docs/pangmen-xianlu-unity-douyin-migration-plan.md`。
 
@@ -33,6 +33,8 @@
 - `PangMen/Simulation/PangMenReadyRoom.lua`：准备房间，按关卡座位数布座、机器人准备时序与真人准备后的窗口压缩、全员就绪开局锁。
 - `PangMen/Simulation/PangMenMap.lua`：关卡地图，按洞府 `gridArray` 盖墙/内部/蒲团/门，提供房间/格子查询、BFS 寻路、出生点附近地面格与校验告警。
 - `PangMen/Simulation/PangMenCommands.lua`：模拟层输入指令校验/规范化，覆盖 move/steer/build/upgrade/repair。
+- `PangMen/Simulation/PangMenRoom.lua`：洞府房间，入住、门/蒲团、建造升级、资源收支、光环与修门技能、建筑 tick。
+- `PangMen/Simulation/PangMenBuildingFunctions.lua`：建筑功能注册表（产资源/门血量/炮塔/修复/减速/射程/攻速/符箓事件）与 `cellDist`。
 - `LianLian/`：暂无 .lua 文件，保留规划。
 
 [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md

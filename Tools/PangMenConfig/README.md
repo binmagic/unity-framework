@@ -6,7 +6,7 @@
 - `build-config.mjs`：校验并生成 Lua 表
 - `xlsx-io.mjs`：xlsx 读写与结构校验
 - `test-config.lua`：用 fengari（Lua 5.3）加载生成表与 `PangMenConfig`，覆盖配置数量、派生数据、解析函数和形状算法
-- `test-p2.lua`：用 fengari 回归 P2 纯逻辑层（Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands），259 项断言；含存档 v7 迁移、储物袋整理/合成/售卖/升级、结算掉落三段清单、准备房间时序、地图生成/寻路与输入指令规范化，并与 H5 oracle 对齐
+- `test-p2.lua`：用 fengari 回归 P2 纯逻辑层（Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions），317 项断言；含存档 v7 迁移、储物袋整理/合成/售卖/升级、结算掉落三段清单、准备房间时序、地图生成/寻路、输入指令规范化、洞府建造/光环/修门/建筑功能，并与 H5 oracle 对齐
 - 生成产物：`Assets/Main/DataTable/Lua/LuaDatatable/PangMen_*.lua`
 
 ## 使用
