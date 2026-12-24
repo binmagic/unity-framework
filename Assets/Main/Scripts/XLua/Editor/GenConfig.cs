@@ -691,7 +691,8 @@ public static class GenConfig
 	    //typeof(LWBattleRVOAgent),
 		
 	    //typeof(BuildFenceDoor),
-	    
+
+	    // 麻将玩法核心类型（XLua 反射/AOT 保底，供 Lua MVC 层桥接调用）
     };
 
     

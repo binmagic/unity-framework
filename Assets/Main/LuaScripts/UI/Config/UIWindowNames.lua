@@ -5,6 +5,16 @@
 
 ---@class UIWindowNames
 UIWindowNames = {
+    -- 麻将消除（阶段4接入）
+    MahjongMain = "MahjongMain",
+    MahjongPlay = "MahjongPlay",
+    MahjongWin = "MahjongWin",
+    MahjongLose = "MahjongLose",
+    MahjongSettings = "MahjongSettings",
+    MahjongAchievements = "MahjongAchievements",
+    MahjongProfile = "MahjongProfile",
+    MahjongTheme = "MahjongTheme",
+
     -- 连连看游戏
     LianLianMain = "LianLianMain",
     LianLianPlay = "LianLianPlay",

@@ -429,14 +429,24 @@ end
 -----------------------------------------------------------
 EnterGameState = BaseClass("EnterGameState", BaseState)
 
+-- 阶段5入口开关：true=麻将样板验证入口，false=恢复原连连看入口
+-- 验证完成后改回 false 即可恢复原流程，无需改动其他代码
+local MAHJONG_ENTRY_ENABLED = true
+
 function EnterGameState:OnEnter(args)
     Logger.Log("[Loading] EnterGameState:OnEnter")
 
-    -- 初始化连连看游戏管理器并打开主界面
-    local LianLianManager = require "Game.LianLian.DataCenter.LianLianManager"
-    LianLianManager:GetInstance()
-    UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianMain)
-    UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianDebug)
+    if MAHJONG_ENTRY_ENABLED then
+        -- 麻将入口：只打开 MahjongPlay 窗口，棋盘与 HUD 由窗口 View 代码动态创建
+        local MahjongSceneLoader = require "Loading.Mahjong.MahjongSceneLoader"
+        MahjongSceneLoader.Load()
+    else
+        -- 原连连看入口
+        local LianLianManager = require "Game.LianLian.DataCenter.LianLianManager"
+        LianLianManager:GetInstance()
+        UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianMain)
+        UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianDebug)
+    end
 
     -- 关闭加载流程
     self._loading:Shutdown()

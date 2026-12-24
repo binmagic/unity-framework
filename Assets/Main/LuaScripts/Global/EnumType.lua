@@ -547,6 +547,12 @@ SkinType = {
 
 UIAssets =
 {
+    -- 麻将消除（阶段4接入时按需实例化）
+    MahjongTile = "Assets/_Art_Mahjong/Prefabs/MahjongTile2x2.prefab",           -- 麻将牌
+    MahjongGridCell = "Assets/_Art_Mahjong/Prefabs/GridCell.prefab",             -- 棋盘格
+    MahjongScoreFlyer = "Assets/_Art_Mahjong/Prefabs/MatchScoreFlyer.prefab",    -- 得分飘字
+    MahjongHintTile = "Assets/_Art_Mahjong/Prefabs/Animations/HintTile/HintTile.prefab",       -- 提示高亮牌
+    MahjongSelectedTile = "Assets/_Art_Mahjong/Prefabs/Animations/SelectedTile/SelectedTile.prefab", -- 选中牌
 }
 
 VFXAssets =
@@ -1188,6 +1194,19 @@ SoundAssets =
     UI_MonopolyActivityHeroFoot = "sounds_character_footsteps2",
 
     Effect_LevelClick = "barrel_new/effect_levelclick",
+
+    -- 麻将消除（阶段4接入时音效需转ogg并放入 Assets/Main/Sound/Effect/mahjong/）
+    Mahjong_SelectTile = "mahjong/110618_SelectTile",       -- 选牌
+    Mahjong_JoinTiles = "mahjong/774962_JoinTiles",         -- 配对消除
+    Mahjong_LoopMelody = "mahjong/565196_LoopMelody",       -- 循环背景旋律
+    Mahjong_GetStar = "mahjong/Get Star",                   -- 获得星星
+    Mahjong_Great = "mahjong/Good Great Excellent",         -- 连击称赞
+    Mahjong_LevelFail = "mahjong/LevelFail",                -- 关卡失败
+    Mahjong_LoosePopup = "mahjong/Loose popup",             -- 失败弹窗
+    Mahjong_PopUpClick = "mahjong/Pop Up Click",            -- 弹窗点击
+    Mahjong_PopUpOpen = "mahjong/Pop Up Open",              -- 弹窗打开
+    Mahjong_Win = "mahjong/win",                            -- 关卡胜利
+    Mahjong_Buy = "Buy",                                    -- 购买
 }
 
 --HideCountryFlag =

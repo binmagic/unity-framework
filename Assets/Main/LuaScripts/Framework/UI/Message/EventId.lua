@@ -2907,6 +2907,24 @@ local EventId = {
 	OnGetCrossWonderUserScoreRanklist = 240100, -- 跨服王座积分排行刷新
 	AllianceVerticalInviteInfoUpdate = 240110, --联盟邀请领奖功能数据刷新
 	HospitalSmallPeopleUpdate = 240120, --医院上阵的小人刷新
+	-- 麻将消除玩法（250100 号段）
+	MahjongNextLevel = 250100, -- 麻将玩法
+	MahjongBackToMap = 250101, -- 麻将玩法
+	MahjongThemeChanged = 250102, -- 麻将玩法
+	MahjongShuffle = 250103, -- 麻将玩法
+	MahjongRestartLevel = 250104, -- 麻将玩法
+	MahjongEditName = 250105, -- 麻将玩法
+	MahjongSaveProfile = 250106, -- 麻将玩法
+	MahjongOpenAbout = 250107, -- 麻将玩法
+	MahjongToggleMusic = 250108, -- 麻将玩法
+	MahjongToggleSound = 250109, -- 麻将玩法
+	MahjongUseHint = 250110, -- 麻将玩法
+	MahjongUseShuffle = 250111, -- 麻将玩法
+	MahjongPossibleMatches = 250112, -- 麻将玩法-全Lua
+	MahjongNoMatches = 250113, -- 麻将玩法-全Lua
+	MahjongWin = 250114, -- 麻将玩法-全Lua
+	MahjongHudRefresh = 250115, -- 麻将玩法-全Lua HUD 刷新
+
 }
 
 return ConstClass("EventId", EventId)

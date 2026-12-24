@@ -24,7 +24,7 @@ MonoBehaviour:
     path: Assets/_Art_LianLian/Item
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   - comment: 
@@ -35,7 +35,7 @@ MonoBehaviour:
     path: Assets/_Art_LianLian/Audio
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   - comment: 
@@ -46,7 +46,7 @@ MonoBehaviour:
     path: Assets/_Art_LianLian/Direction
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   - comment: 
@@ -57,7 +57,7 @@ MonoBehaviour:
     path: Assets/_Art_LianLian/Skin
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   - comment: 
@@ -68,7 +68,7 @@ MonoBehaviour:
     path: Assets/_Art_LianLian/ItemSprites
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   - comment: 
@@ -79,7 +79,7 @@ MonoBehaviour:
     path: Assets/_Art_LianLian/Line
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   readOnly: 1

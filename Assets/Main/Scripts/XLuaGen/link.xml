@@ -96,6 +96,7 @@
 		<type fullname="DCPlayer" preserve="all"/>
 		<type fullname="NewMarchType" preserve="all"/>
 		<type fullname="LuaBuildData" preserve="all"/>
+		<type fullname="Vibrator" preserve="all"/>
 		<type fullname="UIGoodsFly" preserve="all"/>
 		<type fullname="LuaStringLookupTable" preserve="all"/>
 		<type fullname="UnityExtension_Common" preserve="all"/>
@@ -121,7 +122,7 @@
 		<type fullname="VEngine.Asset" preserve="all"/>
 		<type fullname="ColliderEventHandler" preserve="all"/>
 		<type fullname="CameraAniHandler" preserve="all"/>
-		<type fullname="GameKit.Base.NetProxy" preserve="all"/>
+		<type fullname="GameKit.Base.WebSocketNetProxy" preserve="all"/>
 		<type fullname="ProfilerGraph" preserve="all"/>
 		<type fullname="FileUtils" preserve="all"/>
 		<type fullname="BypassCertificate" preserve="all"/>
@@ -233,6 +234,7 @@
 		<type fullname="DCPlayer" preserve="all"/>
 		<type fullname="NewMarchType" preserve="all"/>
 		<type fullname="LuaBuildData" preserve="all"/>
+		<type fullname="Vibrator" preserve="all"/>
 		<type fullname="UIGoodsFly" preserve="all"/>
 		<type fullname="LuaStringLookupTable" preserve="all"/>
 		<type fullname="UnityExtension_Common" preserve="all"/>
@@ -253,7 +255,7 @@
 		<type fullname="VEngine.Asset" preserve="all"/>
 		<type fullname="ColliderEventHandler" preserve="all"/>
 		<type fullname="CameraAniHandler" preserve="all"/>
-		<type fullname="GameKit.Base.NetProxy" preserve="all"/>
+		<type fullname="GameKit.Base.WebSocketNetProxy" preserve="all"/>
 		<type fullname="ProfilerGraph" preserve="all"/>
 		<type fullname="FileUtils" preserve="all"/>
 		<type fullname="BypassCertificate" preserve="all"/>

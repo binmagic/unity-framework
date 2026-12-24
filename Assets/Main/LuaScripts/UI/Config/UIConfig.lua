@@ -4,6 +4,16 @@
 --]]
 
 local UIConfig = {
+	-- 麻将消除（阶段4接入）
+	[UIWindowNames.MahjongMain] = "UI.Mahjong.MahjongMain.Config",
+	[UIWindowNames.MahjongPlay] = "UI.Mahjong.MahjongPlay.Config",
+	[UIWindowNames.MahjongWin] = "UI.Mahjong.MahjongWin.Config",
+	[UIWindowNames.MahjongLose] = "UI.Mahjong.MahjongLose.Config",
+	[UIWindowNames.MahjongSettings] = "UI.Mahjong.MahjongSettings.Config",
+	[UIWindowNames.MahjongAchievements] = "UI.Mahjong.MahjongAchievements.Config",
+	[UIWindowNames.MahjongProfile] = "UI.Mahjong.MahjongProfile.Config",
+	[UIWindowNames.MahjongTheme] = "UI.Mahjong.MahjongTheme.Config",
+
 	-- 连连看游戏
 	[UIWindowNames.LianLianMain] = "UI.LianLian.LianLianMain.Config",
 	[UIWindowNames.LianLianPlay] = "UI.LianLian.LianLianPlay.Config",
