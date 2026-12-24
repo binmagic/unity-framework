@@ -24,6 +24,8 @@ unity-slice-ui-assets-functional-design.md: 切 UI 组件图片资源的功能�
 
 unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` 加进 catalog 即进识别提示词。分组、收紧、文件名是纯函数，不改 `RecognizeNode`；`RecognizeTree.Contains` 是私有的，宿主关系改走 `parentId`。原图不可读，切图侧自己读源文件。重绘复用 `/v1/images/edits` 但只发一张切图，自有泵逐张排队，失败回退到切图原样。Sprite 与 RawImage 的导入设置分开写。
 
+pangmen-xianlu-unity-douyin-migration-plan.md: 《旁门仙路》移植到当前 Unity 工程并上抖音小游戏的迁移方案。盘点源 H5/当前工程、裁掉已废弃规则、给出配置/资源/存档/平台/阶段计划/验收/风险；基线 v0.2.73，目标 Unity WebGL + TTSDK，本阶段仅方案不改代码。
+
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
 法则: 成员完整·一行一文件·父级链接·技术词前置
