@@ -116,6 +116,17 @@ atlas/
 Assets/_Art_Tmp
 Assets/_Art_Tmp.meta
 
+# --- LianLian (连连看) 相关内容 ---
+# 美术资源
+Assets/_Art_LianLian/
+Assets/_Art_LianLian.meta
+# Lua 业务代码
+Assets/Main/LuaScripts/Game/LianLian/
+Assets/Main/LuaScripts/Game/LianLian.meta
+# VEngine 资源分组配置
+Assets/Editor/VEngine/Data/Groups/GameRes/_Art_LianLian.asset
+Assets/Editor/VEngine/Data/Groups/GameRes/_Art_LianLian.asset.meta
+
 # --- vibe coding ---
 .workbuddy
 .workbuddy/*
