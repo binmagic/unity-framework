@@ -41,9 +41,14 @@ end
 local function formatNum(n)
     if n == nil then return 'nil' end
     if type(n) ~= 'number' or n ~= n then return tostring(n) end
-    if n == math.floor(n) and math.abs(n) < 1e15 then
-        return string.format('%.0f', n)
-    end
+    if n >= 1e8 then return string.format('%.2f', n / 1e8) .. '亿' end
+    if n >= 1e4 then return string.format('%.1f', n / 1e4) .. '万' end
+    return string.format('%.0f', math.floor(n))
+end
+
+local function numText(n)
+    if n == nil then return 'nil' end
+    if type(n) == 'number' and n == math.floor(n) then return string.format('%.0f', n) end
     return tostring(n)
 end
 
@@ -131,7 +136,7 @@ function PangMenMarket:limitTag(it)
     end
     if jsTruthy(row.limitTotal) and (toNumber(row.limitTotal) or 0) > 0 then
         local used = toNumber(self.profile.data.market.totals[it.kind .. ':' .. tostring(it.id)]) or 0
-        return { cls = 'limit', text = formatNum(used) .. '/' .. formatNum(row.limitTotal) }
+        return { cls = 'limit', text = numText(used) .. '/' .. numText(row.limitTotal) }
     end
     return nil
 end

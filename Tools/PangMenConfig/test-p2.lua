@@ -57,6 +57,8 @@ local PangMenBattle = require "Game.PangMen.Simulation.PangMenBattle"
 local PangMenMonster = require "Game.PangMen.Simulation.PangMenMonster"
 local PangMenAi = require "Game.PangMen.Simulation.PangMenAi"
 local PangMenMarket = require "Game.PangMen.DataCenter.PangMenMarket"
+local PangMenCodex = require "Game.PangMen.DataCenter.PangMenCodex"
+local PangMenIdle = require "Game.PangMen.Services.PangMenIdle"
 local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
 local PangMenGuide = require "Game.PangMen.Services.PangMenGuide"
 local cfg = PangMenConfig:GetInstance()
@@ -891,9 +893,13 @@ eq(marketProfile:shelfStockOf('灵材:0', 0), 99, 'market shelf stock lookup')
 eq(market:priceText({ row = { currencyType = 'ad' } }), '看广告', 'market price ad')
 eq(market:priceText({ row = { lingShiPrice = 0 } }), '免费', 'market price free')
 eq(market:priceText({ row = { lingShiPrice = 12 } }), '12 灵石', 'market price lingShi')
+eq(market:priceText({ row = { lingShiPrice = 12345 } }), '1.2万 灵石', 'market price wan')
+eq(market:priceText({ row = { lingShiPrice = 100000000 } }), '1.00亿 灵石', 'market price yi')
 eq(market:limitTag({ kind = 'material', id = 60001, row = {} }), nil, 'market limit none')
 local limitedItem = { kind = 'material', id = 60001, row = { limitTotal = 5 } }
 eq(market:limitTag(limitedItem), { cls = 'limit', text = '0/5' }, 'market limit total')
+eq(market:limitTag({ kind = 'material', id = 60002, row = { limitTotal = 12345 } }),
+    { cls = 'limit', text = '0/12345' }, 'market limit raw number')
 marketProfile.data.market.totals['material:60001'] = 5
 eq(market:limitTag(limitedItem), { cls = 'sold', text = '已达总限购' }, 'market limit reached')
 marketProfile.data.market.totals['material:60001'] = 0
@@ -910,6 +916,108 @@ eq(market:freeRefreshLeft(), 2, 'market free refresh used')
 marketProfile.data.market.freeUsed = 0
 eq({ market:nameOf('material', 60001), market:nameOf('shop', 16001), market:nameOf('shop', 999999) },
     { '灵土-灰', '眩晕符-白', '#999999' }, 'market names')
+
+-- ---- 图鉴数据源 ----
+local codexProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return 1000000 end,
+    todayStr = function() return '2026-12-24' end,
+})
+local codex = PangMenCodex.New(cfg, codexProfile)
+local codexTabs = codex:tabs()
+eq({ #codexTabs, codexTabs[1].key, codexTabs[1].name, codexTabs[2].key, codexTabs[3].key },
+    { 3, 'monster', '怪物', 'job', 'treasure' }, 'codex tabs')
+local codexMonsters = codex:entriesOf()
+eq({ #codexMonsters, codexMonsters[1].name, codexMonsters[1].meta, codexMonsters[1].unlocked, codexMonsters[1].question },
+    { 11, '心魔·褪皮', '等级 1~10 · 尚未遇见', false, true }, 'codex monsters locked')
+codexProfile:seeMonster(codexMonsters[1].id, 1)
+codexMonsters = codex:entriesOf()
+eq({ codexMonsters[1].unlocked, codexMonsters[1].question, codexMonsters[1].meta },
+    { true, false, '等级 1~10 · 已收录' }, 'codex monsters seen')
+codex:setTab('job')
+eq(#codex:entriesOf(), 0, 'codex job flat empty')
+local codexGroups = codex:jobGroups()
+eq({ #codexGroups, codexGroups[1].name, #codexGroups[1].entries,
+    codexGroups[1].entries[1].name, codexGroups[1].entries[1].short, codexGroups[1].entries[1].meta,
+    codexGroups[1].entries[1].unlocked, codexGroups[1].entries[1].question },
+    { 2, '石佛道', 10, '石佛道 · 凡人', '凡人', '职业未解锁 · 需 100 灵石', false, true }, 'codex job groups locked')
+eq(codexGroups[1].entries[2].desc, '脸上，手背出现石质化', 'codex job part desc')
+codexProfile:chooseFirstJob('100001')
+codexGroups = codex:jobGroups()
+eq({ codexGroups[1].entries[1].unlocked, codexGroups[1].entries[1].question, codexGroups[1].entries[1].meta },
+    { true, false, '凡人 · 已显化' }, 'codex job mortal unlocked')
+eq({ codexGroups[1].entries[2].unlocked, codexGroups[1].entries[2].question, codexGroups[1].entries[2].meta },
+    { false, true, '皮境 · 需达到该境界后显化（当前 凡人）' }, 'codex job next realm locked')
+codex:setTab('treasure')
+local codexTreasures = codex:entriesOf()
+eq({ #codexTreasures, codexTreasures[1].name, codexTreasures[1].meta, codexTreasures[1].unlocked, codexTreasures[1].question },
+    { 9, '聚灵珠-灰', '100 灵石 · 未购入', false, true }, 'codex treasures locked')
+codexProfile:addToBag('treasure', codexTreasures[1].id, 1)
+codexTreasures = codex:entriesOf()
+eq({ codexTreasures[1].meta, codexTreasures[1].unlocked, codexTreasures[1].question },
+    { '100 灵石 · 已购入', true, false }, 'codex treasures owned')
+
+-- ---- 挂机数据源 ----
+local idleClock = { now = 1000000 }
+local idleProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return idleClock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+idleProfile:chooseFirstJob('100001')
+idleProfile:addLingShi(1000)
+local idle = PangMenIdle.New(cfg, idleProfile)
+eq(idle:presets(), { 15, 30, 60, 120 }, 'idle presets')
+eq(idle:defaultMinutes(), 30, 'idle default minutes')
+local idleRates = idle:rates()
+eq({ idleRates.lingPer5m, idleRates.daoPer5m }, { 1, 2 }, 'idle rates')
+eq(idle:affordablePeriods(), 1000, 'idle affordable')
+eq(idle:balanceText(), '现有灵石 1000 · 够挂 1000 轮（5000 分钟）', 'idle balance text')
+local idle15 = idle:preview(15)
+eq({ idle15.rounds, idle15.warn, idle15.text }, { 3, false, '预计消耗 3 灵石 · 获得 6 道行（3 轮）' }, 'idle preview 15')
+local idle30 = idle:preview(30)
+eq({ idle30.rounds, idle30.warn, idle30.text }, { 6, false, '预计消耗 6 灵石 · 获得 12 道行（6 轮）' }, 'idle preview 30')
+local idle150 = idle:preview(150)
+eq({ idle150.rounds, idle150.warn, idle150.text }, { 30, false, '预计消耗 30 灵石 · 获得 60 道行（30 轮）' }, 'idle preview cap')
+local idle155 = idle:preview(155)
+eq({ idle155.rounds, idle155.warn, idle155.text },
+    { 31, true, '道行将满：还差 60 点，最多 30 轮（150 分钟）' }, 'idle preview cap warn')
+idleProfile.data.daoXing = idleProfile:daoXingCap()
+eq(idle:preview(15).text, '道行已满（60/60），无法继续挂机', 'idle preview full')
+idleProfile.data.daoXing = 0
+local idlePoorProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return idleClock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+idlePoorProfile:chooseFirstJob('100001')
+idlePoorProfile:addLingShi(3)
+local idlePoor = PangMenIdle.New(cfg, idlePoorProfile)
+eq(idlePoor:affordablePeriods(), 3, 'idle poor affordable')
+local idlePoor30 = idlePoor:preview(30)
+eq({ idlePoor30.warn, idlePoor30.text },
+    { true, '灵石不足：6 轮需 6 灵石，最多只能挂 3 轮（15 分钟）' }, 'idle preview afford warn')
+local idleZeroProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
+    now = function() return idleClock.now end,
+    todayStr = function() return '2026-12-24' end,
+})
+idleZeroProfile:chooseFirstJob('100001')
+local idleZero = PangMenIdle.New(cfg, idleZeroProfile)
+eq(idleZero:preview(15).text, '灵石不足：3 轮需 3 灵石，暂时无法挂机', 'idle preview broke')
+eq(idlePoor:startUntilEmpty().minutes, 15, 'idle start untilEmpty')
+eq(idlePoor:cancel().ok, true, 'idle cancel')
+local idleStart = idle:startFixed(30)
+eq({ idleStart.ok, idleStart.periods, idleStart.minutes }, { true, 6, 30 }, 'idle start fixed')
+eq(idle:status().running, true, 'idle running')
+eq(idle:tickAutoStop(), nil, 'idle tick continues')
+idleClock.now = idleClock.now + 300000
+local idleClaim = idle:claim()
+eq({ idleClaim.ok, idleClaim.periods, idleClaim.lingSpent, idleClaim.daoGained },
+    { true, 1, 1, 2 }, 'idle claim')
+eq(idle:status().running, true, 'idle running after claim')
+idleProfile.data.daoXing = idleProfile:daoXingCap()
+eq(idle:tickAutoStop(), '道行已满，挂机已停止', 'idle auto stop full')
+eq(idle:status().running, false, 'idle stopped after full')
+eq(PangMenIdle.formatDuration(65), '1分5秒', 'idle format 65')
+eq(PangMenIdle.formatDuration(3600), '1时0分', 'idle format 3600')
+eq(PangMenIdle.formatDuration(0), '0秒', 'idle format 0')
 
 -- ---- 剧情 ----
 local plotProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {

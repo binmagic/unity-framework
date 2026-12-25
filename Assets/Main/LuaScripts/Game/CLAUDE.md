@@ -1,7 +1,7 @@
 # Game/
 > L2 | 父级: ../../../CLAUDE.md
 
-游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含 `LianLian/` 预留脚手架与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster、Market/Plot/Guide 等 P2 纯逻辑，后续按迁移方案继续。
+游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含 `LianLian/` 预留脚手架与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster、Market/Codex/Plot/Guide/Idle 等 P2 纯逻辑，后续按迁移方案继续。
 
 ## LianLian 规划
 将在 `Game/LianLian/` 下落地连连看业务模块：
@@ -13,8 +13,8 @@
 ## PangMen 迁移模块
 - 配置表由 `Tools/PangMenConfig` 从 15 张 xlsx 生成到 `Assets/Main/DataTable/Lua/LuaDatatable/PangMen_*.lua`，表名注册在 `Global/EnumType.lua` 的 `TableName`。
 - `Game/PangMen/Config/`：运行时配置访问层，入口 `PangMenConfig` 单例；通过 `LocalController` 懒加载 `PangMen_*` 表，再按 H5 `core/config.js` 的语义做索引/派生/解析/校验。
-- `Game/PangMen/DataCenter/`：纯数据与算法模块，已落 `PangMenShape`、`PangMenProfile`（存档 v7/迁移/经济/职业/坊市/挂机/结算）、`PangMenStorageBag`（占格/移动/合成/售卖/升级）、`PangMenMarket`（坊市 UI 数据源）、`PangMenEmitter`、`PangMenRng`、`PangMenMarketRoll`；后续图鉴/挂机的 UI 数据源按迁移方案继续。
-- `Game/PangMen/Services/`：跨模块纯逻辑服务，已落 `PangMenPlot`（剧情事件链/一次性触发/UI 动作识别）与 `PangMenGuide`（师父引导状态机/高亮/定时器回调）。
+- `Game/PangMen/DataCenter/`：纯数据与算法模块，已落 `PangMenShape`、`PangMenProfile`（存档 v7/迁移/经济/职业/坊市/挂机/结算）、`PangMenStorageBag`（占格/移动/合成/售卖/升级）、`PangMenMarket`（坊市 UI 数据源）、`PangMenCodex`（图鉴 UI 数据源）、`PangMenEmitter`、`PangMenRng`、`PangMenMarketRoll`。
+- `Game/PangMen/Services/`：跨模块纯逻辑服务，已落 `PangMenPlot`（剧情事件链/一次性触发/UI 动作识别）、`PangMenGuide`（师父引导状态机/高亮/定时器回调）与 `PangMenIdle`（挂机 UI 预览与开始/领取/取消/自动停止判定）。
 - `Game/PangMen/Simulation/`：战斗与准备纯逻辑，已落 `PangMenSettlement`（掉落三段清单/胜负结算桥）、`PangMenReadyRoom`（机器人准备顺序/窗口/开局锁）、`PangMenMap`（关卡地图/洞府摆放/寻路）、`PangMenCommands`（输入指令校验/规范化）、`PangMenRoom`（洞府房间/建造/光环/修门）、`PangMenBuildingFunctions`（建筑功能注册表）、`PangMenMonster`（怪物状态机）、`PangMenAi`（AI 指令源）、`PangMenBattle`（对局主控）；后续按迁移方案继续。
 - UI 不放这里：旁门 UI 后续走顶层 `UI/`，前缀 `UI.PangMen.`。
 - 迁移方案与阶段进度见 `Docs/pangmen-xianlu-unity-douyin-migration-plan.md`。
@@ -25,6 +25,7 @@
 - `PangMen/DataCenter/PangMenProfile.lua`：存档 v7 与 v3–v6 迁移、灵石/道行/职业/储物袋/坊市/暂存架/临时背包/挂机/图鉴/设置/结算规则，事件基类为 `PangMenEmitter`。
 - `PangMen/DataCenter/PangMenStorageBag.lua`：储物袋视图与操作，负责占格、移动/交换、合成、售卖、暂存/临时背包落位、升级和自动整理。
 - `PangMen/DataCenter/PangMenMarket.lua`：坊市 UI 数据源，负责页签商品、按轮次货单、价格/限购/持有/品质/免费刷新与名称查询。
+- `PangMen/DataCenter/PangMenCodex.lua`：图鉴 UI 数据源，负责怪物 baseId 归组、职业×境界分组、珍宝条目及解锁/文案字段。
 - `PangMen/DataCenter/PangMenEmitter.lua`：`on/off/emit` 轻量事件基类，`on` 返回取消订阅闭包。
 - `PangMen/DataCenter/PangMenRng.lua`：mulberry32 确定性随机源，提供 `next/int/range/pick/chance/shuffle/state/setState/randomSeed`。
 - `PangMen/DataCenter/PangMenMarketRoll.lua`：FNV-1a 货单种子与加权放回抽样。
@@ -33,6 +34,7 @@
 - `PangMen/Util/PangMenBit.lua`：32 位无符号算术，规避 Fengari/32 位整数溢出。
 - `PangMen/Services/PangMenPlot.lua`：剧情服务，按 trigger/nextTrigger 收集线性演出、识别 `PopUp*` 动作、一次性触发与高亮别名。
 - `PangMen/Services/PangMenGuide.lua`：师父引导状态机，负责剧情链/单句入队、一次性/本局去重、逐句推进/跳过、定时器与 UI 回调。
+- `PangMen/Services/PangMenIdle.lua`：挂机服务，负责速率/状态/可负担轮数、预设时长、预览文案、开始/领取/取消/自动停止判定与 `formatDuration`。
 - `PangMen/Simulation/PangMenSettlement.lua`：结算掉落分发（储物袋→临时背包→丢失）与 `settleBattle` 胜负结算桥。
 - `PangMen/Simulation/PangMenReadyRoom.lua`：准备房间，按关卡座位数布座、机器人准备时序与真人准备后的窗口压缩、全员就绪开局锁。
 - `PangMen/Simulation/PangMenMap.lua`：关卡地图，按洞府 `gridArray` 盖墙/内部/蒲团/门，提供房间/格子查询、BFS 寻路、出生点附近地面格与校验告警。
