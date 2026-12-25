@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 PangMen 配置/档案/剧情/引导/坊市/图鉴/挂机服务、PangMenStorage、UIManager/UIWindowNames/UIUtil/TimerManager
--- [OUTPUT]: P3/P4 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡/准备/挂机/师父/图鉴界面、装配引导提示
+-- [OUTPUT]: P3/P4 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡/准备/挂机/师父/图鉴/设置界面、装配引导提示
 -- [POS]: Unity 侧 PangMen 启动与窗口编排入口，对应 H5 src/main.js 的 boot/showStory/showLobby/showReady 骨架
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -151,6 +151,14 @@ function PangMenGame:CloseCodex()
     UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenCodex)
 end
 
+function PangMenGame:OpenSettings()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenSettings)
+end
+
+function PangMenGame:CloseSettings()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenSettings)
+end
+
 function PangMenGame:CompleteStory(jobId)
     local res = self.profile:chooseFirstJob(jobId)
     if not res.ok then
@@ -162,9 +170,18 @@ function PangMenGame:CompleteStory(jobId)
 end
 
 function PangMenGame:ResetProfile()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenSettings)
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenLobby)
     self.profile:reset()
     self.guide:newSession()
     self:OpenStory()
+end
+
+function PangMenGame:ReloadAfterImport()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenSettings)
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenLobby)
+    self.guide:newSession()
+    self:Start()
 end
 
 return PangMenGame

@@ -1,6 +1,6 @@
 // [[
 // [INPUT]: UnityEditor/UGUI/TextMeshPro API 与 Assets/Main/Fonts/NotoSansSC-Bold SDF.asset
-// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master/Codex 预制体
+// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master/Codex/Settings 预制体
 // [POS]: P3 阶段 PangMen UI 预制体生成器；批量模式入口 PangMenUiPrefabGenerator.GenerateAll
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 // ]]
@@ -43,10 +43,11 @@ public static class PangMenUiPrefabGenerator
         SavePrefab(BuildIdle(), "PangMenIdle");
         SavePrefab(BuildMaster(), "PangMenMaster");
         SavePrefab(BuildCodex(), "PangMenCodex");
+        SavePrefab(BuildSettings(), "PangMenSettings");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("PangMen UI: generated 8 prefabs at " + RootDir);
+        Debug.Log("PangMen UI: generated 9 prefabs at " + RootDir);
     }
 
     private static void EnsureFolder()
@@ -167,7 +168,7 @@ public static class PangMenUiPrefabGenerator
     }
 
     private static TMP_InputField AddInput(string name, Transform parent, float x, float y, float w, float h,
-        string placeholderText, float fontSize = 24f)
+        string placeholderText, float fontSize = 24f, bool multiline = false)
     {
         var go = NewUI(name, parent);
         Place(go, parent, x, y, w, h);
@@ -175,9 +176,18 @@ public static class PangMenUiPrefabGenerator
         var bg = AddImage(go, PanelColor2);
         var input = go.AddComponent<TMP_InputField>();
         input.targetGraphic = bg;
-        input.contentType = TMP_InputField.ContentType.IntegerNumber;
-        input.lineType = TMP_InputField.LineType.SingleLine;
-        input.characterLimit = 4;
+        if (multiline)
+        {
+            input.contentType = TMP_InputField.ContentType.Standard;
+            input.lineType = TMP_InputField.LineType.MultiLineSubmit;
+            input.characterLimit = 0;
+        }
+        else
+        {
+            input.contentType = TMP_InputField.ContentType.IntegerNumber;
+            input.lineType = TMP_InputField.LineType.SingleLine;
+            input.characterLimit = 4;
+        }
         input.richText = false;
 
         var area = NewUI("TextArea", go.transform);
@@ -191,8 +201,8 @@ public static class PangMenUiPrefabGenerator
         text.text = "";
         text.fontSize = fontSize;
         text.color = TextColor;
-        text.alignment = TextAlignmentOptions.Left;
-        text.enableWordWrapping = false;
+        text.alignment = multiline ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.Left;
+        text.enableWordWrapping = multiline;
         text.raycastTarget = false;
 
         var placeholderGo = NewUI("Placeholder", area.transform);
@@ -202,8 +212,8 @@ public static class PangMenUiPrefabGenerator
         placeholder.text = placeholderText;
         placeholder.fontSize = fontSize;
         placeholder.color = MutedColor;
-        placeholder.alignment = TextAlignmentOptions.Left;
-        placeholder.enableWordWrapping = false;
+        placeholder.alignment = multiline ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.Left;
+        placeholder.enableWordWrapping = multiline;
         placeholder.raycastTarget = false;
 
         input.textViewport = areaRt;
@@ -211,6 +221,48 @@ public static class PangMenUiPrefabGenerator
         input.placeholder = placeholder;
         go.SetActive(true);
         return input;
+    }
+
+    private static Slider AddSlider(string name, Transform parent, float x, float y, float w, float h)
+    {
+        var go = NewUI(name, parent);
+        Place(go, parent, x, y, w, h);
+        go.SetActive(false);
+        var bg = AddImage(go, new Color(0.20f, 0.26f, 0.32f, 1f));
+        var slider = go.AddComponent<Slider>();
+        slider.direction = Slider.Direction.LeftToRight;
+        slider.minValue = 0f;
+        slider.maxValue = 1f;
+        slider.wholeNumbers = false;
+
+        var fillArea = NewUI("FillArea", go.transform);
+        Place(fillArea, go.transform, 0, h * 0.35f, w, h * 0.3f);
+        var fill = NewUI("Fill", fillArea.transform);
+        var fillRt = fill.GetComponent<RectTransform>();
+        fillRt.anchorMin = new Vector2(0, 0);
+        fillRt.anchorMax = new Vector2(0, 1);
+        fillRt.pivot = new Vector2(0, 0.5f);
+        fillRt.offsetMin = Vector2.zero;
+        fillRt.offsetMax = Vector2.zero;
+        AddImage(fill, ButtonColor, false);
+        slider.fillRect = fillRt;
+
+        var handleArea = NewUI("HandleSlideArea", go.transform);
+        Place(handleArea, go.transform, 0, 0, w, h);
+        var handle = NewUI("Handle", handleArea.transform);
+        var handleRt = handle.GetComponent<RectTransform>();
+        handleRt.anchorMin = new Vector2(0, 0);
+        handleRt.anchorMax = new Vector2(0, 1);
+        handleRt.pivot = new Vector2(0.5f, 0.5f);
+        handleRt.sizeDelta = new Vector2(30, 0);
+        handleRt.anchoredPosition = Vector2.zero;
+        var handleImage = AddImage(handle, GoldColor);
+        slider.handleRect = handleRt;
+        slider.targetGraphic = handleImage;
+
+        go.SetActive(true);
+        slider.value = 0.5f;
+        return slider;
     }
 
     private static GameObject NewRoot(string name)
@@ -502,6 +554,118 @@ public static class PangMenUiPrefabGenerator
         AddButton("DetailCloseBtn", box.transform, "关闭", 140, 520, 270, 70, ButtonAltColor, 26f);
         detailMask.SetActive(false);
         return root;
+    }
+
+    private static GameObject BuildSettings()
+    {
+        var root = NewRoot("PangMenSettings");
+        AddText("TitleText", root.transform, "设置", 0, 20, 750, 60, 44, GoldColor, TextAlignmentOptions.Center);
+        AddButton("CloseBtn", root.transform, "×", 660, 20, 70, 70, ButtonAltColor, 38f);
+
+        var home = NewUI("HomePanel", root.transform);
+        Stretch(home);
+        AddSettingsCard(home.transform, "SoundCard", "声音", 20, 120);
+        AddSettingsCard(home.transform, "FeelCard", "体验", 340, 120);
+        AddSettingsCard(home.transform, "SaveCard", "存档", 20, 300);
+        AddSettingsCard(home.transform, "AboutCard", "关于", 340, 300);
+        AddText("StatsText", home.transform, "", 40, 500, 670, 60, 22, MutedColor, TextAlignmentOptions.Center);
+
+        var sound = NewUI("SoundPage", root.transform);
+        Stretch(sound);
+        AddButton("BackBtn", sound.transform, "‹ 设置", 20, 100, 160, 60, ButtonAltColor, 24f);
+        AddText("PageTitle", sound.transform, "声音", 200, 100, 380, 60, 32, GoldColor);
+        AddText("MusicLabel", sound.transform, "背景音乐", 40, 190, 400, 60, 28, TextColor);
+        AddButton("MusicSwitchBtn", sound.transform, "已开启", 500, 190, 210, 60, ButtonAltColor, 24f);
+        AddText("MusicVolumeLabel", sound.transform, "音乐音量", 40, 270, 350, 50, 24, TextColor);
+        AddText("MusicVolumePct", sound.transform, "35%", 590, 270, 120, 50, 24, MutedColor, TextAlignmentOptions.Right);
+        AddSlider("MusicVolumeSlider", sound.transform, 40, 330, 670, 50);
+        AddText("SfxLabel", sound.transform, "游戏音效", 40, 430, 400, 60, 28, TextColor);
+        AddButton("SfxSwitchBtn", sound.transform, "已开启", 500, 430, 210, 60, ButtonAltColor, 24f);
+        AddText("SfxVolumeLabel", sound.transform, "音效音量", 40, 510, 350, 50, 24, TextColor);
+        AddText("SfxVolumePct", sound.transform, "70%", 590, 510, 120, 50, 24, MutedColor, TextAlignmentOptions.Right);
+        AddSlider("SfxVolumeSlider", sound.transform, 40, 570, 670, 50);
+        sound.SetActive(false);
+
+        var feel = NewUI("FeelPage", root.transform);
+        Stretch(feel);
+        AddButton("BackBtn", feel.transform, "‹ 设置", 20, 100, 160, 60, ButtonAltColor, 24f);
+        AddText("PageTitle", feel.transform, "体验", 200, 100, 380, 60, 32, GoldColor);
+        AddText("VibrateLabel", feel.transform, "震动反馈", 40, 190, 400, 60, 28, TextColor);
+        AddText("VibrateNote", feel.transform, "手机震一下；桌面浏览器无效", 40, 245, 430, 50, 20, MutedColor);
+        AddButton("VibrateSwitchBtn", feel.transform, "已开启", 500, 190, 210, 60, ButtonAltColor, 24f);
+        AddText("QualityLabel", feel.transform, "画面", 40, 340, 300, 60, 28, TextColor);
+        AddText("QualityNote", feel.transform, "流畅＝省电，降低渲染分辨率，低端机更稳", 40, 395, 670, 80, 20, MutedColor);
+        AddButton("QualityHighBtn", feel.transform, "", 40, 490, 320, 80, ButtonAltColor, 26f);
+        AddButton("QualityLowBtn", feel.transform, "", 380, 490, 320, 80, ButtonAltColor, 26f);
+        AddText("GuideLabel", feel.transform, "师父引导", 40, 620, 430, 60, 28, TextColor);
+        AddButton("GuideSwitchBtn", feel.transform, "已开启", 500, 620, 210, 60, ButtonAltColor, 24f);
+        feel.SetActive(false);
+
+        var save = NewUI("SavePage", root.transform);
+        Stretch(save);
+        AddButton("BackBtn", save.transform, "‹ 设置", 20, 100, 160, 60, ButtonAltColor, 24f);
+        AddText("PageTitle", save.transform, "存档", 200, 100, 380, 60, 32, GoldColor);
+        AddText("SaveLabel", save.transform, "本机存档", 40, 190, 400, 60, 28, TextColor);
+        AddButton("ExportBtn", save.transform, "导出", 40, 260, 200, 80, ButtonColor, 28f);
+        AddButton("ImportBtn", save.transform, "导入", 260, 260, 200, 80, ButtonAltColor, 28f);
+        AddButton("ResetBtn", save.transform, "重置", 480, 260, 230, 80, new Color(0.55f, 0.22f, 0.22f, 1f), 28f);
+        AddText("SaveNote", save.transform, "导出会把设置一起带走，换设备后不必重新调。", 40, 360, 670, 60, 20, MutedColor);
+        AddText("ImportHint", save.transform, "把导出的 JSON 粘贴到下方后点击「导入」", 40, 430, 670, 40, 20, MutedColor);
+        AddInput("ImportInput", save.transform, 40, 480, 670, 260, "粘贴存档 JSON", 22f, true);
+        save.SetActive(false);
+
+        var about = NewUI("AboutPage", root.transform);
+        Stretch(about);
+        AddButton("BackBtn", about.transform, "‹ 设置", 20, 100, 160, 60, ButtonAltColor, 24f);
+        AddText("PageTitle", about.transform, "关于", 200, 100, 380, 60, 32, GoldColor);
+        AddButton("TermsBtn", about.transform, "用户协议 ›", 40, 190, 670, 80, ButtonAltColor, 26f);
+        AddButton("PrivacyBtn", about.transform, "隐私政策 ›", 40, 280, 670, 80, ButtonAltColor, 26f);
+        AddButton("RatingBtn", about.transform, "适龄提示 · 12+ ›", 40, 370, 670, 80, ButtonAltColor, 26f);
+        AddButton("FeedbackBtn", about.transform, "问题反馈 ›", 40, 460, 670, 80, ButtonAltColor, 26f);
+        AddText("VersionLabel", about.transform, "版本", 40, 580, 300, 50, 24, MutedColor);
+        AddText("VersionText", about.transform, "", 590, 580, 120, 50, 24, MutedColor, TextAlignmentOptions.Right);
+        about.SetActive(false);
+
+        var docMask = NewUI("DocMask", root.transform);
+        Stretch(docMask);
+        AddImage(docMask, new Color(0, 0, 0, 0.72f));
+        var docMaskBtn = AddButton("DocMaskBtn", docMask.transform, "", 0, 0, 750, 1625,
+            new Color(0, 0, 0, 0), 1f);
+        Stretch(docMaskBtn.gameObject);
+        var docBox = NewUI("DocBox", docMask.transform);
+        Place(docBox, docMask.transform, 25, 220, 700, 980);
+        AddImage(docBox, PanelColor2);
+        AddText("DocTitle", docBox.transform, "", 30, 20, 560, 60, 34, GoldColor, TextAlignmentOptions.Center);
+        AddButton("DocCloseBtn", docBox.transform, "×", 610, 15, 70, 60, ButtonAltColor, 34f);
+        AddText("DocBody", docBox.transform, "", 30, 100, 640, 760, 22, TextColor);
+        AddButton("DocCopyBtn", docBox.transform, "复制信息", 30, 880, 640, 80, ButtonColor, 28f);
+        docMask.SetActive(false);
+
+        var confirmMask = NewUI("ConfirmMask", root.transform);
+        Stretch(confirmMask);
+        AddImage(confirmMask, new Color(0, 0, 0, 0.72f));
+        var confirmBox = NewUI("ConfirmBox", confirmMask.transform);
+        Place(confirmBox, confirmMask.transform, 75, 500, 600, 420);
+        AddImage(confirmBox, PanelColor2);
+        AddText("ConfirmText", confirmBox.transform, "", 30, 30, 540, 220, 26, TextColor, TextAlignmentOptions.Center);
+        AddButton("ConfirmYesBtn", confirmBox.transform, "确定", 30, 300, 250, 80, ButtonColor, 28f);
+        AddButton("ConfirmNoBtn", confirmBox.transform, "取消", 320, 300, 250, 80, ButtonAltColor, 28f);
+        confirmMask.SetActive(false);
+
+        AddText("ToastText", root.transform, "", 30, 1430, 690, 70, 24, GoldColor, TextAlignmentOptions.Center);
+        return root;
+    }
+
+    private static void AddSettingsCard(Transform parent, string name, string title, float x, float y)
+    {
+        var card = AddButton(name, parent, "", x, y, 300, 160, PanelColor, 24f);
+        var label = card.transform.Find("Text");
+        if (label != null)
+        {
+            Object.DestroyImmediate(label.gameObject);
+        }
+        AddText("Name", card.transform, title, 20, 20, 260, 50, 28, TextColor);
+        AddText("Value", card.transform, "", 20, 80, 260, 60, 20, MutedColor);
     }
 
     private static void BuildBuildPanel(Transform root)

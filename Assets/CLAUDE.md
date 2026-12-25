@@ -17,7 +17,7 @@ unity-project/
 │   ├── _Art_{命名空间}/         # 美术资源根目录（png/精灵图/图集等，见下方规范）
 │   ├── Main/                   # 游戏核心资源和代码
 │   │   ├── Scripts/            # C# 代码（主仓库直接追踪，非子模块）
-│   │   ├── LuaScripts/         # Lua 热更新脚本（9 个顶层目录，~320 文件）
+│   │   ├── LuaScripts/         # Lua 热更新脚本（9 个顶层目录，~324 文件）
 │   │   ├── DataTable/          # 数据表和本地化
 │   │   ├── LuaTxt/             # Lua 文本资源
 │   │   └── Prefabs/            # 预制体（UI/LianLian 等）
@@ -108,7 +108,7 @@ GameEntry.BuildAnimatorManager // 建筑动画
 | `Util/` | 游戏业务工具类（全局 require） |
 | `DataCenter/` | 数据管理中枢 + 各业务 Manager |
 | `Net/` | 网络协议：消息定义、路由、消息类 |
-| `UI/` | UI 窗口（MVC），LianLian 参考窗口 + PangMen P3/P4 窗口（序章/大厅/选关/准备/战斗/挂机/师父/图鉴） |
+| `UI/` | UI 窗口（MVC），LianLian 参考窗口 + PangMen P3/P4 窗口（序章/大厅/选关/准备/战斗/挂机/师父/图鉴/设置） |
 | `Game/` | 游戏业务模块（`Game/LianLian/` 参考脚手架；`Game/PangMen/` 迁移中，已落配置层、Profile/StorageBag/随机数与 Simulation 的 Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster、Market/Codex/Plot/Guide/Idle、Storage/Game 启动服务等 P2/P3 逻辑） |
 | `Loading/` | 启动加载流程、热更版本检测 |
 
@@ -186,7 +186,7 @@ GameEntry.BuildAnimatorManager // 建筑动画
 |---|---|
 | C# 文件（Assets 总计） | ~738 |
 | C# 文件（排除 3rdParty） | ~390 |
-| Lua 脚本 | 320 |
+| Lua 脚本 | 324 |
 | Prefab 预制体 | ~406 |
 | Unity 场景 | 21 |
 | Shader / ShaderGraph | ~45 |

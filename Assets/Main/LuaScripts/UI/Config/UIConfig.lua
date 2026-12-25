@@ -34,6 +34,7 @@ local UIConfig = {
 	[UIWindowNames.PangMenIdle] = "UI.PangMen.Idle.Config",
 	[UIWindowNames.PangMenMaster] = "UI.PangMen.Master.Config",
 	[UIWindowNames.PangMenCodex] = "UI.PangMen.Codex.Config",
+	[UIWindowNames.PangMenSettings] = "UI.PangMen.Settings.Config",
 
 	-- 通用消息提示条（UIUtil.ShowTips 依赖）
 	[UIWindowNames.UICommonMessageBar] = "UI.UICommonMessageBar.Config",

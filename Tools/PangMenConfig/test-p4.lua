@@ -47,6 +47,7 @@ local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
 local PangMenMasterModel = require "UI.PangMen.Master.PangMenMasterModel"
 local PangMenCodex = require "Game.PangMen.DataCenter.PangMenCodex"
 local PangMenCodexModel = require "UI.PangMen.Codex.PangMenCodexModel"
+local PangMenSettingsModel = require "UI.PangMen.Settings.PangMenSettingsModel"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -243,6 +244,53 @@ local codexJobStub = PangMenCodexModel.snapshot(stubJobCodex, 'job')
 eq(codexJobStub.cards[1].iconText, '石佛', 'codex job icon uses job name')
 check(contains(codexJobStub.cards[1].cardText, '石佛道'), 'codex job card keeps group name')
 
+-- ---- 设置模型 ----
+local settingsHome = PangMenSettingsModel.home(profile, '1.2.3')
+eq({ settingsHome.cards[1].key, settingsHome.cards[2].key, settingsHome.cards[3].key, settingsHome.cards[4].key },
+    { 'sound', 'feel', 'save', 'about' }, 'settings card order')
+eq(settingsHome.cards[1].value, '音乐 35% · 音效 70%', 'settings sound summary')
+eq(settingsHome.cards[2].value, '精细 · 震动开', 'settings feel summary')
+eq(settingsHome.cards[3].value, '导出 / 导入 / 重置', 'settings save summary')
+eq(settingsHome.cards[4].value, 'v1.2.3', 'settings about summary')
+check(contains(settingsHome.statsText, '已通关'), 'settings stats text')
+eq(settingsHome.versionText, 'v1.2.3', 'settings version text')
+eq({ #PangMenSettingsModel.pages(), PangMenSettingsModel.pages()[2].title }, { 4, '体验' }, 'settings page order')
+eq(PangMenSettingsModel.qualityLabel('high', 'high'), '✓ 精细', 'settings high quality label')
+eq(PangMenSettingsModel.qualityLabel('low', 'high'), '精细', 'settings high quality label inactive')
+
+local settingsSound = PangMenSettingsModel.sound(profile)
+eq({ settingsSound.musicOn, settingsSound.sfxOn, settingsSound.musicPct, settingsSound.sfxPct },
+    { true, true, '35%', '70%' }, 'settings sound snapshot')
+profile:updateSettings({ musicOn = false, sfxOn = false, quality = 'low', vibrateOn = false })
+local settingsHome2 = PangMenSettingsModel.home(profile, '1.2.3')
+eq(settingsHome2.cards[1].value, '音乐 关 · 音效 关', 'settings muted summary')
+eq(settingsHome2.cards[2].value, '流畅 · 震动关', 'settings low quality summary')
+local settingsFeel = PangMenSettingsModel.feel(profile)
+eq({ settingsFeel.quality, settingsFeel.vibrateOn, settingsFeel.highLabel, settingsFeel.lowLabel },
+    { 'low', false, '精细', '✓ 流畅' }, 'settings feel snapshot')
+eq(PangMenSettingsModel.switchText(false), '已关闭', 'settings switch off text')
+profile:updateSettings({ musicVolume = 0.5 })
+eq(PangMenSettingsModel.sound(profile).musicPct, '50%', 'settings volume percent')
+
+local termsDoc = PangMenSettingsModel.doc('terms')
+check(termsDoc ~= nil, 'settings terms doc exists')
+eq({ termsDoc.title, termsDoc.showCopy }, { '用户协议', false }, 'settings terms title')
+check(contains(termsDoc.body, '本机存储'), 'settings terms body')
+check(PangMenSettingsModel.doc('missing') == nil, 'settings missing doc')
+local feedbackDoc = PangMenSettingsModel.doc('feedback', profile, '1.2.3', '750×1625')
+eq({ feedbackDoc.title, feedbackDoc.showCopy }, { '问题反馈', true }, 'settings feedback title')
+check(contains(feedbackDoc.copyText, '版本：v1.2.3'), 'settings feedback version')
+check(contains(feedbackDoc.copyText, '环境：750×1625'), 'settings feedback environment')
+check(contains(feedbackDoc.copyText, '存档：灵石'), 'settings feedback save')
+check(contains(feedbackDoc.body, '没有在线客服'), 'settings feedback intro')
+check(contains(PangMenSettingsModel.importConfirmText(), '覆盖当前存档'), 'settings import confirm')
+check(contains(PangMenSettingsModel.resetConfirmText(), '清空存档'), 'settings reset confirm')
+eq(PangMenSettingsModel.importSuccessMessage({ jobName = '石佛', realmName = '炼气' }),
+    '存档已导入：石佛 · 炼气', 'settings import success fallback')
+local importMsg = PangMenSettingsModel.importSuccessMessageFor({ job = 100001, realm = 1 }, cfg)
+check(contains(importMsg, '存档已导入：'), 'settings import success message')
+check(contains(PangMenSettingsModel.exportMessage(), '剪贴板'), 'settings export message')
+
 -- ---- 窗口编排 ----
 local opened, closed = {}, {}
 UIWindowNames = {
@@ -254,6 +302,7 @@ UIWindowNames = {
     PangMenIdle = 'PangMenIdle',
     PangMenMaster = 'PangMenMaster',
     PangMenCodex = 'PangMenCodex',
+    PangMenSettings = 'PangMenSettings',
 }
 UIUtil = { ShowTips = function() end }
 UIManager = {}
@@ -284,6 +333,10 @@ game:OpenCodex()
 eq(opened[#opened].name, 'PangMenCodex', 'game open codex')
 game:CloseCodex()
 eq(closed[#closed], 'PangMenCodex', 'game close codex')
+game:OpenSettings()
+eq(opened[#opened].name, 'PangMenSettings', 'game open settings')
+game:CloseSettings()
+eq(closed[#closed], 'PangMenSettings', 'game close settings')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P4 tests failed') end
