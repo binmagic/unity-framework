@@ -1,18 +1,45 @@
 # Minigame Package Sets
 
-Step 0 用于验证四平台插件冲突的 Package 集合基线。
+四平台（微信 / 抖音 / TapTap / 4399）构建隔离用的 Package 集合基线。
 
-- `manifest.base.json`：公共依赖，不含任何小游戏平台 SDK。用于未转换 WebGL 基线构建。
-- `manifest.wechat.json`：base + `com.qq.weixin.minigame`。
-- `manifest.4399.json`：与 base 相同（4399 无 Unity 包依赖，DHMiniSDK 以单文件 JS 注入 `game.js`）。
-- 抖音/TapTap 的 manifest 等 TTSDK/BGDT 与 TapTap 插件版本确认后再补，避免写入无效依赖。
+| 集合 | 文件 | 内容 | 说明 |
+|---|---|---|---|
+| `base` | `manifest.base.json` | 公共依赖 | 未转换 WebGL 基线 |
+| `wechat` | `manifest.wechat.json` | base + `com.qq.weixin.minigame` | 微信小游戏 |
+| `douyin` | `manifest.douyin.json` | base | BGDT/TTSDK 通过 `.unitypackage` 导入 `Assets/`，不走 UPM，所以集合与 base 相同 |
+| `taptap` | `manifest.taptap.json` | base + `com.taptap.minigame`（`#2.0.22`） | 与 wx SDK / minihost 互斥 |
+| `4399` | `manifest.4399.json` | base | 无 Unity 包，DHMiniSDK 以单文件 JS 注入 `game.js` |
 
-## 使用方式（Step 0 spike）
+硬约束：
 
-1. 备份 `Packages/manifest.json`。
-2. 将目标 manifest 复制为 `Packages/manifest.json`。
-3. 删除 `Library` 与 `Packages/packages-lock.json`，重新打开 Unity。
-4. 只启用目标平台插件，执行对应构建/转换。
-5. 验证完成后恢复原 manifest。
+- `com.qq.weixin.minigame` 与 `com.taptap.minigame` **不能共存**（TapTap 官方要求卸载 wx SDK / minihost SDK）。
+- 一次构建只装一个平台的插件集合；4399 只能用 base 形态。
 
-> 不要同时启用 `com.qq.weixin.minigame` 与 TapTap 插件；官方明确不兼容。
+## 切换方式 A：命令行（换插件时推荐，需关闭 Unity）
+
+```bash
+./Packages/minigame/switch_package_set.sh taptap          # 切到 TapTap 集合
+./Packages/minigame/switch_package_set.sh 4399 --clean    # 切到 4399 集合并删 Library 强制重解析
+```
+
+脚本行为：校验目标合法性 → 检查 Unity 未运行 → 复制 `manifest.<set>.json` 为 `Packages/manifest.json` → 删 `Packages/packages-lock.json` →（`--clean`）删 `Library/`。
+
+## 切换方式 B：编辑器菜单
+
+`Build > Package Set > Switch To > <Base / WeChat / Douyin / TapTap / 4399>`
+
+只改 `Packages/manifest.json` 并删 `packages-lock.json`，**需要重启 Unity** 让包重新解析；换插件时仍建议手动删 `Library/`。
+配套 `Build > Package Set > Validate Current Set` 会一次性列出当前集合对五个目标是否可用。
+
+## 编辑器侧校验
+
+`Assets/Editor/PlatformBuild/PackageSetValidator.cs`：
+
+- `ValidateFor("wechat" | "douyin" | "taptap" | "4399" | "base")` 返回问题列表（空=通过）。
+- `DetectCurrent()` 从当前 `manifest.json` 推断集合（base 与 4399 同形，归为 base）。
+- 已接入 `MiniGame4399Builder.BuildWebGL`：不是 4399/base 集合时直接失败。
+
+## 注意
+
+- 切集合后首次打开 Unity 会重新解析包（已删 lock），耗时较长。
+- 抖音的 TTSDK/BGDT 实际装在 `Assets/` 下（版本 6.6.3+），不体现在 manifest；切走抖音集合时要手动卸载其导入目录。

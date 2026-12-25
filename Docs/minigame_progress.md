@@ -1,7 +1,7 @@
 # 多平台小游戏进度台账
 
 > 对应计划：[minigame_plan.md](./minigame_plan.md) · [minigame_technical_design.md](./minigame_technical_design.md)
-> 分支：`feature/minigame-step0` · 更新：2026-12-24
+> 分支：`feature/minigame-step0` · 更新：2026-12-25
 > **当前口径：只做架构，不做 4399 实际对接。** 4399 只落「平台接口 + JS 桥接 + 构建/注入/校验流程」，不联调真实登录、不接上报调用点、不接支付/广告/分享真机。
 > 标记：✅ 完成 · 🟡 骨架/部分 · ⛔ 阻塞 · ❌ 未开始
 
@@ -46,7 +46,20 @@
 | 产物校验 | `MiniGame4399Builder.Validate` | 注入段在最前、`__DH_SDK__` 存在、占位符无残留、无 `wx./tt./tap.`、SDK 文件存在、`dh-sdk-version.txt` sha256 与版本一致 |
 | 文档同步 | `Docs/minigame_technical_design.md` 4.5 / 12.5 | jslib 实际入口、`Platform*` 落点、凭据不落日志约定 |
 
-### 1.4 验证记录
+### 1.4 Package 集合（四平台构建隔离）（🟡 文件齐、未真机验证）
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| 集合清单 | `Packages/minigame/manifest.{base,wechat,douyin,taptap,4399}.json` | `taptap` = base + `com.taptap.minigame`（git tag `#2.0.22`，官方仓库最新）；`douyin` = base（BGDT/TTSDK 走 `.unitypackage` 进 `Assets/`，不走 UPM）；`4399` = base |
+| 切换脚本 | `Packages/minigame/switch_package_set.sh <set> [--clean]` | 校验目标合法 + 拒冲突（wx 与 taptap 同包）→ 检查 Unity 未运行 → 复制 manifest → 删 `packages-lock.json` → `--clean` 删 `Library/`；已幂等（同内容跳过） |
+| 编辑器切换 | `Build/Package Set/Switch To/` 下五个菜单项（Base / WeChat / Douyin / TapTap / 4399） | `PackageSetValidator.SwitchTo`，只写 manifest + 删 lock，需重启 Unity |
+| 编辑器校验 | `Assets/Editor/PlatformBuild/PackageSetValidator.cs` | `DetectCurrent()` 推断当前集合；`ValidateFor(target)` 返回问题列表（wx/tap 互斥、minihost 存在、缺必需包） |
+| 构建前守卫 | `MiniGame4399Builder.BuildWebGL` | 非 4399/base 集合直接失败 |
+| 包说明 | `Packages/minigame/README.md` | 五集合表 + 两种切换方式 + 注意事项 |
+
+验证：Unity 2022.3.62f3c1 批处理编译 0 error；`switch_package_set.sh wechat` 幂等实测通过；**TapTap 插件未实际安装/解析，`manifest.taptap.json` 未跑过真实 Package 还原**（需切集合后开 Unity 验证）。
+
+### 1.5 验证记录
 
 | 验证 | 结果 |
 |---|---|
@@ -67,7 +80,7 @@
 | WebGL 最终产物 | ❌ | 基线不通，四端产物一个都没有 |
 | `dh-mini-sdk-for-4399-*.js` | ❌ | 需 4399 侧提供。目前 `dhMiniSdkFile` 未指定，构建器第 2 步会直接失败（按“只做架构”口径，暂不需要拿到） |
 | 4399 转换工具形态/产物结构/包体上限/是否有 CLI | ❌ | `mga.5054399.net/docs/developer/` 抓取被 514 限流，全部未知；当前按「手动转换 → 注入 → 校验」半自动 |
-| 抖音 TTSDK/BGDT、TapTap 插件 | ❌ | 未安装；`manifest.douyin.json`、`manifest.taptap.json` 未建（等版本与冲突结论） |
+| 抖音 TTSDK/BGDT、TapTap 插件 | ❌ | manifest 已备（`manifest.douyin.json`/`manifest.taptap.json`），但插件本身未安装、未真实解析；TapTap 需先卸载微信 SDK 再切集合 |
 
 ### 2.2 P1 · 平台层与架构后续
 
@@ -104,6 +117,7 @@
 | 2026-12-24 | **4399 当前只做架构，不做实际对接** | 代码只落接口/桥接/构建/校验；不拿 SDK 文件、不联调登录与上报、不接支付/广告/分享；`uploadRoleInfo` 调用点后置 |
 | 2026-12-24 | 4399 的 JS→C# 响应改「队列 + 轮询」 | 替代文档里的 `SendMessage("MiniGameBridge",...)`；规避现工程无同名 GameObject 的断链问题 |
 | 2026-12-24 | 4399 凭据不落日志 | `token/sign/code` 只存私有字段，`onSignInCallback` 只回非敏感字段（`SDKManager.HandleEvent` 会整体打日志） |
+| 2026-12-25 | Package 集合改为脚本 + 编辑器双通道，构建前强校验 | `manifest.taptap.json` 锁 `com.taptap.minigame` 标签 `2.0.22`；`manifest.douyin.json` = base（TTSDK 不走 UPM）；`MiniGame4399Builder` 构建前校验集合 |
 
 ---
 

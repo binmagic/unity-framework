@@ -91,6 +91,13 @@ public static class MiniGame4399Builder
     /// <summary>构建 4399 用 WebGL 产物；返回 null 表示成功，否则返回错误说明</summary>
     public static string BuildWebGL(string outputPath)
     {
+        List<string> setProblems = PackageSetValidator.ValidateFor("4399");
+        if (setProblems.Count > 0)
+        {
+            return "Package 集合不匹配（当前 " + PackageSetValidator.DetectCurrent() + "）: " +
+                   string.Join("; ", setProblems.ToArray());
+        }
+
         if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
         Directory.CreateDirectory(outputPath);
 
