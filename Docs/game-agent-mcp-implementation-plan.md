@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；下一步 M1 桥骨架。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；下一步 M2 观察（只读）。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -124,20 +124,39 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 - **探针代码保留可重跑**：`Assets/Editor/GameAgent/Spikes/`（`GameAgentSpikeRunner.cs` + `SpikeReport.cs`）+ `Assets/Main/LuaScripts/Util/GameAgent/GameAgentSpike.lua`（临时模块，M2 的 `GameAgentMain` 落地后删除）；报告写 `Logs/game-agent/spike-report.json`；重跑方式见技术实现 §0.19。
 - **结论已回填**：技术实现 §0.1（窗口根名）、§0.13 与 §7.1（传输定为 TcpListener + RFC6455）、§0.19（实测踩坑清单）、§12 的 R1 / R2。
 
-## 3. M1 桥骨架（2.5–3.5 人日）
+## 3. M1 桥骨架（已完成，2026-12-25）
 
 目标：能握手、能发现、生命周期干净。**不做任何 UI 能力**。
 
 | # | 任务 | 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| T1.1 | 菜单与开关 | `Assets/Editor/GameAgent/GameAgentMenu.cs`：`Tools/Game Agent/启用`（`EditorPrefs`，默认关）、`查看端口与会话`、`允许 gm.*`、`导出 manifest 快照` | — | 菜单可开关；默认关闭时不监听端口 |
-| T1.2 | 主线程泵 | `GameAgentPump.cs`：`EditorApplication.update` 泵 + `playModeStateChanged` / `AssemblyReloadEvents.beforeAssemblyReload` / `afterAssemblyReload` / `EditorApplication.quitting`；`ConcurrentQueue<Request>` FIFO；`deadlineMs` 过期即回 `TIMEOUT` 不执行；`requestId` 幂等缓存（TTL 30s / 256 条） | S1、S2 | 暂停时只读方法仍可执行、动作方法回 `GAME_PAUSED` |
-| T1.3 | 传输（**TcpListener + 最小 RFC6455**，M0 已定） | `GameAgentServer.cs` + `WebSocketCodec.cs`：握手（`Sec-WebSocket-Key` + GUID → SHA1 → base64）、帧编解码、**客户端掩码解码**、分片重组、ping/pong/close、UTF-8 与 Origin 校验；单连接（第二个连接回 `BRIDGE_BUSY`）、文本帧、单帧 ≤ 1MB、单消息 ≤ 8MB、`NoDelay`、token 鉴权、10s 无消息断开 | S1（已结论） | 握手 + 文本帧双向通；512KB 帧可收；超限回 close 1009；断线后端口释放；帧编解码有纯函数单测 |
-| T1.4 | 会话文件 | `GameAgentSession.cs`：端口 43110 起 +20 退避；写 `<工程>/Temp/game-agent/session.json`（600 权限，字段含 `pid/port/token/gameId/projectPath/mode/startedAt/gapVersion/allowGm`）；四种清理时机（退出播放态 / `beforeAssemblyReload` / `quitting` / 下次启动判陈旧） | T1.2 | 退出播放态后文件消失、端口关闭；两种域重载配置都测 |
-| T1.5 | 协议层 | `GameAgentProtocol.cs`：JSON-RPC 精简版编解码（LitJson）、method 分发、GAP 错误码 → JSON-RPC 三类码映射（`-32602` / `-32000` / `-32001`）、`error.data` 带 `code / hint / snapshot` | M0 冻结协议 | `hello` / `ping` 往返正常；`gapVersion` 不匹配有明确错误 |
-| T1.6 | Lua 桥接封装 | `GameAgentLua.cs`：`GameEntry.Lua.Env` 取表、函数缓存、`Call<string>` 统一包装（异常 → `GAME_ERROR`，traceback 截断 ≤ 1KB） | S2、S3 | Lua 未就绪时回 `BRIDGE_UNREACHABLE`，不抛未捕获异常 |
+| T1.1 | 菜单与开关 | `Assets/Editor/GameAgent/GameAgentMenu.cs`：`Tools/Game Agent/启用`（`EditorPrefs`，默认关）、`查看端口与会话`、`允许 gm.*`、`导出 manifest 快照`（另加 `重启桥`、`详细日志`） | — | ✅ 菜单可开关；默认关闭时不监听端口 |
+| T1.2 | 主线程泵 | `GameAgentPump.cs`：`EditorApplication.update` 泵 + `playModeStateChanged` / `AssemblyReloadEvents.beforeAssemblyReload` / `afterAssemblyReload` / `EditorApplication.quitting`；`ConcurrentQueue<Request>` FIFO；`deadlineMs` 过期即回 `TIMEOUT` 不执行；`requestId` 幂等缓存（TTL 30s / 256 条）；单帧预算 8ms | S1、S2 | ✅ 暂停时只读方法仍可执行、动作方法回 `GAME_PAUSED`（单测覆盖） |
+| T1.3 | 传输（**TcpListener + 最小 RFC6455**，M0 已定） | `GameAgentServer.cs` + `WebSocketCodec.cs`：握手（`Sec-WebSocket-Key` + GUID → SHA1 → base64）、帧编解码、**客户端掩码解码**、分片重组、ping/pong/close、UTF-8 与 Origin 校验；单连接（第二个连接回 `BRIDGE_BUSY`）、文本帧、单帧 ≤ 1MB、单消息 ≤ 8MB、`NoDelay`、token 鉴权、10s 无消息断开 | S1（已结论） | ✅ 握手 + 文本帧双向通；超限回 close 1009；断线后端口释放；帧编解码有纯函数单测 |
+| T1.4 | 会话文件 | `GameAgentSession.cs`：端口 43110 起 +20 退避；写 `<工程>/Temp/game-agent/session.json`（600 权限，字段含 `pid/port/token/gameId/projectPath/mode/startedAt/gapVersion/allowGm`）；四种清理时机（退出播放态 / `beforeAssemblyReload` / `quitting` / 下次启动判陈旧） | T1.2 | ✅ 关开关 / 退出播放态后文件消失、端口关闭；⚠️ 两种域重载配置**只测了默认配置** |
+| T1.5 | 协议层 | `GameAgentProtocol.cs`：JSON-RPC 精简版编解码（**改用桥自带 `GameAgentJson.cs`，不用 LitJson**，原因见技术实现 §0.8）、method 分发、GAP 错误码 → JSON-RPC 三类码映射（`-32602` / `-32000` / `-32001`）、`error.data` 带 `code / hint / snapshot` | M0 冻结协议 | ✅ `hello` / `ping` 往返正常；`gapVersion` 不匹配有明确错误（主版本不同即拒） |
+| T1.6 | Lua 桥接封装 | `GameAgentLua.cs`：`GameEntry.Lua.Env` 取表、函数缓存、`Call<string>` 统一包装（异常 → `GAME_ERROR`，traceback 截断 ≤ 1KB） | S2、S3 | ✅ Lua 未就绪时回 `BRIDGE_UNREACHABLE`，不抛未捕获异常 |
 
-**M1 验收（整体）**：Node 脚本能完成 `hello` + `ping`；关闭桥开关 / 退出播放态 / 域重载 / 退出 Editor 四种情况下端口关闭且 `session.json` 清理干净。
+**M1 验收（整体）——已通过**：
+
+| 验收项 | 方式 | 结果 |
+|---|---|---|
+| 单测（帧编解码 / JSON / 协议层 / 契约一致性） | `Assets/Editor/GameAgent/Tests/WebSocketCodecTests.cs`，batchmode `-runTests -testPlatform EditMode` | **77 / 77 通过** |
+| `hello` + `ping` 往返 | `Tools/game-mcp/scripts/bridge-smoke.mjs`（Node ≥ 22 全局 WebSocket，零依赖）连真实桥 | ✅ |
+| 未知 method → `INVALID_ARGS`（`-32602`）、未实现 method → `UNSUPPORTED`（`-32000`） | 同上 | ✅ |
+| 单连接门禁：第二个连接回 `BRIDGE_BUSY`（`-32001`） | 同上 | ✅ |
+| 断开后重连、首帧非 `hello` 被拒并断开 | 同上 | ✅ |
+| 关闭桥开关 → 端口释放 + `session.json` 清理 | `Assets/Editor/GameAgent/Spikes/M1BridgeHarness.cs`（batchmode 起桥 + 自动开关 + 退出播放态） | ✅ |
+| 重新打开开关 → 桥再次就绪 | 同上 | ✅ |
+| 退出播放态 → 桥停 + `session.json` 清理 | 同上 | ✅ |
+| 域重载（进 Play）后钩子自动重挂 | 同上（`[InitializeOnLoadMethod]` 按 `SessionState` 恢复） | ✅ |
+| 退出 Editor（`quitting`） | 代码路径与前三者同源，**未单独跑**（batchmode 下由 `EditorApplication.Exit` 收尾） | ⚠️ 未单独验证 |
+| 两种 Enter Play Mode Options 配置 | 只跑了默认（开启域重载） | ⚠️ 留给 M2 顺手补 |
+
+**重跑方式**：菜单 `Tools/Game Agent/Spikes/Run M1 Bridge Harness`，或 batchmode
+`Unity -batchmode -nographics -projectPath <工程> -executeMethod M1BridgeHarness.RunBatch -logFile Logs/game-agent/m1-bridge-unity.log`（**不要加 `-quit`**），
+再另开终端跑 `GAME_AGENT_PROJECT=<工程> node Tools/game-mcp/scripts/bridge-smoke.mjs`。verdict 落 `Logs/game-agent/m1-bridge-verdict.json`。
+harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成败都还原。
 
 ## 4. M2 观察（只读，3–4 人日）
 

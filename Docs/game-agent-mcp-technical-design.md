@@ -60,10 +60,12 @@
 
 **影响**：桥在 Editor 程序集（§0.18），而接口代理需要在运行时程序集里生成 wrap（`Assets/Main/Scripts/XLuaGen/`，见 §0.15）——**运行时程序集不能引用 Editor 类型**，所以桥**不新增** `LuaScriptInterface.IGameAgent`、不改 `GenConfig`、不重新生成 wrap。改为直接用 `Env.Global.Get<LuaTable>("GameAgent")` 取全局表，再 `LuaFunction.Call<string>(args...)` 调函数（参数与返回值都是字符串，跨语言成本可接受）。Lua 侧因此**不依赖任何桥类型**。
 
-### 0.8 JSON 两端都有现成库
+### 0.8 JSON：Lua 用 rapidjson，C# 侧**不能用 LitJson**（M1 实测）
 
 - Lua：`rapidjson` 是 XLua 内建模块（`XLuaManager.cs:149` `AddBuildin("rapidjson", ...)`），工程已在用（`DataCenter/Global/DataConfig.lua:6`）。
-- C#：`Assets/Main/Scripts/3rdParty/LitJson/JsonMapper.cs`。
+- C# 运行时：`Assets/Main/Scripts/3rdParty/LitJson/JsonMapper.cs`（进 `Assembly-CSharp`）。
+- **C# Editor 侧踩坑（M1 实测）**：微信小游戏包内置了 `LitJson.dll`（`Library/PackageCache/com.qq.weixin.minigame@*/Runtime/Plugins/LitJson.dll`），它被 `Assembly-CSharp-Editor` 自动引用，与源码版 LitJson 的 `JsonData / JsonWriter` 撞名 → Editor 代码里写 `using LitJson` 直接 **CS0433 类型冲突**（运行时程序集不引用该 DLL，所以只有 Editor 代码会踩到）。此外 `JsonData` 的取值访问器是显式接口实现、整数可能是 Int/Long/Double、`ToJson()` 对 `JsonType.None` 会写出空串（非法 JSON）。
+- **处置**：桥自带最小 JSON 编解码 `Assets/Editor/GameAgent/GameAgentJson.cs`（对象/数组/字符串/数字/布尔/null，递归下降解析 + 序列化，成员保序，数字保留原始字面量以便精确回显 id，深度上限 64）。不依赖任何第三方 JSON 库，可在任意线程调用。
 
 **影响**：桥内部消息统一 JSON 文本；Lua provider 负责把 Lua 表编码为 JSON 字符串返回，C# 侧不再解析 Lua 表。
 
@@ -157,14 +159,18 @@
 ```
 Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然不进包）
   GameAgentServer.cs      TcpListener + 最小 RFC6455（M0 已定），单连接，token 鉴权
-  WebSocketCodec.cs       握手 / 帧编解码 / 客户端掩码 / 分片 / ping-pong-close
-  GameAgentPump.cs        EditorApplication.update 主线程泵 + 生命周期钩子
-  GameAgentProtocol.cs    JSON-RPC 消息编解码（LitJson）、方法分发、错误码映射
-  GameAgentSession.cs     session.json 写入/清理、端口退避
-  GameAgentInput.cs       射线校验 + ExecuteEvents 注入（click/input/set/drag 原语）
-  GameAgentCapture.cs     帧末截图、降采样
-  GameAgentLua.cs         LuaEnv.Global.Get<LuaTable>("GameAgent") + LuaFunction.Call<string>
+  WebSocketCodec.cs       握手 / 帧编解码 / 客户端掩码 / 分片 / ping-pong-close（纯函数，可单测）
+  GameAgentJson.cs        桥自带最小 JSON 编解码（**不用 LitJson**，原因见 §0.8）
+  GameAgentPump.cs        EditorApplication.update 主线程泵 + 生命周期钩子 + 幂等/deadline/hello 门禁
+  GameAgentProtocol.cs    JSON-RPC 精简版信封、method 表、GAP 错误码 → 三类码映射、hello/ping 分发
+  GameAgentSession.cs     session.json 写入/清理、端口退避、陈旧判定
+  GameAgentLog.cs         统一日志出口（Verbose 开关、token 掩码）
+  GameAgentInput.cs       射线校验 + ExecuteEvents 注入（click/input/set/drag 原语）〔M3〕
+  GameAgentCapture.cs     帧末截图、降采样〔M9〕
+  GameAgentLua.cs         LuaEnv.Global.GetInPath<LuaFunction> + Call<string> 统一包装
   GameAgentMenu.cs        菜单：开关、端口查看、导出 manifest 快照、allowGm 开关（EditorPrefs）
+  Spikes/                 M0 探针执行器、M1 桥验收执行器（可重跑）
+  Tests/                  帧编解码 / JSON / 协议层 / 契约一致性的 EditMode 单测
 
 Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（不新建顶层目录）
   GameAgentMain.lua       唯一入口：懒加载、请求分发、错误包装（全局表 GameAgent）
@@ -513,7 +519,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 
 | # | 任务 | 验收 |
 |---|---|---|
-| T1 | Editor 泵 + `TcpListener` + 最小 RFC6455（M0 已定）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测） |
+| T1 | Editor 泵 + `TcpListener` + 最小 RFC6455（M0 已定）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测）｜**已完成（2026-12-25）**：77 项单测全绿 + Node 冒烟 7 项全绿 + 生命周期 4 项全绿；两种域重载配置仍只测了默认配置 |
 | T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单 |
 | T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码 |
 | T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |

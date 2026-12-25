@@ -1,0 +1,597 @@
+/**
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentLog
+ * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
+ * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
+ * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
+ *
+ * 生命周期：进入播放态 → 起 socket → 写 session.json；退出播放态 / beforeAssemblyReload / quitting → 关 socket、删 session.json、清队列。
+ * 状态必须能跨域重载恢复：钩子在 [InitializeOnLoad] 里重新安装，afterAssemblyReload 与 Initialize 都会尝试 EnsureRunning。
+ */
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
+using UnityEditor;
+using UnityEngine;
+
+/// <summary>桥的主线程泵与生命周期宿主。</summary>
+[InitializeOnLoad]
+public static class GameAgentPump
+{
+    public const int FirstPort = 43110;
+    public const int PortTryCount = 20;
+
+    /// <summary>单帧处理请求的时间预算，超出则留到下一帧（避免卡 Editor）。</summary>
+    public const double FrameBudgetMs = 8.0;
+
+    public const int IdempotencyTtlMs = 30000;
+    public const int IdempotencyCapacity = 256;
+
+    private const string EnabledPref = "GameAgent.Enabled";
+    private const string AllowGmPref = "GameAgent.AllowGm";
+
+    private static readonly ConcurrentQueue<QueuedRequest> Queue = new ConcurrentQueue<QueuedRequest>();
+
+    private static readonly Dictionary<string, IdempotencyEntry> Idempotency =
+        new Dictionary<string, IdempotencyEntry>(StringComparer.Ordinal);
+
+    private static readonly List<string> IdempotencyOrder = new List<string>();
+
+    private static GameAgentServer server;
+    private static PumpContext context;
+    private static long startedTimestamp;
+
+    private static volatile GameAgentConnection activeConnection;
+    private static volatile bool helloDone;
+    private static bool hooksInstalled;
+    private static bool warnedNotPlaying;
+
+    private struct QueuedRequest
+    {
+        public GameAgentConnection Connection;
+        public GameAgentRequest Request;
+    }
+
+    private sealed class IdempotencyEntry
+    {
+        public string Response;
+        public long Timestamp;
+    }
+
+    /// <summary>协议层看到的运行时上下文。</summary>
+    private sealed class PumpContext : IGameAgentContext
+    {
+        public string Token { get; set; }
+        public string SessionId { get; set; }
+
+        public bool IsPaused
+        {
+            get { return EditorApplication.isPaused; }
+        }
+
+        public bool AllowGm
+        {
+            get { return GameAgentPump.AllowGm; }
+        }
+
+        public long CurrentSeq
+        {
+            get { return 0; }
+        }
+
+        public long NowMs
+        {
+            get
+            {
+                return (long)(DateTime.UtcNow - UnixEpoch).TotalMilliseconds;
+            }
+        }
+
+        public string GameId
+        {
+            get { return GameAgentPump.GameId; }
+        }
+
+        public string GameTitle
+        {
+            get { return PlayerSettings.productName; }
+        }
+
+        public string GameVersion
+        {
+            get { return PlayerSettings.bundleVersion; }
+        }
+    }
+
+    private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    // ------------------------------------------------------------------
+    // 开关（EditorPrefs）
+    // ------------------------------------------------------------------
+
+    /// <summary>桥总开关，默认关。关闭时立即停桥。</summary>
+    public static bool Enabled
+    {
+        get { return EditorPrefs.GetBool(EnabledPref, false); }
+        set
+        {
+            EditorPrefs.SetBool(EnabledPref, value);
+            if (value)
+            {
+                EnsureRunning();
+            }
+            else
+            {
+                Stop("菜单关闭桥开关");
+            }
+        }
+    }
+
+    /// <summary>是否放行 gm.* 能力（只从菜单设置，不从网络侧设置）。</summary>
+    public static bool AllowGm
+    {
+        get { return EditorPrefs.GetBool(AllowGmPref, false); }
+        set
+        {
+            EditorPrefs.SetBool(AllowGmPref, value);
+            RewriteSession();
+        }
+    }
+
+    public static bool IsRunning
+    {
+        get { return server != null && server.IsRunning; }
+    }
+
+    public static int Port
+    {
+        get { return server == null ? 0 : server.Port; }
+    }
+
+    public static string SessionId
+    {
+        get { return context == null ? null : context.SessionId; }
+    }
+
+    public static string Token
+    {
+        get { return context == null ? null : context.Token; }
+    }
+
+    public static bool HasConnection
+    {
+        get { return activeConnection != null; }
+    }
+
+    /// <summary>桥本次运行的时长（毫秒），未运行为 0。</summary>
+    public static double UptimeMs
+    {
+        get
+        {
+            if (startedTimestamp == 0)
+            {
+                return 0;
+            }
+
+            return ElapsedMs(startedTimestamp, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+    }
+
+    public static string GameId
+    {
+        get
+        {
+            string root = GameAgentSession.ProjectRoot;
+            string name = string.IsNullOrEmpty(root) ? "unknown" : System.IO.Path.GetFileName(root);
+            return string.IsNullOrEmpty(name) ? "unknown" : name;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 生命周期
+    // ------------------------------------------------------------------
+
+    static GameAgentPump()
+    {
+        // 静态构造器里不做 IO；延后到 delayCall，避开域重载期间的 Unity API 限制。
+        EditorApplication.delayCall += Initialize;
+    }
+
+    private static void Initialize()
+    {
+        InstallHooks();
+        GameAgentSession.CleanupStale();
+        EnsureRunning();
+    }
+
+    private static void InstallHooks()
+    {
+        // 关闭域重载时静态字段存活，先退订再订阅，避免重复挂钩。
+        EditorApplication.update -= Tick;
+        EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+        AssemblyReloadEvents.beforeAssemblyReload -= OnBeforeAssemblyReload;
+        AssemblyReloadEvents.afterAssemblyReload -= OnAfterAssemblyReload;
+        EditorApplication.quitting -= OnQuitting;
+
+        EditorApplication.update += Tick;
+        EditorApplication.playModeStateChanged += OnPlayModeChanged;
+        AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+        AssemblyReloadEvents.afterAssemblyReload += OnAfterAssemblyReload;
+        EditorApplication.quitting += OnQuitting;
+
+        hooksInstalled = true;
+    }
+
+    private static void OnPlayModeChanged(PlayModeStateChange change)
+    {
+        switch (change)
+        {
+            case PlayModeStateChange.EnteredPlayMode:
+                EnsureRunning();
+                break;
+            case PlayModeStateChange.ExitingPlayMode:
+                Stop("退出播放态");
+                break;
+        }
+    }
+
+    private static void OnBeforeAssemblyReload()
+    {
+        Stop("域重载前");
+    }
+
+    private static void OnAfterAssemblyReload()
+    {
+        InstallHooks();
+        GameAgentSession.CleanupStale();
+        EnsureRunning();
+    }
+
+    private static void OnQuitting()
+    {
+        Stop("Editor 退出");
+    }
+
+    /// <summary>开关打开且处于播放态时起桥；已起则幂等返回。</summary>
+    public static void EnsureRunning()
+    {
+        if (!hooksInstalled)
+        {
+            InstallHooks();
+        }
+
+        if (IsRunning)
+        {
+            return;
+        }
+
+        if (!Enabled)
+        {
+            return;
+        }
+
+        if (!EditorApplication.isPlaying)
+        {
+            if (!warnedNotPlaying)
+            {
+                warnedNotPlaying = true;
+                GameAgentLog.Info("桥已启用，但当前不在播放态；进入 Play 后自动起监听");
+            }
+
+            return;
+        }
+
+        warnedNotPlaying = false;
+
+        GameAgentServer newServer = new GameAgentServer();
+        newServer.OnConnected += OnConnected;
+        newServer.OnMessage += OnMessage;
+        newServer.OnDisconnected += OnDisconnected;
+
+        try
+        {
+            newServer.Start(FirstPort, PortTryCount);
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("起监听失败: " + e.Message);
+            return;
+        }
+
+        server = newServer;
+        startedTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        context = new PumpContext
+        {
+            Token = GameAgentSession.GenerateToken(),
+            SessionId = Guid.NewGuid().ToString("N")
+        };
+
+        WriteSession();
+        GameAgentLog.Info("桥已就绪 session=" + context.SessionId + " token=" + GameAgentLog.Mask(context.Token));
+    }
+
+    /// <summary>停桥：关 socket、删 session.json、清队列与缓存。幂等。</summary>
+    public static void Stop(string reason)
+    {
+        GameAgentServer current = server;
+        if (current == null)
+        {
+            GameAgentSession.Cleanup();
+            return;
+        }
+
+        server = null;
+
+        current.OnConnected -= OnConnected;
+        current.OnMessage -= OnMessage;
+        current.OnDisconnected -= OnDisconnected;
+
+        // 未完成的请求回 BRIDGE_UNREACHABLE（连接若已断，Send 会静默丢弃）。
+        QueuedRequest queued;
+        while (Queue.TryDequeue(out queued))
+        {
+            if (queued.Connection != null && queued.Connection.IsOpen)
+            {
+                queued.Connection.Send(GameAgentProtocol.BuildErrorResponse(
+                    queued.Request == null ? null : queued.Request.Id,
+                    GameAgentFault.Create("BRIDGE_UNREACHABLE", "桥正在关闭: " + reason, null)));
+            }
+        }
+
+        GameAgentConnection connection = activeConnection;
+        activeConnection = null;
+        helloDone = false;
+        if (connection != null)
+        {
+            connection.Close(WebSocketCodec.CloseGoingAway, reason);
+        }
+
+        current.Stop();
+
+        GameAgentLua.Reset();
+        GameAgentSession.Cleanup();
+
+        Idempotency.Clear();
+        IdempotencyOrder.Clear();
+
+        context = null;
+        startedTimestamp = 0;
+
+        GameAgentLog.Info("桥已停止（" + reason + "）");
+    }
+
+    /// <summary>端口或 allowGm 变化后重写会话文件。</summary>
+    public static void RewriteSession()
+    {
+        if (IsRunning)
+        {
+            WriteSession();
+        }
+    }
+
+    private static void WriteSession()
+    {
+        if (server == null || context == null)
+        {
+            return;
+        }
+
+        try
+        {
+            GameAgentSession.Write(new GameAgentSessionFile
+            {
+                Pid = GameAgentSession.GetCurrentProcessId(),
+                Port = server.Port,
+                Token = context.Token,
+                GameId = GameId,
+                ProjectPath = GameAgentSession.ProjectRoot,
+                Mode = GameAgentSession.ModeEditor,
+                StartedAt = DateTime.UtcNow.ToString("o"),
+                GapVersion = GameAgentProtocol.GapVersion,
+                AllowGm = AllowGm
+            });
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("写 session.json 失败: " + e.Message);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 连接事件（连接线程）
+    // ------------------------------------------------------------------
+
+    private static void OnConnected(GameAgentConnection connection)
+    {
+        activeConnection = connection;
+        helloDone = false;
+    }
+
+    private static void OnDisconnected(GameAgentConnection connection)
+    {
+        if (ReferenceEquals(activeConnection, connection))
+        {
+            activeConnection = null;
+            helloDone = false;
+        }
+
+        GameAgentLog.Info("连接 #" + connection.Id + " 已断开");
+    }
+
+    private static void OnMessage(GameAgentConnection connection, string text)
+    {
+        GameAgentRequest request = GameAgentProtocol.ParseRequest(text);
+        request.EnqueuedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        Queue.Enqueue(new QueuedRequest { Connection = connection, Request = request });
+    }
+
+    // ------------------------------------------------------------------
+    // 主线程泵
+    // ------------------------------------------------------------------
+
+    private static void Tick()
+    {
+        if (server == null)
+        {
+            return;
+        }
+
+        if (Queue.IsEmpty)
+        {
+            return;
+        }
+
+        long frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        while (!Queue.IsEmpty)
+        {
+            QueuedRequest queued;
+            if (!Queue.TryDequeue(out queued))
+            {
+                break;
+            }
+
+            Process(queued);
+
+            double elapsedMs = ElapsedMs(frameStart, System.Diagnostics.Stopwatch.GetTimestamp());
+            if (elapsedMs >= FrameBudgetMs)
+            {
+                GameAgentLog.VerboseLog("本帧预算用尽（" + elapsedMs.ToString("F1") + "ms），剩余请求留到下一帧");
+                break;
+            }
+        }
+    }
+
+    private static void Process(QueuedRequest queued)
+    {
+        GameAgentConnection connection = queued.Connection;
+        GameAgentRequest request = queued.Request;
+
+        if (connection == null || !connection.IsOpen)
+        {
+            return;
+        }
+
+        // 1) deadline：过期直接回 TIMEOUT，不执行。
+        if (request != null && request.EnqueuedTicks != 0)
+        {
+            double waitedMs = ElapsedMs(request.EnqueuedTicks, System.Diagnostics.Stopwatch.GetTimestamp());
+            if (waitedMs > request.DeadlineMs)
+            {
+                connection.Send(GameAgentProtocol.BuildErrorResponse(request.Id, GameAgentFault.Create(
+                    "TIMEOUT",
+                    "请求排队 " + waitedMs.ToString("F0") + "ms 超过 deadlineMs=" + request.DeadlineMs + "，未执行",
+                    null)));
+                return;
+            }
+        }
+
+        // 2) 首帧必须是 hello。
+        if (!helloDone && (request == null || request.Method != "hello"))
+        {
+            connection.Send(GameAgentProtocol.BuildErrorResponse(request == null ? null : request.Id,
+                GameAgentFault.Create("INVALID_ARGS", "首帧必须是 hello", "先发 hello 完成握手")));
+            connection.Close(WebSocketCodec.ClosePolicyViolation, "hello required");
+            return;
+        }
+
+        // 3) 幂等：同一 requestId 在 TTL 内直接重放首次响应。
+        string idempotencyKey = BuildIdempotencyKey(request);
+        if (idempotencyKey != null)
+        {
+            string cached;
+            if (TryGetIdempotent(idempotencyKey, out cached))
+            {
+                connection.Send(GameAgentProtocol.InjectReplayed(cached));
+                return;
+            }
+        }
+
+        string response;
+        bool closeConnection;
+        GameAgentProtocol.Dispatch(request, context, out response, out closeConnection);
+
+        if (request != null && request.Method == "hello" && !closeConnection)
+        {
+            helloDone = true;
+        }
+
+        if (idempotencyKey != null && response != null)
+        {
+            StoreIdempotent(idempotencyKey, response);
+        }
+
+        connection.Send(response);
+
+        if (closeConnection)
+        {
+            GameAgentLog.Warn("握手校验失败，关闭连接");
+            connection.Close(WebSocketCodec.ClosePolicyViolation, "handshake rejected");
+        }
+    }
+
+    private static string BuildIdempotencyKey(GameAgentRequest request)
+    {
+        if (request == null || string.IsNullOrEmpty(request.RequestId))
+        {
+            return null;
+        }
+
+        return request.Method + "\n" + request.RequestId;
+    }
+
+    private static bool TryGetIdempotent(string key, out string response)
+    {
+        response = null;
+
+        IdempotencyEntry entry;
+        if (!Idempotency.TryGetValue(key, out entry))
+        {
+            return false;
+        }
+
+        double ageMs = ElapsedMs(entry.Timestamp, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (ageMs > IdempotencyTtlMs)
+        {
+            Idempotency.Remove(key);
+            IdempotencyOrder.Remove(key);
+            return false;
+        }
+
+        response = entry.Response;
+        return true;
+    }
+
+    private static void StoreIdempotent(string key, string response)
+    {
+        if (!Idempotency.ContainsKey(key))
+        {
+            IdempotencyOrder.Add(key);
+        }
+
+        Idempotency[key] = new IdempotencyEntry
+        {
+            Response = response,
+            Timestamp = System.Diagnostics.Stopwatch.GetTimestamp()
+        };
+
+        while (IdempotencyOrder.Count > IdempotencyCapacity)
+        {
+            string oldest = IdempotencyOrder[0];
+            IdempotencyOrder.RemoveAt(0);
+            Idempotency.Remove(oldest);
+        }
+    }
+
+    private static double ElapsedMs(long fromTimestamp, long toTimestamp)
+    {
+        if (fromTimestamp == 0)
+        {
+            return 0;
+        }
+
+        return (toTimestamp - fromTimestamp) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    }
+}
