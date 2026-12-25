@@ -333,6 +333,7 @@ public static class GenConfig
         typeof(ScrollView.MoveItemDelegate),
 
         typeof(UIEventTrigger),
+        typeof(PangMenBattleBoard),
         typeof(UnityEngine.TouchPhase),
         typeof(UnityEngine.SystemInfo),
         typeof(UnityEngine.Shader),

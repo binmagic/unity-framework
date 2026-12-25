@@ -26,6 +26,7 @@
 		<type fullname="ScrollView+ScrollRectEvent" preserve="all"/>
 		<type fullname="ScrollView+MoveItemDelegate" preserve="all"/>
 		<type fullname="UIEventTrigger" preserve="all"/>
+		<type fullname="PangMenBattleBoard" preserve="all"/>
 		<type fullname="SettingManager" preserve="all"/>
 		<type fullname="GameKit.Base.ComponentExtensions" preserve="all"/>
 		<type fullname="GameKit.Base.TransformExtentions" preserve="all"/>

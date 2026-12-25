@@ -39,10 +39,11 @@ public static class PangMenUiPrefabGenerator
         SavePrefab(BuildStory(), "PangMenStory");
         SavePrefab(BuildLevels(), "PangMenLevels");
         SavePrefab(BuildReady(), "PangMenReady");
+        SavePrefab(BuildBattle(), "PangMenBattle");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("PangMen UI: generated 4 prefabs at " + RootDir);
+        Debug.Log("PangMen UI: generated 5 prefabs at " + RootDir);
     }
 
     private static void EnsureFolder()
@@ -91,6 +92,18 @@ public static class PangMenUiPrefabGenerator
         rt.anchorMax = new Vector2(0f, 1f);
         rt.pivot = new Vector2(0f, 1f);
         rt.anchoredPosition = new Vector2(x, -y);
+        rt.sizeDelta = new Vector2(w, h);
+        return rt;
+    }
+
+    private static RectTransform PlaceCentered(GameObject go, Transform parent, float w, float h)
+    {
+        var rt = go.GetComponent<RectTransform>();
+        rt.SetParent(parent, false);
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = Vector2.zero;
         rt.sizeDelta = new Vector2(w, h);
         return rt;
     }
@@ -285,5 +298,106 @@ public static class PangMenUiPrefabGenerator
         AddButton("StartBtn", root.transform, "准备", 125, 840, 500, 100, ButtonColor, 38f);
         AddButton("BackBtn", root.transform, "返回", 225, 960, 300, 70, ButtonAltColor, 30f);
         return root;
+    }
+
+    private static GameObject BuildBattle()
+    {
+        var root = NewRoot("PangMenBattle");
+
+        var board = NewUI("Board", root.transform);
+        Place(board, root.transform, 0, 220, 750, 1114);
+        var raw = board.AddComponent<RawImage>();
+        raw.color = Color.white;
+        raw.raycastTarget = true;
+        board.AddComponent<PangMenBattleBoard>();
+        board.AddComponent<UIEventTrigger>();
+
+        var hud = NewUI("Hud", root.transform);
+        Place(hud, root.transform, 0, 0, 750, 220);
+        AddImage(hud, new Color(0.02f, 0.03f, 0.04f, 0.88f));
+        AddButton("QuitBtn", hud.transform, "退出", 20, 20, 110, 60, ButtonAltColor, 26f);
+        AddText("TimerText", hud.transform, "00:00", 140, 20, 140, 50, 30, TextColor, TextAlignmentOptions.Center);
+        AddText("PhaseText", hud.transform, "抢房", 280, 20, 260, 50, 26, GoldColor, TextAlignmentOptions.Center);
+        AddButton("SpeedBtn", hud.transform, "×1", 550, 20, 180, 60, ButtonAltColor, 26f);
+        AddText("LingText", hud.transform, "灵渣：0", 20, 80, 220, 40, 24, TextColor);
+        AddText("ShenText", hud.transform, "灵香灰：0", 250, 80, 220, 40, 24, TextColor);
+        AddText("RoomText", hud.transform, "未入住", 480, 80, 250, 40, 24, TextColor);
+        AddText("DetailText", hud.transform, "", 20, 125, 710, 40, 22, MutedColor);
+        AddText("ToastText", hud.transform, "", 20, 170, 710, 40, 22, GoldColor, TextAlignmentOptions.Center);
+
+        var joy = NewUI("JoystickArea", root.transform);
+        Place(joy, root.transform, 20, 954, 360, 360);
+        AddImage(joy, new Color(0f, 0f, 0f, 0f), true);
+        var joyBase = NewUI("JoystickBase", joy.transform);
+        PlaceCentered(joyBase, joy.transform, 220, 220);
+        AddImage(joyBase, new Color(0.2f, 0.3f, 0.4f, 0.35f), false);
+        var joyHandle = NewUI("JoystickHandle", joy.transform);
+        PlaceCentered(joyHandle, joy.transform, 80, 80);
+        AddImage(joyHandle, new Color(0.7f, 0.8f, 0.9f, 0.6f), false);
+
+        AddButton("RepairBtn", root.transform, "修复", 520, 1150, 200, 80, ButtonAltColor, 26f);
+        AddButton("ZoomInBtn", root.transform, "放大", 520, 1060, 95, 70, ButtonAltColor, 22f);
+        AddButton("ZoomOutBtn", root.transform, "缩小", 625, 1060, 95, 70, ButtonAltColor, 22f);
+        AddButton("CenterBtn", root.transform, "回中", 520, 1240, 200, 70, ButtonAltColor, 24f);
+
+        BuildBuildPanel(root.transform);
+        BuildUpgradePanel(root.transform);
+        BuildResultPanel(root.transform);
+        return root;
+    }
+
+    private static void BuildBuildPanel(Transform root)
+    {
+        var panel = NewUI("BuildPanel", root);
+        Place(panel, root, 75, 380, 600, 610);
+        AddImage(panel, new Color(0.07f, 0.10f, 0.13f, 0.98f));
+        AddText("BuildTitle", panel.transform, "建造", 20, 20, 560, 60, 36, GoldColor, TextAlignmentOptions.Center);
+        AddBuildRow(panel.transform, 1, 100);
+        AddBuildRow(panel.transform, 2, 220);
+        AddBuildRow(panel.transform, 3, 340);
+        AddButton("BuildCloseBtn", panel.transform, "关闭", 20, 500, 560, 80, ButtonAltColor, 28f);
+        panel.SetActive(false);
+    }
+
+    private static void AddBuildRow(Transform parent, int index, float y)
+    {
+        AddButton("Build" + index + "Btn", parent, "", 20, y, 560, 110, PanelColor, 28f);
+        var go = parent.Find("Build" + index + "Btn").gameObject;
+        var label = go.transform.Find("Text");
+        if (label != null)
+        {
+            Object.DestroyImmediate(label.gameObject);
+        }
+        AddText("Build" + index + "Name", go.transform, "", 16, 12, 528, 44, 26, TextColor, TextAlignmentOptions.Left);
+        AddText("Build" + index + "Cost", go.transform, "", 16, 58, 528, 36, 20, MutedColor);
+    }
+
+    private static void BuildUpgradePanel(Transform root)
+    {
+        var panel = NewUI("UpgradePanel", root);
+        Place(panel, root, 75, 400, 600, 610);
+        AddImage(panel, new Color(0.07f, 0.10f, 0.13f, 0.98f));
+        AddText("UpgradeTitle", panel.transform, "升级", 20, 20, 560, 60, 36, GoldColor, TextAlignmentOptions.Center);
+        AddText("UpgradeName", panel.transform, "", 20, 80, 560, 50, 28, TextColor, TextAlignmentOptions.Center);
+        AddText("UpgradeCurrent", panel.transform, "", 20, 135, 560, 80, 22, MutedColor);
+        AddText("UpgradeNext", panel.transform, "", 20, 220, 560, 80, 22, TextColor);
+        AddText("UpgradeCost", panel.transform, "", 20, 305, 560, 50, 22, GoldColor);
+        AddText("UpgradeReason", panel.transform, "", 20, 355, 560, 60, 22, MutedColor);
+        AddButton("UpgradeBtn", panel.transform, "升级", 20, 420, 560, 90, ButtonColor, 30f);
+        AddButton("UpgradeCloseBtn", panel.transform, "关闭", 20, 520, 560, 70, ButtonAltColor, 26f);
+        panel.SetActive(false);
+    }
+
+    private static void BuildResultPanel(Transform root)
+    {
+        var panel = NewUI("ResultPanel", root);
+        Place(panel, root, 75, 280, 600, 730);
+        AddImage(panel, new Color(0.07f, 0.10f, 0.13f, 0.98f));
+        AddText("ResultTitle", panel.transform, "结算", 20, 20, 560, 70, 40, GoldColor, TextAlignmentOptions.Center);
+        AddText("ResultText", panel.transform, "", 20, 100, 560, 220, 24, TextColor);
+        AddText("ResultReward", panel.transform, "", 20, 330, 560, 180, 22, MutedColor);
+        AddButton("AgainBtn", panel.transform, "再来一局", 20, 520, 560, 90, ButtonColor, 30f);
+        AddButton("LobbyBtn", panel.transform, "返回大厅", 20, 620, 560, 80, ButtonAltColor, 28f);
+        panel.SetActive(false);
     }
 }

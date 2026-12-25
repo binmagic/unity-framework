@@ -1333,6 +1333,7 @@ UIManager.Startup = Startup
 UIManager.GetWindow = GetWindow
 UIManager.OpenWindow = OpenWindow
 UIManager.DestroyWindow = DestroyWindow
+UIManager.CloseWindow = DestroyWindow
 UIManager.IsWindowOpen = IsWindowOpen
 UIManager.DestroyWindowByLayer = DestroyWindowByLayer
 UIManager.DestroyAllWindow = DestroyAllWindow

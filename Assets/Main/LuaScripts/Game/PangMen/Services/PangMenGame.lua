@@ -107,10 +107,21 @@ function PangMenGame:BackToLevels()
 end
 
 function PangMenGame:StartBattle(levelId)
-    UIUtil.ShowTips('战斗界面将在 P3 下一步接入')
+    if not self.cfg:levelDef(levelId) then
+        UIUtil.ShowTips('关卡不存在')
+        return
+    end
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenReady)
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenBattle, levelId)
+end
+
+function PangMenGame:RestartBattle(levelId)
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenBattle)
+    self:StartBattle(levelId)
 end
 
 function PangMenGame:BackToLobby()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenBattle)
     UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenLevels)
     UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenReady)
     self:OpenLobby()
