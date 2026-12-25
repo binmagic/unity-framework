@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；下一步 M2 观察（只读）。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；下一步 M3 动作（click 先行）。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -55,7 +55,7 @@
 
 `Framework/UI/Component/` 实际存在：`UIButton`、`UIInput`、`UITMPInput`、`UIToggle`、`UISlider`、`UIDropdown`、`UITMPDropdown`、`UIScrollRect`、`UIScrollView`、`UIScrollViewEx`、`UIScrollViewExclusive`、`UIScrollPage`、`UILoopListView2`、`UIUnlimitedScrollView`、`GridInfinityScrollView`、`HorizontalInfinityScrollView`、`UIEventTrigger`、`UIText`、`UINewText`、`UITextMeshProUGUI`、`UITextMeshProUGUIEx`、`UINewTMPText`、`UITweenNumberText`；`ComponentExt/`：`UIButton_LongPress`、`UIEmpty4Raycast`、`GetHDRIntensity`。
 
-> **待回填**：技术实现 §4.2 的「组件类 → kind」表缺 `UIToggle`、`UITMPInput`、`UITMPDropdown`、`UIUnlimitedScrollView`、`UIScrollViewExclusive`、`UIText`。M2 开工时一并补齐（见 T2.6）。
+> **已回填（M2 T2.6）**：技术实现 §4.2 的「组件类 → kind」表已按上述清单补全（43 个类全部有归属），真源为 `Provider/KindMap.lua`。
 
 ### 0.6 测试与环境
 
@@ -158,7 +158,7 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 再另开终端跑 `GAME_AGENT_PROJECT=<工程> node Tools/game-mcp/scripts/bridge-smoke.mjs`。verdict 落 `Logs/game-agent/m1-bridge-verdict.json`。
 harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成败都还原。
 
-## 4. M2 观察（只读，3–4 人日）
+## 4. M2 观察（只读，3–4 人日）—— 已完成（2026-12-25）
 
 目标：Agent 能「看懂当前界面」，但一个动作都不能做。
 
@@ -175,6 +175,31 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 | T2.9 | 桥侧 `observe` | `GameAgentProtocol` 接 `observe`（`view / window / node / filter / sinceSeq / detail`），节流 100ms（重复请求回缓存 + `cached: true`） | T2.5 | `observe(screen)` 主线程 ≤ 8ms（40 控件内） |
 
 **M2 验收（整体）**：对 Demo 四窗口输出稳定 nodeId 与控件清单；新会话仅凭 `observe` 就能回答「现在在哪个界面、有哪些按钮能做什么」。
+
+### 4.1 实际产出与验收结果（2026-12-25）
+
+- Lua provider（`Assets/Main/LuaScripts/Util/GameAgent/`）：`GameAgentMain.lua` + `Provider/{Json, NodeId, WindowProvider, Tree, KindMap, ControlProvider, Digest, Snapshot}.lua`。
+- 桥侧：`GameAgentObserve.cs`（observe 分发 + rect + 遮挡 + 节流 + seq）、`GameAgentProtocol.cs` 接 `observe`、`GameAgentPump.cs` 的 seq 改由 observe 分配、`GameAgentLua.cs` 增加 provider 懒加载、`GameAgentLog.cs` 的 Verbose 改内存镜像。
+- 验收：`Spikes/M2ObserveHarness.cs`（batchmode，需先切 `Assets/launcher.unity`）+ `Tools/game-mcp/scripts/observe-smoke.mjs`（Node ≥ 22，带契约心跳）。
+- 结果：**第一轮 21 项 + 第二轮 2 项全绿**，`Logs/game-agent/m2-observe-verdict.json` 为 `{"pass":true,"failures":0}`；退出播放态后桥停、`session.json` 清理、端口释放均已复核。
+- 离线单测（临时，不入库）：Json / Digest（FNV-1a 32 三个已知向量）/ NodeId（假 Transform 树）三套全绿。
+
+### 4.2 与原计划的偏差
+
+| 项 | 计划 | 实际 | 原因 |
+|---|---|---|---|
+| UGUI 补扫执行侧 | 桥 C# 侧 `GetComponentsInChildren` | **Lua 侧**单次遍历 + 探测（`Provider/Tree.lua`） | nodeId 路径算法只有 Lua 一份实现，补扫必须同源，否则同一控件两种 id |
+| `rect` / 遮挡 | 计划未指定执行侧（T2.5 写 Lua） | **桥 C# 侧**按 `instanceId` 计算 | `CS.UnityEngine.Vector3` 被 Lua 覆盖，Lua 侧拿不到 `Vector3[]` 与 `typeof` |
+| 节流缓存 | 缓存整条响应 | 只缓存 `result`，每次用当次请求 id 重新包信封，并标 `cached: true/false` | 复用旧信封 id 会让客户端等不到自己的 id |
+| `Resolve` | T2.8 独立验收 | M2 内由 `observe(node)` 覆盖解析路径；`GameAgent.Resolve` 已实现但未单独端到端验证 | 契约 11 个 method 里没有 `resolve` |
+| alias | 设计里 nodeId 支持 `@alias` | M2 无 alias 表，`@alias` 一律 `NODE_NOT_FOUND` | alias 属 M6 Pack 范围 |
+
+### 4.3 M2 遗留（进 M3 / M4 / M5）
+
+- `sinceSeq` 的严格语义与 `DrainEvents` 真实缓冲留 M4；`diff` 目前与「上一次 observe」比较。
+- 虚拟列表 cell 的 `[key]` / `[#index]` 需 M5 的 `DemoAgentFixture` 夹具才能覆盖。
+- `flow` / `hints` / `gameplay` 目前为空（Pack 未接，M6）。
+- 关闭域重载配置与 `quitting` 路径仍未单独验证（技术实现 R8，M1 起遗留）。
 
 ## 5. M3 动作（click 先行，2–3 人日）
 

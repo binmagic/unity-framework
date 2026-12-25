@@ -14,11 +14,28 @@ public static class GameAgentLog
     private const string Prefix = "[GameAgent] ";
     private const string VerbosePref = "GameAgent.Verbose";
 
+    /// <summary>
+    /// Verbose 开关的内存镜像。
+    /// EditorPrefs 只能在主线程读，而连接线程（读循环 / 写失败）也会打 VerboseLog，
+    /// 直接读 EditorPrefs 会在连接线程抛 UnityException 并把连接拆掉。
+    /// </summary>
+    private static bool verboseCached;
+
     /// <summary>是否打印逐请求的详细日志（默认关，避免刷 Console）。</summary>
     public static bool Verbose
     {
-        get { return EditorPrefs.GetBool(VerbosePref, false); }
-        set { EditorPrefs.SetBool(VerbosePref, value); }
+        get { return verboseCached; }
+        set
+        {
+            verboseCached = value;
+            EditorPrefs.SetBool(VerbosePref, value);
+        }
+    }
+
+    /// <summary>主线程调用：把 EditorPrefs 里的开关同步到内存镜像。</summary>
+    public static void RefreshVerbose()
+    {
+        verboseCached = EditorPrefs.GetBool(VerbosePref, false);
     }
 
     public static void Info(string message)
@@ -28,7 +45,7 @@ public static class GameAgentLog
 
     public static void VerboseLog(string message)
     {
-        if (Verbose)
+        if (verboseCached)
         {
             Debug.Log(Prefix + message);
         }

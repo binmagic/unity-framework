@@ -154,6 +154,23 @@
 | 窗口就绪判定 | `window.View ~= nil` 时 `view.gameObject` / `view.transform` 可能仍是 nil（窗口尚未 Open） | 判定「可观察」须同时满足 `window.State == WindowState.Open(2)` 且 `view.transform ~= nil and view.gameObject ~= nil` |
 | `require` 懒加载（S3） | `require "Util.GameAgent.*"` 免登记命中，重复 require 复用 `package.loaded`；模块不存在时抛 Lua 错误（`no such file … in CustomLoaders!`） | 桥首次请求时懒加载；加载失败按 `GAME_ERROR` 处理，不静默 |
 
+### 0.20 M2 观察实测踩坑（实现时直接避开）
+
+M2 验收执行器：`Assets/Editor/GameAgent/Spikes/M2ObserveHarness.cs`（batchmode `-executeMethod M2ObserveHarness.RunBatch`，**不要加 `-quit`**）+ 外部冒烟 `Tools/game-mcp/scripts/observe-smoke.mjs`；产物落 `Logs/game-agent/`（`m2-observe-ready.json` / `m2-observe-node.json` / `m2-observe-node.json.2` / `m2-observe-verdict.json`）。
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| batchmode 起的是空场景 | `EditorApplication.EnterPlaymode()` 后 `ApplicationLaunch` 不跑，Lua 虚拟机永远起不来，`observe` 回 `BRIDGE_UNREACHABLE` | 验收执行器进 Play 前先 `EditorSceneManager.OpenScene("Assets/launcher.unity")`（只切场景，下一帧再进 Play）；交互式运行且当前场景有未保存改动时先问用户 |
+| 连接线程读 `EditorPrefs` | 读循环 / 写失败路径打 `VerboseLog` → `EditorPrefs.GetBool` 抛 `UnityException: GetBool can only be called from the main thread`，连接被拆 | `GameAgentLog.Verbose` 只读内存镜像，`RefreshVerbose()` 在主线程（泵 `Initialize`）同步一次 |
+| 节流缓存存了整条响应 | 同参数第二次请求命中缓存，回放的信封里还是上一次请求的 `id`，客户端等不到自己的 id → 10s 后撞上 `serverIdleTimeoutMs` 被拆连接 | 缓存只存 `result` 本体，每次用当次 `request.Id` 重新包信封；命中时在 result 上标 `cached: true`，未命中显式 `cached: false` |
+| 客户端不发心跳 | 契约 `clientPingIntervalMs=5000 / serverIdleTimeoutMs=10000`，只要有一次超过 10s 无帧就被拆 | 客户端 hello 成功后每 4s 发一次 `ping`（hello 前不能发——桥要求首帧必须是 hello） |
+| 组件表键 ≠ transform id | `view.components` 的键是 `gameObject:GetInstanceID()`，树按 `transform:GetInstanceID()` 建索引 → 组件表永远匹配不到树节点，`_nodeName` 变 `?`、`_depth` 恒 0、label 取不到 | 树同时给 `byId`（transform）与 `byGoId`（gameObject）两份索引；控件条目的 `instanceId` 一律用 gameObject 的 id |
+| 自带 JSON 丢数字键 | 对象分支只收字符串键，纯数组表（`{a, b, c}`）编码成 `{}`，字段"凭空消失" | 数组必须 `Json.Array{}` 包装；编码器另加兜底：普通表若只有连续整数键则按数组编码（空表仍按对象） |
+| `CS["A.B.C"]` 取不到类型 | XLua 的 `CS` 表按整名索引拿不到嵌套类型，`typeof` 失败 → 原生组件探测全空、补扫 0 命中 | 先按点分路径逐级取字段（`CS.UnityEngine.UI.Button`），失败再退回整名索引；`typeof` 不可用时直接把类型对象给 `GetComponent` |
+| Lua 5.3 十六进制字面量溢出 | `0xcbf29ce484222325` / `0xFFFFFFFFFFFFFFFF` 超过 2^63 退化成 float，与 `&` 同用直接报错 | digest 用 FNV-1a 32 位 |
+| `EditorApplication.isBatchMode` 不存在 | 2022.3 编译报 CS0117 | 用 `Application.isBatchMode` |
+| provider 未被 `Global.lua` 加载 | `GameAgent.*` 取不到，桥回 `GAME_ERROR: Lua 函数不存在` | 桥侧懒加载：`GameAgent.*` 首次取不到时 `pcall(require, "Util.GameAgent.GameAgentMain")` 并校验 `_G.GameAgent`；**不改 `Global.lua`**（运行时零影响） |
+
 ## 1. 模块边界与落位
 
 ```
@@ -164,17 +181,25 @@ Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然�
   GameAgentPump.cs        EditorApplication.update 主线程泵 + 生命周期钩子 + 幂等/deadline/hello 门禁
   GameAgentProtocol.cs    JSON-RPC 精简版信封、method 表、GAP 错误码 → 三类码映射、hello/ping 分发
   GameAgentSession.cs     session.json 写入/清理、端口退避、陈旧判定
-  GameAgentLog.cs         统一日志出口（Verbose 开关、token 掩码）
+  GameAgentLog.cs         统一日志出口（Verbose 开关、token 掩码；Verbose 只读内存镜像，连接线程不碰 EditorPrefs）
+  GameAgentObserve.cs     observe 分发、Lua 快照富化、归一化 rect、射线遮挡、100ms 节流缓存、seq 分配〔M2〕
   GameAgentInput.cs       射线校验 + ExecuteEvents 注入（click/input/set/drag 原语）〔M3〕
   GameAgentCapture.cs     帧末截图、降采样〔M9〕
-  GameAgentLua.cs         LuaEnv.Global.GetInPath<LuaFunction> + Call<string> 统一包装
+  GameAgentLua.cs         LuaEnv.Global.GetInPath<LuaFunction> + Call<string> 统一包装；`GameAgent.*` 首次取不到时懒加载 provider
   GameAgentMenu.cs        菜单：开关、端口查看、导出 manifest 快照、allowGm 开关（EditorPrefs）
-  Spikes/                 M0 探针执行器、M1 桥验收执行器（可重跑）
+  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器（可重跑）
   Tests/                  帧编解码 / JSON / 协议层 / 契约一致性的 EditMode 单测
 
 Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（不新建顶层目录）
   GameAgentMain.lua       唯一入口：懒加载、请求分发、错误包装（全局表 GameAgent）
-  Provider/*.lua          窗口栈/组件表扫描、nodeId 生成、flow、hints、事件缓冲
+  Provider/Json.lua       自带 JSON 编解码（数组 / 对象 / null 显式表达，键序稳定；不用 rapidjson）
+  Provider/NodeId.lua     nodeId 单一真源：生成 / 解析 / 反查 / 缓存
+  Provider/WindowProvider.lua  窗口枚举与排序、层名、就绪判定
+  Provider/Tree.lua       单次遍历 UGUI 树 + 原生交互 / 文本探测 + label 查找
+  Provider/KindMap.lua    组件类 → kind / actions / 状态读取器（`Component/` 39 类 + `ComponentExt/` 4 类全覆盖）
+  Provider/ControlProvider.lua  两路采集（Lua 组件表 + UGUI 补扫）与控件组装
+  Provider/Digest.lua     规范化串 + FNV-1a 32 位
+  Provider/Snapshot.lua   五视图组装与裁剪
   Registry/*.lua          RegisterQuery / RegisterAction / RegisterAlias / RegisterSummary / RegisterPolicy
   Plan.lua                动作计划生成（macro 展开、参数代入）与条件评估
   Schema.lua              参数校验（类型/必填/范围/枚举）与 describe 输出
@@ -187,6 +212,8 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
   src/policy/*            风险闸、deny 规则、审计落盘
   src/clients/*           客户端适配表（配置写入方式）
   protocol/gap-v1.json    M0 冻结的协议契约（method / 错误码 / Snapshot / Receipt 字段）
+  scripts/bridge-smoke.mjs   M1 桥冒烟（Node ≥ 22，零依赖）
+  scripts/observe-smoke.mjs  M2 观察冒烟（Node ≥ 22，零依赖，带契约心跳）
   bin/game-mcp            init / doctor 子命令
 ```
 
@@ -261,24 +288,37 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 | 来源 | 遍历方式 | 优先级 |
 |---|---|---|
 | Lua 组件表 | `window.View.components`（`UIBaseContainer.lua:145` 登记）按 InstanceID → 组件类 | 高（业务已认领的控件，语义明确） |
-| UGUI 补扫 | 窗口根 `GetComponentsInChildren(true)` 找 `Button / Toggle / Slider / InputField / TMP_InputField / ScrollRect / Dropdown` 及实现 `IPointerClickHandler` 的自定义组件（桥 C# 侧执行） | 低（仅补 Lua 未绑定的） |
+| UGUI 补扫 | **Lua 侧**单次遍历窗口 UGUI 树（`Provider/Tree.lua`），逐节点探测 `Button / Toggle / Slider / InputField / TMP_InputField / ScrollRect / Dropdown / TMP_Dropdown` 及实现 `IPointerClickHandler` 的组件，仅补 Lua 未认领的节点 | 低（仅补 Lua 未绑定的） |
 
-组件类 → `kind` 映射（Lua 侧组件目录 `Framework/UI/Component/`）：
+> **M2 落地修正**：原计划把补扫放桥 C# 侧，实际放在 Lua 侧——nodeId 路径算法只有 Lua 一份实现（`Provider/NodeId.lua`），补扫命中的节点必须与组件表命中的节点走同一套路径规则，否则同一控件会出现两种 id。桥侧只负责几何与命中（rect / 遮挡），因为 `Common/Tools/UnityEngine/Vector3.lua:699` 把 `CS.UnityEngine.Vector3` 覆盖成纯 Lua 表，Lua 侧 `typeof` 与 `GetWorldCorners` 的 `Vector3[]` 都用不了。
 
-| Lua 组件 | kind | 可用 actions | 状态来源 |
+**instanceId 语义（易踩）**：UI 框架组件表的键是 `gameObject:GetInstanceID()`，而 `transform:GetInstanceID()` 是另一个值。树索引必须同时给两份（`byId` / `byGoId`），控件条目上的 `instanceId` 一律用 **gameObject 的 id**——桥侧 `EditorUtility.InstanceIDToObject(id)` 要能取到 GameObject 才能算 rect。
+
+**冗余去重**：仅靠 `IPointerClickHandler` 命中、且祖先已被 Lua 组件表认领的节点不单独成控件（按钮里的文字 / 图标常带转发点击的处理器，单列会出现「同一控件两个 id」，Agent 不知道该点哪个）；祖先被认领但自身有原生交互组件的（真按钮嵌在 cell 里）照常保留。计数进 `stats.skippedRedundant`。
+
+组件类 → `kind` 映射（Lua 侧组件目录 `Framework/UI/Component/` 39 类 + `ComponentExt/` 4 类，**M2 T2.6 已全量落地**，真源 `Provider/KindMap.lua`）：
+
+| Lua 组件（`__cname`） | kind | 可用 actions | 标签 / 状态来源 |
 |---|---|---|---|
-| `UIButton` | `button` | `ui.click` | `unity_uibutton.interactable`、`stopClicking`、`gameObject.activeInHierarchy` |
-| `ComponentExt/UIButton_LongPress` | `button`（`longPress` 标签） | `ui.click`、`ui.longPress` | 同上 |
-| `UIInput` | `input` | `ui.input`、`ui.clear` | `text`、`interactable`、`characterLimit` |
-| `UIDropdown` | `select` | `ui.set`（按 value / index） | `value`、选项文本列表 |
-| `UISlider` / `UIScrollPage` | `slider` / `tabs` | `ui.set` | `value`、`min/max`、页数 |
-| `UIScrollRect` / `UIScrollView` / `UILoopListView2` / `GridInfinityScrollView` / `HorizontalInfinityScrollView` / `UIScrollViewEx` | `scroll` / `list` | `ui.drag`、`ui.scroll` | `normalizedPosition`、内容尺寸、可见区 |
-| `UIEventTrigger` | `button`（无 Button 组件） | `ui.click` | 目标 GameObject 激活态 |
-| `UITextMeshProUGUI(Ex)` / `UINewText` / `UINewTMPText` | `label`（只读） | — | 文本内容 |
-| `UIImage` / `UIRawImage` / `UICanvas` / `UIShadow` 等 | 不进 controls | — | — |
+| `UIButton` | `button` | `ui.click` | `unity_uibutton.interactable`、`stopClicking`（进 `hint`）、`safeClickMode` → `safeClick` |
+| `ComponentExt/UIButton_LongPress` | `button` | `ui.click`、`ui.longPress` | `longPress` |
+| `UIEventTrigger` | `button` | `ui.click` | `eventTrigger`；`unity_event_trigger.enabled` |
+| `UIToggle` | `toggle` | `ui.set` | `unity_uitoggle.interactable / isOn` |
+| `UIInput` / `UITMPInput` | `input` | `ui.input`、`ui.clear` | `text`、`interactable`、`characterLimit`；密码框打 `password` 标签并进 `hint`（动作侧一律 `POLICY_DENIED`） |
+| `UISlider` | `slider` | `ui.set` | `value`、`min/max` |
+| `UIDropdown` / `UITMPDropdown` | `select` | `ui.set`（按 value / index） | `value`、选项文本 |
+| `UIScrollPage` | `tab` | `ui.set`、`ui.drag` | 页位读内部 `ScrollRect.horizontalNormalizedPosition`（`currentPageIndex` 是 private） |
+| `UIScrollRect` | `scroll` | `ui.drag`、`ui.scroll` | `normalizedPosition`、内容尺寸 |
+| `UIScrollView` / `UIScrollViewEx` / `UnlimitedScrollView` / `UILoopListView2` / `GridInfinityScrollView` / `HorizontalInfinityScrollView` | `list` | `ui.drag`、`ui.scroll` | `loop` / `dataDriven` / `unlimited` / `virtual` / `grid` / `horizontal` 标签 |
+| `UIScrollViewExclusive` | `scroll` | `ui.drag` | `exclusive` |
+| `UIText` / `UINewText` / `UITextMeshProUGUI` / `UITextMeshProUGUIEx` / `NewTMPText` / `UITweenNumberText` | `label`（只读） | — | 文本内容 |
+| `UIImage` / `UIRawImage` / `UICanvas` / `UICanvasGroup` / `UIShadow` / `UIOutline` / `UILayoutElement` / `UIHorizontalOrVerticalLayoutGroup` / `UIAnimator` / `UISimpleAnimation` / `UISpine` / `CircleImage` / `UIPlayerHead` / `UIPlayerHeadNew` / `UICommonHead` / `UIBoxCollider2D` / `UILayerComponent` / `ComponentExt/UIEmpty4Raycast` / `ComponentExt/GetHDRIntensity` | 不进 controls | — | — |
+
+> 两个 `__cname` 与文件名不一致的类：`UIUnlimitedScrollView.lua` → `UnlimitedScrollView`、`UINewTMPText.lua` → `NewTMPText`（映射表按 `__cname` 查）。
+> 未登记的组件类不猜 `kind`，只进 `_unknownClasses` 供映射表完备性检查（技术实现 R3）。
 
 - `label` 文本读取要**去富文本标签**、截断（默认 40 字符）、保留原始值在 `view=node` 详情里。
-- `rect`：用 `RectTransform.GetWorldCorners` → 目标 Canvas 相机投影到屏幕 → 归一化到 `[0,1]`（以 `Screen.width/height` 为准）；完全在屏幕外或面积为 0 的控件不进 `screen` 视图。
+- `rect`：**桥侧**按 `instanceId` 取 `RectTransform` → `GetWorldCorners` → 目标 Canvas 相机投影到屏幕 → 归一化到 `[0,1]`（以 `Screen.width/height` 为准，左上原点）；面积为 0 / 对象已销毁的 `rect` 留 `null` 且不进 `screen` 视图。遮挡同样在桥侧用 `EventSystem.RaycastAll` 判定（命中自身或后代算未遮挡）。
 - 列表虚拟化（`UILoopListView2` 等）只存在可见 cell：cell 的 `nodeId` 带 `[key]`；不可见项通过 `ui.scroll` / `ui.drag` 滚出后再观察。
 - 排序：`screen` 视图按「层级 OrderInLayer 降序 → 窗口栈顶优先 → 视觉从上到下、从左到右」排序，让 Agent 先看到最上层。
 
@@ -296,7 +336,7 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 ### 4.4 seq 与 digest
 
 - `seq`：**由桥（C#）统一分配**的单调计数器。Lua 侧事件缓冲带自己的本地序号 `lseq`；桥每帧拉取新事件并映射为全局 `seq`，`observe` 前先拉一次，保证「快照的 seq ≥ 已发生事件」。`events.since` 用全局 seq。
-- `digest`：对「`flow` + 窗口栈（id/state/layer）+ 每个控件的（id + 状态位 + value 摘要）+ flags」规范化排序后做 FNV-1a / xxHash64。用途：`game_wait.until=stable` 与 `diff` 的廉价比较。digest 由 Lua provider 计算（它最清楚状态来源），桥只做透传与比较。
+- `digest`：对「`flow` + 窗口栈（id/state/layer）+ 每个控件的（id + 状态位 + value 摘要）+ flags」规范化排序后做 FNV-1a。**M2 落地用 32 位**（`0x811c9dc5 / 0x01000193 / 0xFFFFFFFF`）：Lua 5.3 的十六进制整数字面量超过 2^63 会退化成 float，64 位 FNV 的 `0xcbf29ce484222325` 与 `&` 一起用会直接报错。用途：`game_wait.until=stable` 与 `diff` 的廉价比较。digest 由 Lua provider 计算（它最清楚状态来源），桥只做透传与比较。
 - 控件状态变化检测：不做全量轮询。来源三路——`EventId.OpenUI/CloseUI`（窗口级）、组件 `OnEnable/OnDisable` 与 `SetActive` 的**观察钩子**（在 provider 层包一层，见 §6）、Pack 显式事件。无法挂钩的变化（如纯数据驱动的文本刷新）由 `screen` 视图按需重算，不保证逐帧一致——这正是 `digest` 只覆盖关键状态的原因。
 
 ### 4.5 事件环（拉取式）
@@ -520,7 +560,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 | # | 任务 | 验收 |
 |---|---|---|
 | T1 | Editor 泵 + `TcpListener` + 最小 RFC6455（M0 已定）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测）｜**已完成（2026-12-25）**：77 项单测全绿 + Node 冒烟 7 项全绿 + 生命周期 4 项全绿；两种域重载配置仍只测了默认配置 |
-| T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单 |
+| T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单｜**已完成（2026-12-25）**：`observe` 五视图 + nodeId + 控件清单 + digest + 节流全部端到端通过（Node 冒烟 21 + 2 项全绿，`m2-observe-verdict.json` 为 `pass: true / failures: 0`）；实测踩坑见 §0.20，与原计划的偏差见实施计划 §4 |
 | T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码 |
 | T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |
 | T5 | `input / set / drag` + 写入回读（**前置：补 `DemoAgentFixture` 夹具窗口**，已获批） | 输入框 / 开关 / 滑条 / 滚动各自通过用例 |

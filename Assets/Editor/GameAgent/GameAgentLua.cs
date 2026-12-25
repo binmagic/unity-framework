@@ -23,6 +23,12 @@ public static class GameAgentLua
     private static readonly Dictionary<string, LuaFunction> FunctionCache =
         new Dictionary<string, LuaFunction>(StringComparer.Ordinal);
 
+    /// <summary>Lua provider 入口模块（契约 luaProvider.module）。</summary>
+    private const string ProviderModule = "Util.GameAgent.GameAgentMain";
+
+    /// <summary>provider 是否已尝试过懒加载（失败也不重试，避免每帧刷错误日志）。</summary>
+    private static bool providerLoadAttempted;
+
     private static LuaEnv cachedEnv;
 
     /// <summary>Lua 虚拟机是否已就绪（未进 Play / 未起 Lua 时为 false）。</summary>
@@ -70,6 +76,7 @@ public static class GameAgentLua
 
         FunctionCache.Clear();
         cachedEnv = null;
+        providerLoadAttempted = false;
     }
 
     /// <summary>
@@ -98,20 +105,11 @@ public static class GameAgentLua
         LuaFunction fn;
         if (!FunctionCache.TryGetValue(path, out fn) || fn == null)
         {
-            try
+            string resolveError;
+            if (!TryResolve(env, path, out fn, out resolveError))
             {
-                fn = env.Global.GetInPath<LuaFunction>(path);
-            }
-            catch (Exception e)
-            {
-                fault = GameAgentFault.Create("GAME_ERROR", "取 Lua 函数失败: " + path + " — " + e.Message, null);
-                return false;
-            }
-
-            if (fn == null)
-            {
-                fault = GameAgentFault.Create("GAME_ERROR", "Lua 函数不存在: " + path,
-                    "确认 Lua provider 已加载（Util/GameAgent/GameAgentMain.lua）");
+                fault = GameAgentFault.Create("GAME_ERROR", resolveError,
+                    "确认 Lua provider 已加载（" + ProviderModule + "）");
                 return false;
             }
 
@@ -130,6 +128,95 @@ public static class GameAgentLua
                 "Lua 调用失败: " + path + " — " + baseEx.GetType().Name + ": " + baseEx.Message,
                 "附 core.errors 最近一条，不带入死循环");
             fault.Hint = Truncate(baseEx.ToString(), MaxTracebackBytes);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 取全局路径上的 Lua 函数。GameAgent.* 首次取不到时懒加载 provider 模块再试一次。
+    /// 之所以不改 Global.lua：provider 只在 Editor 里被桥用到，运行时必须零影响。
+    /// </summary>
+    private static bool TryResolve(LuaEnv env, string path, out LuaFunction fn, out string error)
+    {
+        fn = null;
+        error = null;
+
+        try
+        {
+            fn = env.Global.GetInPath<LuaFunction>(path);
+        }
+        catch (Exception e)
+        {
+            error = "取 Lua 函数失败: " + path + " — " + e.Message;
+            return false;
+        }
+
+        if (fn != null)
+        {
+            return true;
+        }
+
+        if (!path.StartsWith("GameAgent.", StringComparison.Ordinal) || providerLoadAttempted)
+        {
+            error = "Lua 函数不存在: " + path;
+            return false;
+        }
+
+        providerLoadAttempted = true;
+
+        string requireError;
+        if (!TryRequireProvider(env, out requireError))
+        {
+            error = "加载 Lua provider 失败: " + ProviderModule + " — " + requireError;
+            return false;
+        }
+
+        try
+        {
+            fn = env.Global.GetInPath<LuaFunction>(path);
+        }
+        catch (Exception e)
+        {
+            error = "取 Lua 函数失败: " + path + " — " + e.Message;
+            return false;
+        }
+
+        if (fn == null)
+        {
+            error = "Lua 函数不存在: " + path + "（provider 已加载但未暴露该函数）";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>require provider 模块并确认它把 GameAgent 注入了全局表。</summary>
+    private static bool TryRequireProvider(LuaEnv env, out string error)
+    {
+        error = null;
+
+        try
+        {
+            object[] ret = env.DoString(
+                "local ok, err = pcall(require, '" + ProviderModule + "')\n" +
+                "if not ok then return tostring(err) end\n" +
+                "if _G.GameAgent == nil then return 'provider 未注入全局表 GameAgent' end\n" +
+                "return ''",
+                "GameAgentRequire");
+
+            string message = ret != null && ret.Length > 0 ? ret[0] as string : null;
+            if (!string.IsNullOrEmpty(message))
+            {
+                error = Truncate(message, MaxTracebackBytes);
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception e)
+        {
+            Exception baseEx = e is AggregateException ? ((AggregateException)e).GetBaseException() : e;
+            error = Truncate(baseEx.GetType().Name + ": " + baseEx.Message, MaxTracebackBytes);
             return false;
         }
     }

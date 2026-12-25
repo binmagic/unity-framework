@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentLog
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentLog
  * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
  * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -77,7 +77,7 @@ public static class GameAgentPump
 
         public long CurrentSeq
         {
-            get { return 0; }
+            get { return GameAgentObserve.CurrentSeq; }
         }
 
         public long NowMs
@@ -200,6 +200,8 @@ public static class GameAgentPump
 
     private static void Initialize()
     {
+        // Verbose 开关的内存镜像必须先在主线程同步好，连接线程只读镜像。
+        GameAgentLog.RefreshVerbose();
         InstallHooks();
         GameAgentSession.CleanupStale();
         EnsureRunning();
@@ -350,6 +352,7 @@ public static class GameAgentPump
         current.Stop();
 
         GameAgentLua.Reset();
+        GameAgentObserve.Reset();
         GameAgentSession.Cleanup();
 
         Idempotency.Clear();

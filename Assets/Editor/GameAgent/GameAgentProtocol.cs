@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 GameAgentJson（桥自带 JSON）、GameAgentLog；不依赖 UnityEngine，解析部分可在 socket 线程调用（无可变共享状态）
- * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
- * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M1 只实现 hello / ping，其余 method 回 UNSUPPORTED
+ * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping/observe 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
+ * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M2 实现 hello / ping / observe，其余 method 回 UNSUPPORTED
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 
@@ -441,11 +441,18 @@ public static class GameAgentProtocol
             return;
         }
 
-        // M1 只做握手与心跳；其余 method 待 M2（观察）/ M3（动作）实现。
+        if (request.Method == "observe")
+        {
+            bool cached;
+            GameAgentObserve.TryObserve(request, context, out response, out cached);
+            return;
+        }
+
+        // M2 只做观察；动作能力自 M3 起、事件与等待自 M4 起、Pack 能力自 M6 起。
         response = BuildErrorResponse(request.Id, GameAgentFault.Create(
             "UNSUPPORTED",
-            "M1 桥骨架尚未实现 method: " + request.Method,
-            "当前里程碑只提供 hello / ping；观察能力自 M2 起、动作能力自 M3 起"));
+            "桥尚未实现 method: " + request.Method,
+            "当前里程碑（M2 观察）提供 hello / ping / observe；动作自 M3 起、事件与等待自 M4 起"));
     }
 
     private static string DispatchHello(GameAgentRequest request, IGameAgentContext context, out bool closeConnection)
