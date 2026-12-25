@@ -24,6 +24,10 @@ unity-slice-ui-assets-functional-design.md: 切 UI 组件图片资源的功能�
 
 unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` 加进 catalog 即进识别提示词。分组、收紧、文件名是纯函数，不改 `RecognizeNode`；`RecognizeTree.Contains` 是私有的，宿主关系改走 `parentId`。原图不可读，切图侧自己读源文件。重绘复用 `/v1/images/edits` 但只发一张切图，自有泵逐张排队，失败回退到切图原样。Sprite 与 RawImage 的导入设置分开写。
 
+unity-hd-art-functional-design.md: 美术资源高清档位功能设计。资源分 SD / HD 两档，HD 是覆盖集（只放有高清版的资源）。手机包只带 SD，平板包内置 HD，小游戏单包在平板上运行时按需下载 HD。换图不改界面，按逻辑路径统一分发。只写设计，不写代码。
+
+unity-hd-art-technical-design.md: 上者的技术实现。档位改写挂在 `Versions.GetActualPath` 之后的唯一出口，`OnReadAsset` 顺带登记 HD 索引；失败回退 SD 只在 `ResourceManager.LoadSprite` 改一处语义；新增 `gameres_hd` 清单，平板包内置、小游戏 CDN 按需下载；prefab 烘焙引用现存 9 处，改成路径加载，不做重绑机制。
+
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
 法则: 成员完整·一行一文件·父级链接·技术词前置
