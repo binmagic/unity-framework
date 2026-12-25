@@ -12,9 +12,11 @@
 
 `UIManager`（`Assets/Main/LuaScripts/Framework/UI/UIManager.lua`）持有全部运行时窗口状态：`self.windows`（存活窗口表，`:42`）、`self.windowsConfig`、`self.layers`（`:45`）、`self.windowStack` / `self.otherWindowStack`（`:63`）。窗口数据结构是 `UIWindow`（`Framework/UI/UIWindow.lua:17-32`）：`Name / Layer / Ctrl / View / PrefabPath / State / OpenOptions / CloseTimer / InstanceRequest`；状态枚举 `WindowState = { Create, Loading, Open, Close, Destroying }`（`UIManager.lua:32`）。
 
-**关键坑**：窗口 prefab 实例化后根节点被改名——`trans:SetName(_ToID(window.Name))`（`UIManager.lua:540`，`InnerCreateWindow`（`:522`）内），而 `_ToID` 是字符串驻留表（`Global/Global.lua:32` → `StringLookupTable.Get` → `Common/Opti/LuaStringLookupTable.cs:29` 的 `Add` 返回自增 **int**，`Get(int)` 在 `:36`）。
+**已更正（M0 实测）**：窗口根节点的名字**仍是窗口名**。`trans:SetName(_ToID(window.Name))`（`UIManager.lua:540`，`InnerCreateWindow`（`:522`）内）里 `_ToID` 是字符串驻留表（`Global/Global.lua:32` → `StringLookupTable.Get` → `Common/Opti/LuaStringLookupTable.cs:29` 的 `Add` 返回自增 **int**），但 `SetName` 的 int 重载（`Common/Opti/UnityExtension.cs:830`）会用 `LuaStringLookupTable.Get(nameId)`（`:36`）把 id **换回原字符串**再赋给 `obj.name` —— 是一次往返，**不是**改成数字串。M0 探针 S4 对 `DemoMain` 实测：`view.gameObject.name == window.Name == "DemoMain"`。
 
-**影响**：nodeId 的窗口段必须取 `UIWindow.Name`（Lua 数据），**不能**用 GameObject 名（那是数字串）。定位窗口根节点要经 Lua 侧返回 `window.View.gameObject`，不能靠 `GameObject.Find(窗口名)`。
+**影响**：
+- nodeId 的窗口段取 `UIWindow.Name`（与根节点名等价，但语义上仍以 Lua 数据为准，不依赖 GameObject 名）。
+- 定位窗口根统一走 Lua 返回的 `window.View.gameObject`；`GameObject.Find(窗口名)` 虽然名字对得上，但找不到未激活对象、同名多实例有歧义，桥不用它。
 
 ### 0.2 组件表以 InstanceID 为键，路径经驻留 id 解析
 
@@ -95,7 +97,7 @@
 
 工程内 `WebSocket` 相关 C# 都是**客户端**（`Scripts/Manager/WebSocketNetProxy.cs`、SmartFox 的 `AsyncTCPSocketLayer.cs`）；`Assets/Plugins` 下无 websocket-sharp / SuperSocket 等服务端库。Unity 2022.3.62f3c1 LTS，`ProjectSettings.asset:772` `apiCompatibilityLevel: 6`、`:689` `allowUnsafeCode: 1`。
 
-**影响**：只跑 Editor（桌面 Mono）→ 直接用 `System.Net.HttpListener` + `HttpListenerWebSocketContext`（框架负责握手与帧），**不需要**为 IL2CPP / Android / iOS 做兼容，也不需要手写 RFC6455。若实测 `HttpListener` 在 Editor 下不可用，退回 `TcpListener` + 最小 RFC6455（握手、帧编解码、掩码、分片、ping/pong、close）。
+**影响（M0 已实测，结论已定）**：Editor Mono（`4.0.30319.42000`）下 `HttpListener` **普通 HTTP 可用**（探针 S1b 通过），但 `HttpListenerContext.AcceptWebSocketAsync` 抛 `NotImplementedException`（S1c；跳过 `IsWebSocketRequest` 直接升级也一样，S1d），且 `IsWebSocketRequest` 对合法的 `Upgrade: websocket` 请求返回 false。原始 TCP 回环可用（S1a）。→ **传输定为 `TcpListener` + 最小 RFC6455**（握手、帧编解码、客户端掩码、分片、ping/pong、close），不需要为 IL2CPP / Android / iOS 做兼容。
 
 ### 0.14 入口与 Editor 生命周期先例
 
@@ -134,11 +136,28 @@
 3. `invoke` 的 macro 不由 Lua 直接执行，而是 Lua 返回**步骤计划**，由桥逐步执行注入原语、逐步回调 Lua 评估条件（§5.5）。
 4. 桥需要的运行时 API（`EventSystem`、`ExecuteEvents`、`ScreenCapture`、`RectTransform`、`Canvas`、`GameEntry.Lua`）都在运行时程序集 / UnityEngine，Editor 侧可直接调用 ✓。
 
+### 0.19 M0 探针实测踩坑（实现时直接避开）
+
+探针代码保留在 `Assets/Editor/GameAgent/Spikes/`（`GameAgentSpikeRunner.cs` + `SpikeReport.cs`）与 `Assets/Main/LuaScripts/Util/GameAgent/GameAgentSpike.lua`（临时模块，M2 的 `GameAgentMain` 落地后删除）。重跑方式：菜单 `Tools/Game Agent/Spikes/Run M0 Spikes`，或 batchmode `-executeMethod GameAgentSpikeRunner.RunBatch`（**不要加 `-quit`**）。
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| 全局 `Task` 遮蔽 | 工程有 `public class Task`（`Scripts/Common/Other/TaskManager.cs:11`），`using System.Threading.Tasks` 后 `Task.Run` 报 CS0117 | 涉及 `Task` 一律写全限定名 `System.Threading.Tasks.Task` |
+| `AcceptWebSocketAsync` 重载 | .NET Framework 只有 `(subProtocol)` / `(subProtocol, keepAliveInterval)`，没有 `CancellationToken` 重载 | 用 `TimeSpan`（本方案已改走 TcpListener，此条仅备查） |
+| `Temp/` 会被清空 | Editor 启动 / 退出时清 `Temp`，放里面的报告与日志会被删 | 会话文件按设计放 `Temp/game-agent/session.json`（本就短命）；审计日志与要留存的文件一律放 `Logs/game-agent/` |
+| batchmode 可进 Play | `-batchmode -executeMethod`（不带 `-quit`）+ `EditorApplication.EnterPlaymode()` + `EditorApplication.update` 状态机可跑通全流程 | 自动化验收可用 batchmode；但状态必须放 `SessionState`（跨域重载存活），不能只放静态字段 |
+| 子进程占住 stdout | `Unity.ILPP.Runner` 继承 stdout，`Unity … \| tail` 的管道不会关闭，命令看似挂住 | 不要用管道接 Unity 输出；重定向到文件，或跑完 `pkill -f Unity.ILPP.Runner` |
+| `Call<T>` 实际语义（S2） | 单返回值；无返回值给 `default`；多返回值只取第一个；Lua `error()` 抛 `XLua.LuaException`（带 traceback）；`Call<string>` 遇 Lua number 会转成字符串（`42` → `"42"`） | Lua 侧每个入口恰好返回一个 JSON 字符串；桥侧统一捕获异常转 `GAME_ERROR`（traceback 截断 ≤ 1KB） |
+| 组件回溯路径（S4） | 组件 `transform` 均为窗口根后代；`GetInstanceID()` 比较可用；回溯路径与 `AddComponent` 入参一致；字符串 `Find` 可反查同一节点 | nodeId 路径段按 §4.1 回溯生成即可（`DemoMain` 实测：`Bg` / `Content/Title` / `Content/QuickBtn` / `Content/NextBtn` 全部命中，`notDescendant=0`、`findMismatch=0`） |
+| 窗口就绪判定 | `window.View ~= nil` 时 `view.gameObject` / `view.transform` 可能仍是 nil（窗口尚未 Open） | 判定「可观察」须同时满足 `window.State == WindowState.Open(2)` 且 `view.transform ~= nil and view.gameObject ~= nil` |
+| `require` 懒加载（S3） | `require "Util.GameAgent.*"` 免登记命中，重复 require 复用 `package.loaded`；模块不存在时抛 Lua 错误（`no such file … in CustomLoaders!`） | 桥首次请求时懒加载；加载失败按 `GAME_ERROR` 处理，不静默 |
+
 ## 1. 模块边界与落位
 
 ```
 Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然不进包）
-  GameAgentServer.cs      HttpListener/WS（或 TcpListener + 最小 RFC6455），单连接，token 鉴权
+  GameAgentServer.cs      TcpListener + 最小 RFC6455（M0 已定），单连接，token 鉴权
+  WebSocketCodec.cs       握手 / 帧编解码 / 客户端掩码 / 分片 / ping-pong-close
   GameAgentPump.cs        EditorApplication.update 主线程泵 + 生命周期钩子
   GameAgentProtocol.cs    JSON-RPC 消息编解码（LitJson）、方法分发、错误码映射
   GameAgentSession.cs     session.json 写入/清理、端口退避
@@ -391,10 +410,10 @@ Pack 注册 API（`Util/GameAgent/Registry`）：
 
 ## 7. 传输实现约束（Editor-only）
 
-### 7.1 首选 HttpListener，备选 TcpListener
+### 7.1 传输：`TcpListener` + 最小 RFC6455（HttpListener 的 WS 升级已实测不可用）
 
-- **首选**：`System.Net.HttpListener` 前缀 `http://127.0.0.1:<port>/game-agent/`，`AcceptWebSocketAsync` 升级为 WebSocket；握手、帧编解码、分片、ping / pong 由框架处理。桌面 Mono（Editor）下成熟度好。
-- **备选**（`HttpListener` 在 Editor 下实测不可用时）：`TcpListener` + 最小 RFC6455——握手（`Sec-WebSocket-Key` + GUID → SHA1 → base64）、帧解析与**客户端掩码解码**、分片重组、ping / pong / close、UTF-8 校验、Origin 校验。
+- **已定**：`TcpListener` 监听 `127.0.0.1:<port>`，自行完成 WebSocket 握手（`Sec-WebSocket-Key` + GUID → SHA1 → base64）、帧解析与**客户端掩码解码**、分片重组、ping / pong / close、UTF-8 校验、Origin 校验。
+- **不采用 `HttpListener`**：M0 实测其普通 HTTP 可用，但 `AcceptWebSocketAsync` 在 Editor Mono 下抛 `NotImplementedException`（详见 §0.13）。契约与选型已写入 `Tools/game-mcp/protocol/gap-v1.json` 的 `transport` 段。
 - 通用约束：单连接、文本帧、单帧 ≤ 1MB、单消息 ≤ 8MB（截图独立上限 16MB，超限 close 1009）；`NoDelay = true`；不做 permessage-deflate；accept 线程 + 单连接读线程 + 发送锁。
 - 端口：43110 起逐个试探至 +20；被占用则退避；实际端口写进 `session.json`。
 
@@ -494,7 +513,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 
 | # | 任务 | 验收 |
 |---|---|---|
-| T1 | Editor 泵 + `HttpListener`/WS（或备选）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测） |
+| T1 | Editor 泵 + `TcpListener` + 最小 RFC6455（M0 已定）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测） |
 | T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单 |
 | T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码 |
 | T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |
@@ -509,8 +528,8 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 
 | # | 项 | 说明 | 处置 |
 |---|---|---|---|
-| R1 | `HttpListener` + WebSocket 在 Unity Editor（Mono）下是否**运行期**可用 | 编译期已确认：Editor 编译引用 `unity-4.8-api/System.dll` 含 `AcceptWebSocketAsync` / `HttpListenerWebSocketContext`；运行期未实测 | M0 的 S1 spike 验一次；不可用则退回 TcpListener + 手写 RFC6455，两条路都留好接口 |
-| R2 | 组件 `transform` 回溯取路径的正确性 | 组件表按 InstanceID 存，`AddComponent` 路径经驻留 id（§0.2） | 已用回溯方案规避；T2 首日验证「组件 transform 一定是窗口根的后代」 |
+| R1 | ~~`HttpListener` + WebSocket 运行期可用性~~ | **已结论（M0 实测）**：普通 HTTP 可用；`AcceptWebSocketAsync` 抛 `NotImplementedException`，`IsWebSocketRequest` 对合法 Upgrade 返回 false | 传输定为 `TcpListener` + 最小 RFC6455；已写入 `Tools/game-mcp/protocol/gap-v1.json` 的 `transport` 段 |
+| R2 | ~~组件 `transform` 回溯取路径的正确性~~ | **已结论（M0 S4）**：`DemoMain` 的 4 个组件全部是窗口根后代，回溯路径与 `AddComponent` 入参一致，字符串 `Find` 可反查同一节点 | 按 §4.1 回溯生成 nodeId 路径；M2 只需补上同名兄弟 `[n]` 与列表 cell `[key]` 的实现与用例 |
 | R3 | 未绑定 Lua 组件的 UGUI 交互节点 | 补扫可能漏自定义交互脚本 | T2 输出「补扫命中但无 Lua 组件」的清单，人工确认是否需要 Pack 适配 |
 | R4 | 虚拟化列表（`UILoopListView2` 等）cell 键提取 | 无统一业务键 | Pack 提供 cellKey 提取器；缺省用 `[#index]`，稳定性随滚动变化，回执标注 |
 | R5 | 帧末截图在 URP + `EditorApplication.update` 时序下的可用性 | 未验证 | T9 前置 spike；失败则长期标 `UNSUPPORTED` |

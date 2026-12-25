@@ -4,6 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；下一步 M1 桥骨架。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -14,8 +15,8 @@
 
 | 事实 | 依据 | 对计划的影响 |
 |---|---|---|
-| Editor 编译引用 `unity-4.8-api/System.dll`，其中含 `AcceptWebSocketAsync` / `HttpListenerWebSocketContext` | `Library/Bee/artifacts/*/Assembly-CSharp-Editor.rsp` | HttpListener + WS **编译期可用**，M0 只需做运行期 spike（技术实现 R1 降级为「实测项」） |
-| 另有 `Facades/System.Net.WebSockets.dll`、`System.Net.Sockets.dll` | 同上 | 备选 TcpListener + RFC6455 具备编译条件 |
+| Editor 编译引用 `unity-4.8-api/System.dll`，其中含 `AcceptWebSocketAsync` / `HttpListenerWebSocketContext` | `Library/Bee/artifacts/*/Assembly-CSharp-Editor.rsp` | **编译期可用、运行期不可用**（M0 实测 `AcceptWebSocketAsync` 抛 `NotImplementedException`）→ 传输定为 `TcpListener` + 最小 RFC6455，见 §2 |
+| 另有 `Facades/System.Net.WebSockets.dll`、`System.Net.Sockets.dll` | 同上 | TcpListener + RFC6455（原备选）**已成为正选**，M1 直接按此实现 |
 | Unity 2022.3.62f3c1 LTS；`apiCompatibilityLevel: 6`、`allowUnsafeCode: 1` | `ProjectSettings/ProjectVersion.txt`、`ProjectSettings.asset` | 桌面 Mono，无 IL2CPP 约束 |
 | `Assets/Editor/` 下**无 asmdef** | 全工程 asmdef 清单 | 桥进 `Assembly-CSharp-Editor`，天然不进 Player 包（技术实现 §0.17 成立） |
 | 已有编辑器泵先例 | `Assets/Editor/UIRecognize/Provider/EditorHttpPump.cs:33-42` | 生命周期钩子写法可直接照抄 |
@@ -27,7 +28,7 @@
 | `XLuaManager.Env`（`LuaEnv`） | `Assets/Main/Scripts/XLua/XLuaManager.cs:104` | 桥经 `GameEntry.Lua.Env` 取；`GameEntry.Lua` 在 `Framework/GameEntry.cs:48` |
 | `LuaEnv.Global`（`LuaTable`） | `Assets/Main/Scripts/3rdParty/XLua/Src/LuaEnv.cs:218` | 取全局表 `GameAgent` |
 | `LuaTable.Get<T>(object key)` / `GetInPath<T>(string path)` | `LuaTable.cs:318` / `:135` | 取函数用 `GetInPath<LuaFunction>("GameAgent.Observe")` |
-| `LuaFunction.Call<T>(params object[])` | `XLuaManager.cs:2125`（工程自带 partial 扩展，`#if true`） | **只取第一个返回值；无返回值返回 `default`**——Lua 侧必须恰好返回一个 JSON 字符串 |
+| `LuaFunction.Call<T>(params object[])` | `XLuaManager.cs:2125`（工程自带 partial 扩展，`#if true`） | **M0 S2 已实测**：单返回值、无返回值给 `default`、多返回值只取第一个、Lua `error()` 抛 `XLua.LuaException`（带 traceback）、`Call<string>` 遇 Lua number 会转成字符串 → Lua 侧每个入口恰好返回一个 JSON 字符串 |
 | XLua 运行时类型在 `Assembly-CSharp`（`3rdParty/XLua/Src` 下无 asmdef） | 目录核查 | Editor 程序集可引用，方向单向成立 |
 | `rapidjson` 为 XLua 内建模块 | `XLuaManager.cs:149` | Lua 侧 JSON 编码现成 |
 
@@ -64,6 +65,10 @@
 - **夹具缺口**：四个 Demo 视图只用了 `UIImage / UITextMeshProUGUIEx / UIButton`（`DemoMainView.lua:16-19`、`DemoQuickView.lua:16-20`、`DemoSecondView.lua:16-19`）——**没有** input / toggle / slider / dropdown / scroll / 长列表 / 同名兄弟节点。M5 的动词验收必须先补夹具（见 T5.0）。
 - 菜单惯例为 `Tools/...`（`Tools/UI/识图生成 UI`、`Tools/Create New Scene In Root`）→ 桥菜单用 `Tools/Game Agent/...`；开关走 `EditorPrefs`（先例 `UIRecognize.HttpLog`）。
 - 网关环境：本机 Node **v22.23.4** / npm 10.9.9（要求 ≥ 18）。仓库**无 `Tools/` 目录**；`.gitignore` 已忽略 `/Temp/`、`/Logs/`（`session.json` 与审计日志不入库），未忽略 `Tools/`——建网关时需补 `Tools/game-mcp/node_modules`、`dist`。
+- **`Temp/` 会被 Unity 清空**（启动与退出都会）：会话文件按设计放 `Temp/game-agent/session.json`（本就短命），但**审计日志与任何要留存的文件必须放 `Logs/game-agent/`**（M0 探针报告曾因放 Temp 被删）。
+- **batchmode 可进 Play 模式**（M0 已验证）：`-batchmode -executeMethod GameAgentSpikeRunner.RunBatch`（**不加 `-quit`**）+ `EditorApplication.EnterPlaymode()` + `EditorApplication.update` 状态机可跑通「编辑态探针 → 进 Play → 等 Lua/窗口 → 跑探针 → 退 Play → 写报告 → `EditorApplication.Exit`」；状态必须放 `SessionState`（跨域重载存活）。
+- **子进程占住 stdout**：`Unity.ILPP.Runner` 继承 stdout，用 `Unity … | tail` 会让命令看似挂住（M0 踩过）→ 重定向到文件，或跑完 `pkill -f Unity.ILPP.Runner`。
+- **全局 `Task` 类型遮蔽**：工程有 `public class Task`（`Scripts/Common/Other/TaskManager.cs:11`），`Task.Run` 会报 CS0117 → 一律写 `System.Threading.Tasks.Task`。
 - **仓库根没有 `CLAUDE.md` / `AGENTS.md`**（只有 `Assets/CLAUDE.md`、`Docs/CLAUDE.md`、`.claude/settings.local.json`）。**已定（Q1）**：新建**根 `CLAUDE.md`** 作为唯一短桩落点，由 `game-mcp init` 幂等写入带标记块；**不建、不写 `AGENTS.md`**（使用者在外部自行解决），网关对其他客户端只写 MCP 配置 + 输出可复制片段。
 - **网关放本仓库 `Tools/game-mcp/`（已定，Q3）**：与协议同仓同步，暂不拆独立仓库；`.gitignore` 需补 `Tools/game-mcp/node_modules`、`dist`。
 - **Lua provider 落 `Assets/Main/LuaScripts/Util/GameAgent/`（已定，Q6）**，不改 `Global/Global.lua`、不新建 Lua 顶层目录。
@@ -95,22 +100,31 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 | M8 | T7 + T10 | P1 |
 | M9 | T9 + P2 项 | P1（截图）/ P2（录制回放、第二游戏） |
 
-## 2. M0 探针（前置，0.5–1 人日）
+## 2. M0 探针（已完成，2026-12-25）
 
-目的：在写任何正式代码前，把「可能推翻架构」的四个假设各花半天验掉。**每条都有明确的失败回退**，不通过就不进 M1。
+目的：在写任何正式代码前，把「可能推翻架构」的四个假设各验一次，每条都有明确的失败回退。**四条全部跑完，结论如下**。
 
-| # | 探针 | 做法 | 通过判据 | 失败回退 |
-|---|---|---|---|---|
-| S1 | HttpListener + WS 服务端在 Editor Mono 下可用 | Editor 程序集起 `HttpListener`（前缀 `http://127.0.0.1:43110/game-agent/`），`AcceptWebSocketAsync` 升级，Node 脚本发一条文本帧并收一条 | 握手成功、文本帧双向通、`ping/pong` 正常 | 退回 `TcpListener` + 最小 RFC6455（握手 / 帧编解码 / 掩码 / 分片 / ping-pong / close），接口层保持不变 |
-| S2 | Editor 程序集调 XLua 的实际行为 | 播放态下 `GameEntry.Lua.Env.Global.GetInPath<LuaFunction>("...")` + `Call<string>("...")`，验证：单返回值、无返回值、参数为 `string`、Lua 抛错时的异常类型 | 返回值与异常行为符合 §0.2 预期 | 若 `Call<T>` 行为不符，改用 `LuaFunction.Func<string,string>` / 自建栈封装（`Assets/Main/Scripts/XLua/Support/LuaFunction.cs` 已有先例） |
-| S3 | Lua 懒加载命中 | 播放态执行 `require "Util.GameAgent.GameAgentMain"`（先放一个只返回 `{}` 的桩文件） | 无需登记即可加载，`package.loaded` 复用生效 | 若加载器路径不符，改为桥侧 `SafeDoString` 显式 require 一次 |
-| S4 | 组件 `transform` 回溯路径 | 遍历 `DemoMain` 的 `view.components`，从组件 `transform` 回溯到 `window.View.gameObject` 拼路径 | `Content/QuickBtn` 等路径稳定、与 `AddComponent` 入参一致 | 若组件不在窗口根子树内（技术实现 R2），改为「窗口根 `GetComponentsInChildren` 全扫 + 组件表只作语义补充」 |
+| # | 探针 | 结果 | 结论 / 处置 |
+|---|---|---|---|
+| S1 | HttpListener + WS 服务端在 Editor Mono 下可用 | **不通过** | 拆三段定性：原始 TCP 回环 ✅（S1a）、HttpListener 普通 HTTP ✅（S1b）、WS 升级 ❌（S1c/S1d：`AcceptWebSocketAsync` 抛 `NotImplementedException`，`IsWebSocketRequest` 对合法 `Upgrade: websocket` 也返回 false）→ **按回退方案定为 `TcpListener` + 最小 RFC6455** |
+| S2 | Editor 程序集调 XLua 的实际行为 | **通过** | 单返回值；无返回值给 `default`；多返回值只取第一个；Lua `error()` 抛 `XLua.LuaException`（带 traceback）；`Call<string>` 遇 Lua number 会转成字符串（`42` → `"42"`）→ Lua 侧每个入口恰好返回一个 JSON 字符串 |
+| S3 | Lua 懒加载命中 | **通过** | `require "Util.GameAgent.*"` 免登记命中，重复 require 复用 `package.loaded`；模块不存在时抛 Lua 错误（`no such file … in CustomLoaders!`）→ 桥首次请求时懒加载即可 |
+| S4 | 组件 `transform` 回溯路径 | **通过** | `DemoMain` 的 4 个组件全部是窗口根后代；回溯路径与 `AddComponent` 入参一致（`Bg` / `Content/Title` / `Content/QuickBtn` / `Content/NextBtn`）；`GetInstanceID()` 比较可用；字符串 `Find` 可反查同一节点（`notDescendant=0`、`findMismatch=0`）→ nodeId 路径段按回溯生成 |
 
-附带记录（不阻塞，但顺手做）：`EditorApplication.update` 在**默认域重载**与**关闭域重载**两种 Enter Play Mode Options 配置下的触发时序（技术实现 R8），供 M1 写钩子。
+**顺带核实的两点（已回填技术实现）**：
 
-**M0 出口**：一份 spike 结论（可直接回填技术实现 §12 的 R1 / R2 / R8），以及**冻结的桥协议**——method 表、错误码、`Snapshot` / `Receipt` 的字段清单，落成 `Tools/game-mcp/protocol/gap-v1.json`（或等价契约文件）。协议冻结是 M7 能并行的前提。
+- 窗口根节点名**仍是窗口名**——`_ToID(window.Name)` 得到 id，但 `SetName(int)` 又用 `LuaStringLookupTable.Get(id)` 换回原字符串（`UnityExtension.cs:830`）。技术实现 §0.1 原判断已更正。
+- 「可观察」判定必须同时满足 `window.State == WindowState.Open(2)` 且 `view.transform ~= nil and view.gameObject ~= nil`；只看 `window.View ~= nil` 会在窗口未 Open 时取到空节点。
 
-## 3. M1 桥骨架（2–3 人日）
+**未做（留给 M1）**：`EditorApplication.update` 在**默认域重载**与**关闭域重载**两种 Enter Play Mode Options 配置下的触发时序（技术实现 R8）——本次 batchmode 跑的是默认配置。
+
+**M0 出口（已产出）**：
+
+- **冻结契约**：`Tools/game-mcp/protocol/gap-v1.json`——method 表（11 个）、错误码（14 个）、`Control / Snapshot / Window / Hint / Truncated / Event / Receipt / StepReceipt / WaitResult / SessionFile` 字段、传输与信封约束、Lua provider 契约、13 工具映射；`status: frozen`，后续只增不改。
+- **探针代码保留可重跑**：`Assets/Editor/GameAgent/Spikes/`（`GameAgentSpikeRunner.cs` + `SpikeReport.cs`）+ `Assets/Main/LuaScripts/Util/GameAgent/GameAgentSpike.lua`（临时模块，M2 的 `GameAgentMain` 落地后删除）；报告写 `Logs/game-agent/spike-report.json`；重跑方式见技术实现 §0.19。
+- **结论已回填**：技术实现 §0.1（窗口根名）、§0.13 与 §7.1（传输定为 TcpListener + RFC6455）、§0.19（实测踩坑清单）、§12 的 R1 / R2。
+
+## 3. M1 桥骨架（2.5–3.5 人日）
 
 目标：能握手、能发现、生命周期干净。**不做任何 UI 能力**。
 
@@ -118,7 +132,7 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 |---|---|---|---|---|
 | T1.1 | 菜单与开关 | `Assets/Editor/GameAgent/GameAgentMenu.cs`：`Tools/Game Agent/启用`（`EditorPrefs`，默认关）、`查看端口与会话`、`允许 gm.*`、`导出 manifest 快照` | — | 菜单可开关；默认关闭时不监听端口 |
 | T1.2 | 主线程泵 | `GameAgentPump.cs`：`EditorApplication.update` 泵 + `playModeStateChanged` / `AssemblyReloadEvents.beforeAssemblyReload` / `afterAssemblyReload` / `EditorApplication.quitting`；`ConcurrentQueue<Request>` FIFO；`deadlineMs` 过期即回 `TIMEOUT` 不执行；`requestId` 幂等缓存（TTL 30s / 256 条） | S1、S2 | 暂停时只读方法仍可执行、动作方法回 `GAME_PAUSED` |
-| T1.3 | 传输 | `GameAgentServer.cs`：单连接（第二个连接回 `BRIDGE_BUSY`）、文本帧、单帧 ≤ 1MB、单消息 ≤ 8MB、`NoDelay`、token 鉴权、10s 无消息断开 | S1 | 超限回 close 1009；断线后端口释放 |
+| T1.3 | 传输（**TcpListener + 最小 RFC6455**，M0 已定） | `GameAgentServer.cs` + `WebSocketCodec.cs`：握手（`Sec-WebSocket-Key` + GUID → SHA1 → base64）、帧编解码、**客户端掩码解码**、分片重组、ping/pong/close、UTF-8 与 Origin 校验；单连接（第二个连接回 `BRIDGE_BUSY`）、文本帧、单帧 ≤ 1MB、单消息 ≤ 8MB、`NoDelay`、token 鉴权、10s 无消息断开 | S1（已结论） | 握手 + 文本帧双向通；512KB 帧可收；超限回 close 1009；断线后端口释放；帧编解码有纯函数单测 |
 | T1.4 | 会话文件 | `GameAgentSession.cs`：端口 43110 起 +20 退避；写 `<工程>/Temp/game-agent/session.json`（600 权限，字段含 `pid/port/token/gameId/projectPath/mode/startedAt/gapVersion/allowGm`）；四种清理时机（退出播放态 / `beforeAssemblyReload` / `quitting` / 下次启动判陈旧） | T1.2 | 退出播放态后文件消失、端口关闭；两种域重载配置都测 |
 | T1.5 | 协议层 | `GameAgentProtocol.cs`：JSON-RPC 精简版编解码（LitJson）、method 分发、GAP 错误码 → JSON-RPC 三类码映射（`-32602` / `-32000` / `-32001`）、`error.data` 带 `code / hint / snapshot` | M0 冻结协议 | `hello` / `ping` 往返正常；`gapVersion` 不匹配有明确错误 |
 | T1.6 | Lua 桥接封装 | `GameAgentLua.cs`：`GameEntry.Lua.Env` 取表、函数缓存、`Call<string>` 统一包装（异常 → `GAME_ERROR`，traceback 截断 ≤ 1KB） | S2、S3 | Lua 未就绪时回 `BRIDGE_UNREACHABLE`，不抛未捕获异常 |
@@ -231,7 +245,7 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 | 阶段 | 估算（人日） | 备注 |
 |---|---|---|
 | M0 探针 | 0.5–1 | 含协议冻结 |
-| M1 桥骨架 | 2–3 | 生命周期与清理占一半 |
+| M1 桥骨架 | 2.5–3.5 | 生命周期与清理占一半；因 S1 回退，手写 RFC6455 帧编解码 +0.5–1 |
 | M2 观察 | 3–4 | nodeId 与裁剪最费时 |
 | M3 动作 | 2–3 | |
 | M4 事件与等待 | 1.5–2 | |
@@ -239,9 +253,9 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 | M6 Pack | 3–4 | |
 | M7 网关 | 3–4 | 可并行，不计入关键路径时长 |
 | M8 安全与工程化 | 2–3 | 测试占一半 |
-| **P0 小计（M0–M6 + M7 最小）** | **约 16–22** | |
+| **P0 小计（M0–M6 + M7 最小）** | **约 17–23** | 含 S1 回退带来的手写 RFC6455（+0.5–1） |
 | M9 增强 | 2–4 | P1 / P2 |
-| **全量** | **约 21–30** | 估算，非承诺；实际受夹具与真实玩法接入影响 |
+| **全量** | **约 22–31** | 估算，非承诺；实际受夹具与真实玩法接入影响 |
 
 ## 14. 已决策事项（Q1–Q6 定稿）
 

@@ -119,3 +119,7 @@ Assets/_Art_Tmp.meta
 # --- vibe coding ---
 .workbuddy
 .workbuddy/*
+
+# --- game-mcp 网关 ---
+Tools/game-mcp/node_modules
+Tools/game-mcp/dist

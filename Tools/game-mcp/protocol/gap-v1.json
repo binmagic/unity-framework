@@ -1,0 +1,376 @@
+{
+  "schema": "gap/1",
+  "gapVersion": "1.0.0",
+  "status": "frozen",
+  "frozenAt": "2026-12-25",
+  "basedOn": [
+    "Docs/game-agent-mcp-design.md",
+    "Docs/game-agent-mcp-technical-design.md"
+  ],
+  "compatibility": "只增不改：新增方法 / 字段 / 错误码 / 事件类型为兼容变更；删除或改变既有语义为破坏性变更，必须升 gapVersion 主版本。客户端按返回字段做 feature detection，不假设字段必然存在。",
+
+  "transport": {
+    "framing": "websocket-text",
+    "implementation": "TcpListener + 最小 RFC6455（握手 Sec-WebSocket-Key+GUID→SHA1→base64、客户端掩码解码、分片重组、ping/pong/close、UTF-8 校验、Origin 校验）",
+    "implementationNote": "M0 实测：Unity 2022.3.62f3c1 的 Mono 4.0.30319 中 HttpListener 普通 HTTP 可用，但 HttpListenerContext.AcceptWebSocketAsync 抛 NotImplementedException（IsWebSocketRequest 对合法 Upgrade 请求也返回 false），故不采用 HttpListener 方案。",
+    "singleConnection": true,
+    "secondConnectionError": "BRIDGE_BUSY",
+    "noDelay": true,
+    "perMessageDeflate": false,
+    "limits": {
+      "maxFrameBytes": 1048576,
+      "maxMessageBytes": 8388608,
+      "screenshotMaxMessageBytes": 16777216,
+      "closeCodeOnOversize": 1009
+    },
+    "heartbeat": {
+      "clientPingIntervalMs": 5000,
+      "serverIdleTimeoutMs": 10000
+    },
+    "portRange": { "first": 43110, "tryCount": 20 }
+  },
+
+  "envelope": {
+    "request": { "id": "string | number", "method": "string", "params": "object" },
+    "response": { "id": "string | number", "result": "object" },
+    "errorResponse": {
+      "id": "string | number",
+      "error": {
+        "code": "number（JSON-RPC 三类码）",
+        "message": "string",
+        "data": {
+          "code": "string（GAP 错误码）",
+          "hint": "string（下一步建议）",
+          "retryable": "boolean",
+          "snapshot": "Snapshot（可选，仅 NODE_STALE / TIMEOUT 等需要时）"
+        }
+      }
+    },
+    "jsonRpcCodes": {
+      "-32602": "参数错（INVALID_ARGS / 未知方法）",
+      "-32000": "业务失败（其余 GAP 错误码）",
+      "-32001": "桥不可用（BRIDGE_UNREACHABLE / BRIDGE_BUSY / GAME_PAUSED）"
+    }
+  },
+
+  "handshake": {
+    "firstFrameMustBe": "hello",
+    "request": { "token": "string", "gapVersion": "string", "client": "string" },
+    "response": {
+      "gapVersion": "string",
+      "capabilities": "string[]",
+      "game": { "id": "string", "title": "string", "version": "string" },
+      "session": { "id": "string", "mode": "editor", "paused": "boolean", "readOnly": "boolean" }
+    },
+    "onFailure": "校验失败立即关闭连接"
+  },
+
+  "methods": [
+    {
+      "name": "hello",
+      "readonly": true,
+      "params": { "token": "string", "gapVersion": "string", "client": "string" },
+      "result": "HandshakeResponse"
+    },
+    {
+      "name": "ping",
+      "readonly": true,
+      "params": {},
+      "result": { "timeMs": "number", "seq": "number", "paused": "boolean" }
+    },
+    {
+      "name": "observe",
+      "readonly": true,
+      "params": {
+        "view": "screen | window | node | tree | diff",
+        "window": "string?（view=window/tree 时必填）",
+        "node": "string?（nodeId 或 @alias，view=node 时必填）",
+        "filter": "object?（按 kind / tag / 文本模糊匹配）",
+        "sinceSeq": "number?（view=diff 时必填）",
+        "detail": "boolean?"
+      },
+      "result": "Snapshot",
+      "throttleMs": 100,
+      "notes": "重复请求在节流窗口内返回缓存并标 cached: true"
+    },
+    {
+      "name": "query",
+      "readonly": true,
+      "params": { "id": "string", "params": "object?", "cursor": "string?", "limit": "number?" },
+      "result": { "atSeq": "number", "data": "any", "truncated": "Truncated?" },
+      "builtinIds": ["core.session", "core.flow", "core.logs", "core.errors", "core.config"]
+    },
+    {
+      "name": "events",
+      "readonly": true,
+      "params": { "since": "number?", "type": "string?", "limit": "number?" },
+      "result": { "events": "Event[]", "lastSeq": "number" }
+    },
+    {
+      "name": "describe",
+      "readonly": true,
+      "params": { "kind": "query | action | alias | playbook | state | event", "id": "string" },
+      "result": "声明详情（含 params schema、risk、availableIn、examples）"
+    },
+    {
+      "name": "manifest",
+      "readonly": true,
+      "params": { "section": "all | queries | actions | playbooks | states | events | aliases?" },
+      "result": "能力目录（默认只回 id + 一句话；detail=true 才带 schema）"
+    },
+    {
+      "name": "screenshot",
+      "readonly": true,
+      "params": { "node": "string?", "annotate": "boolean?", "maxWidth": "number?" },
+      "result": { "mime": "string", "base64": "string", "rect": "number[]?" },
+      "notes": "唯一天然异步的方法；不可用时回 UNSUPPORTED，不影响文本路径"
+    },
+    {
+      "name": "wait",
+      "readonly": true,
+      "params": {
+        "until": "stable | node | event | ms",
+        "timeoutMs": "number?（默认 5000，上限 60000）",
+        "node": "string?（until=node）",
+        "state": "visible | enabled | gone?（until=node）",
+        "type": "string?（until=event）",
+        "where": "object?（until=event 的字段等值过滤）",
+        "ms": "number?（until=ms，硬上限 5000）"
+      },
+      "result": "WaitResult",
+      "notes": "Editor 暂停时立即回 GAME_PAUSED，不空等"
+    },
+    {
+      "name": "act",
+      "readonly": false,
+      "params": {
+        "verb": "click | input | set | drag",
+        "node": "string?（nodeId 或 @alias，与 alias 二选一）",
+        "alias": "string?",
+        "expectSeq": "number?",
+        "requestId": "string?（幂等，TTL 30s / 256 条）",
+        "dryRun": "boolean?",
+        "verbParams": {
+          "click": {},
+          "input": { "text": "string", "submit": "boolean?", "clear": "boolean?" },
+          "set": { "kind": "toggle | slider | select", "value": "any?", "index": "number?" },
+          "drag": {
+            "from": "string | {x,y}",
+            "to": "string | {x,y}",
+            "durationMs": "number?（默认 300，上限 3000）"
+          }
+        }
+      },
+      "result": "Receipt",
+      "preconditions": [
+        "解析目标 → 存在性(NODE_NOT_FOUND) → 可见性(NODE_NOT_VISIBLE) → 可用性(NODE_DISABLED，含 stopClicking)",
+        "expectSeq 校验(NODE_STALE + 最新 screen 快照)",
+        "风险与策略(POLICY_DENIED) → Editor 暂停(GAME_PAUSED) → dryRun"
+      ]
+    },
+    {
+      "name": "invoke",
+      "readonly": false,
+      "params": {
+        "id": "string",
+        "params": "object?",
+        "dryRun": "boolean?",
+        "expectSeq": "number?",
+        "requestId": "string?"
+      },
+      "result": "Receipt（含 macro 每步子回执 steps[]）",
+      "notes": "Lua Plan 出步骤计划、桥逐步执行；每步之间重新 Resolve；失败即停并返回已完成步骤 + 失败步详情（stepIndex / nodeId / code / hint）"
+    }
+  ],
+
+  "errors": [
+    { "code": "NODE_NOT_FOUND", "meaning": "当前界面不存在此控件", "hint": "重新 game_observe，用 filter 找", "retryable": false },
+    { "code": "NODE_NOT_VISIBLE", "meaning": "控件不可见", "hint": "看 hints 与 window 视图确认原因", "retryable": false },
+    { "code": "NODE_DISABLED", "meaning": "控件置灰或处于连点保护", "hint": "看 hints 与 window 视图确认原因", "retryable": false },
+    { "code": "NODE_OCCLUDED", "meaning": "被更高层元素挡住", "hint": "先处理挡住的弹窗/引导（回执附遮挡者）", "retryable": false },
+    { "code": "NODE_STALE", "meaning": "expectSeq 已过期", "hint": "用返回的新快照重新决策", "retryable": true },
+    { "code": "INVALID_ARGS", "meaning": "参数不符 schema", "hint": "看 game_describe", "retryable": false },
+    { "code": "PRECONDITION_FAILED", "meaning": "不在 availableIn 状态", "hint": "看 flow / hints", "retryable": false },
+    { "code": "POLICY_DENIED", "meaning": "被策略或风险闸拒绝", "hint": "报告用户，不绕过；需确认时带 confirm 重试（confirm 不进桥协议）", "retryable": false },
+    { "code": "UNSUPPORTED", "meaning": "桥未开启该能力（如 gm、截图）", "hint": "报告，不伪造结果", "retryable": false },
+    { "code": "TIMEOUT", "meaning": "等待超时", "hint": "附当时快照，由 Agent 决策", "retryable": true },
+    { "code": "BRIDGE_UNREACHABLE", "meaning": "未进入 Play / 桥未起 / 域重载中", "hint": "提示用户进入 Play 模式", "retryable": true },
+    { "code": "BRIDGE_BUSY", "meaning": "已有连接占用桥（单连接）", "hint": "列出候选 pid，用 GAME_AGENT_SESSION 指定", "retryable": true },
+    { "code": "GAME_PAUSED", "meaning": "Editor 处于播放暂停", "hint": "提示用户取消暂停；只读查询仍可用", "retryable": true },
+    { "code": "GAME_ERROR", "meaning": "游戏自身报错", "hint": "附 core.errors 最近一条，不带入死循环", "retryable": false }
+  ],
+
+  "models": {
+    "Control": {
+      "id": "string（nodeId：<窗口名>#<prefab 节点路径>[键]）",
+      "alias": "string?（@<名字>）",
+      "kind": "button | tab | toggle | slider | input | select | list | cell | scroll | label | custom:<x>",
+      "label": "string?（玩家可见文本，去富文本标签、默认截断 40 字符）",
+      "state": {
+        "visible": "boolean",
+        "enabled": "boolean",
+        "selected": "boolean",
+        "checked": "boolean",
+        "editable": "boolean",
+        "focus": "boolean"
+      },
+      "actions": "string[]（如 [\"ui.click\"]）",
+      "rect": "number[4]（归一化 [x,y,w,h]，仅用于高亮/标注/兜底，不是点击依据）",
+      "window": "string",
+      "layer": "string",
+      "cell": { "list": "string", "index": "number", "key": "string?" },
+      "value": "any?（输入框内容 / 开关值 / 滑条值 / 进度）",
+      "tags": "string[]?",
+      "hint": "string?"
+    },
+    "Snapshot": {
+      "schema": "gap/1",
+      "game": { "id": "string", "title": "string", "version": "string" },
+      "session": { "id": "string", "mode": "editor", "paused": "boolean", "readOnly": "boolean" },
+      "seq": "number（桥统一分配，单调递增）",
+      "timeMs": "number",
+      "digest": "string（flow + 窗口栈 + 控件状态位/值摘要 + flags 的规范化哈希）",
+      "scene": { "unity": "string?" },
+      "flow": { "state": "string?", "sinceSeq": "number?", "machine": "string?" },
+      "windows": "Window[]（自顶向下）",
+      "controls": "Control[]（默认只含此刻点得到的）",
+      "gameplay": "object?（Pack summary）",
+      "hints": "Hint[]",
+      "flags": {
+        "busy": "boolean",
+        "inTransition": "boolean",
+        "needsLogin": "boolean",
+        "offline": "boolean",
+        "paused": "boolean"
+      },
+      "truncated": "Truncated?"
+    },
+    "Window": {
+      "id": "string",
+      "title": "string?",
+      "layer": "string",
+      "modal": "boolean",
+      "focus": "boolean",
+      "closable": "boolean"
+    },
+    "Hint": {
+      "kind": "guide | blocking | notice",
+      "text": "string",
+      "target": "string?"
+    },
+    "Truncated": { "more": "string?", "shown": "number", "total": "number" },
+    "Event": {
+      "seq": "number（全局 seq，与快照同源）",
+      "t": "number",
+      "type": "string",
+      "data": "object"
+    },
+    "Receipt": {
+      "ok": "boolean",
+      "actionId": "string",
+      "tool": "string",
+      "target": { "node": "string", "label": "string?", "alias": "string?" },
+      "executed": "boolean",
+      "dryRun": "boolean",
+      "risk": "safe | state_changing | irreversible | external | debug",
+      "bypassUi": "boolean",
+      "atSeq": "number",
+      "digestBefore": "string",
+      "digestAfter": "string",
+      "effects": "Effect[]（到下一帧泵为止进入事件环的 window.opened/closed、toast、error、flow.changed；去重截断 10 条）",
+      "state": { "flow": "string?", "windows": "string[]", "flags": "object" },
+      "elapsedMs": "number",
+      "replayed": "boolean?",
+      "noop": "boolean?（set 值未变）",
+      "valueAfter": "any?（写入后回读值）",
+      "mode": "scroll | gesture?（drag）",
+      "steps": "StepReceipt[]?（invoke 的 macro 子回执）",
+      "error": { "code": "string", "message": "string", "hint": "string", "retryable": "boolean", "snapshot": "Snapshot?" }
+    },
+    "StepReceipt": {
+      "stepIndex": "number",
+      "kind": "ui.click | ui.input | ui.set | ui.drag | ui.wait | flow.expect | query.check | emit",
+      "nodeId": "string?",
+      "ok": "boolean",
+      "code": "string?",
+      "hint": "string?"
+    },
+    "WaitResult": {
+      "converged": "boolean",
+      "waitedMs": "number",
+      "state": "object（level-0 快照摘要）"
+    },
+    "SessionFile": {
+      "path": "<工程根>/Temp/game-agent/session.json",
+      "permission": "600",
+      "fields": {
+        "pid": "number",
+        "port": "number",
+        "token": "string",
+        "gameId": "string",
+        "projectPath": "string",
+        "mode": "editor",
+        "startedAt": "string",
+        "gapVersion": "string",
+        "allowGm": "boolean"
+      },
+      "cleanup": [
+        "playModeStateChanged(ExitingPlayMode)",
+        "AssemblyReloadEvents.beforeAssemblyReload",
+        "EditorApplication.quitting",
+        "下次启动按 pid + startedAt 判陈旧"
+      ]
+    }
+  },
+
+  "eventTypes": {
+    "builtin": ["flow.changed", "window.opened", "window.closed", "toast", "error", "guide.step", "network.reply"],
+    "customPrefix": "gameplay.",
+    "buffer": { "luaRing": 512, "bridgeRing": 512, "maxBytes": 1048576, "maxItemBytes": 4096 }
+  },
+
+  "capabilities": [
+    "observe",
+    "query",
+    "events",
+    "act",
+    "invoke",
+    "wait",
+    "manifest",
+    "describe",
+    "screenshot"
+  ],
+
+  "luaProvider": {
+    "note": "桥（C#，Editor 程序集）→ Lua 全局表 GameAgent 的单向调用；参数与返回值一律 JSON 字符串（nil 表示无结果）；事件为拉取式。",
+    "module": "Util.GameAgent.GameAgentMain",
+    "functions": [
+      { "fn": "Hello()", "returns": "game 元信息、capabilities、Pack 概览" },
+      { "fn": "Manifest(section)", "returns": "能力目录" },
+      { "fn": "Describe(kind, id)", "returns": "单项详情" },
+      { "fn": "Observe(view, argsJson)", "returns": "Snapshot" },
+      { "fn": "Query(id, argsJson)", "returns": "{ atSeq, data, truncated? }" },
+      { "fn": "Resolve(nodeIdOrAlias)", "returns": "{ window, transformPath, kind, rect, state, component }" },
+      { "fn": "Plan(id, argsJson, dryRun)", "returns": "{ kind: macro|handler, steps, risk, precondition } 或 handler 结果" },
+      { "fn": "Evaluate(stepJson, stateJson)", "returns": "macro 非注入步骤的判定 / 执行结果" },
+      { "fn": "DrainEvents(lastLseq)", "returns": "Lua 事件缓冲新增条目" },
+      { "fn": "Policy()", "returns": "Pack 声明的策略段" }
+    ]
+  },
+
+  "mcpTools": [
+    { "tool": "game_help", "method": "manifest", "note": "section=all + 网关内置守则文本" },
+    { "tool": "game_manifest", "method": "manifest" },
+    { "tool": "game_describe", "method": "describe" },
+    { "tool": "game_observe", "method": "observe" },
+    { "tool": "game_query", "method": "query" },
+    { "tool": "game_events", "method": "events" },
+    { "tool": "game_screenshot", "method": "screenshot" },
+    { "tool": "game_wait", "method": "wait" },
+    { "tool": "game_click", "method": "act", "verb": "click" },
+    { "tool": "game_input", "method": "act", "verb": "input" },
+    { "tool": "game_set", "method": "act", "verb": "set" },
+    { "tool": "game_drag", "method": "act", "verb": "drag" },
+    { "tool": "game_invoke", "method": "invoke" }
+  ]
+}
