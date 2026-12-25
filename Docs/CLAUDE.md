@@ -16,6 +16,8 @@ game-agent-mcp-design.md: 游戏智能体协议（GAP v1）与 game-mcp 设计�
 
 game-agent-mcp-technical-design.md: 上者的技术实现文档。§0 逐条核实现有代码约束并附行号（窗口根被 `_ToID` 改名、组件表按 InstanceID、Find(int) 扩展、旧输入栈只能走 EventSystem 注入、GuideManager 为存根、Lua 顶层目录不可新增、无 WebSocket 服务端库、Editor 程序集边界）；落点为 C# `Assets/Editor/GameAgent/`（Editor 程序集，运行时零改动、无编译宏与构建门禁）+ Lua `LuaScripts/Util/GameAgent/` + 网关 `Tools/game-mcp/`；C#→Lua 单向调用、事件拉取式、macro 由 Lua 出计划桥执行；传输首选 `HttpListener`（备选 TcpListener + RFC6455）；新增 `GAME_PAUSED`；含桥接协议、nodeId 生成、动作管线、性能预算、UTF 测试门禁与 T1–T10 实施顺序。
 
+game-agent-mcp-implementation-plan.md: 上两者的实施计划。§0 记录本轮新核实的环境事实（Editor 编译引用含 `AcceptWebSocketAsync`/`HttpListenerWebSocketContext`、`XLuaManager.cs:2125` 已有 `LuaFunction.Call<T>` 只取首返回值、Editor 下 Lua 走原始文件加载使懒加载成立、零 asmdef 测试方案已被 `UIRecognize/Tests/SmokeTest.cs` 验证、**现有 Demo 夹具缺 input/toggle/slider/scroll 需补 `DemoAgentFixture`**、仓库根无 `CLAUDE.md`/`AGENTS.md`）；M0 探针 → 冻结协议 → M1 桥骨架 / M2 观察 / M3 动作 / M4 事件与等待 / M5 其余动词 / M6 Pack / M7 网关（mock 桥并行）/ M8 安全与工程化 / M9 增强；含任务表、验收判据、关键路径与 Q1–Q6 待确认项。
+
 unity-recognize-ui-functional-design.md: 识图标注功能设计。识别后不落盘 prefab/Lua。左栏原图绿框可点选、可拖动/缩放，右栏树拖拽改父子级。一次标注存成 Assets 下的 .uirecognize 项目文件，双击恢复原图、框、层级和选中项。
 
 unity-recognize-ui-technical-design.md: 上者的技术设计。当前流程见 §13（包含关系建树、框的绘制矩形、拖拽改 parentId）。§1–§12 的生成 prefab/Lua 方案已废止，窗口不再调用。
