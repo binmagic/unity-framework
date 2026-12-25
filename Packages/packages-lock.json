@@ -6,19 +6,21 @@
       "source": "git",
       "dependencies": {
         "com.unity.nuget.newtonsoft-json": "3.0.2",
-        "com.unity.timeline": "1.7.7"
+        "com.unity.test-framework": "1.1.33",
+        "com.unity.timeline": "1.7.7",
+        "com.unity.ugui": "1.0.0"
       },
-      "hash": "d5637d60dc0193984fd48c12782899b7fe1e2791"
+      "hash": "5392f98ac711db62e1d5222718d66423023b24c7"
     },
     "com.esotericsoftware.spine.spine-csharp": {
-      "version": "https://github.com/EsotericSoftware/spine-runtimes.git?path=spine-csharp/src#4.3",
+      "version": "https://github.com/EsotericSoftware/spine-runtimes.git?path=spine-csharp/src#ce7b5d96fddccf09add094894fed235fb3e8ab97",
       "depth": 0,
       "source": "git",
       "dependencies": {},
       "hash": "ce7b5d96fddccf09add094894fed235fb3e8ab97"
     },
     "com.esotericsoftware.spine.spine-unity": {
-      "version": "https://github.com/EsotericSoftware/spine-runtimes.git?path=spine-unity/Assets/Spine#4.3",
+      "version": "https://github.com/EsotericSoftware/spine-runtimes.git?path=spine-unity/Assets/Spine#ce7b5d96fddccf09add094894fed235fb3e8ab97",
       "depth": 0,
       "source": "git",
       "dependencies": {
@@ -31,12 +33,14 @@
       },
       "hash": "ce7b5d96fddccf09add094894fed235fb3e8ab97"
     },
-    "com.qq.weixin.minigame": {
-      "version": "https://github.com/wechat-miniprogram/minigame-tuanjie-transform-sdk.git",
+    "com.taptap.minigame": {
+      "version": "https://github.com/taptap/minigame-sdk-unity.git#2.0.22",
       "depth": 0,
       "source": "git",
-      "dependencies": {},
-      "hash": "ed4ad28f433c6b52b5fd3f22a6fa155a0c98c228"
+      "dependencies": {
+        "com.unity.nuget.newtonsoft-json": "3.2.1"
+      },
+      "hash": "8edb2ec9aa1d815890cffa4b6464d6d9d01042ab"
     },
     "com.unity.2d.sprite": {
       "version": "1.0.0",

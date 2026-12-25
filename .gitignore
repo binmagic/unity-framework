@@ -119,3 +119,7 @@ Assets/_Art_Tmp.meta
 # --- vibe coding ---
 .workbuddy
 .workbuddy/*
+
+# --- TapTap MiniGame（D3：配置资产入库，仅忽略插件首次 Init 自动拷贝的默认背景图） ---
+Assets/TapTapMiniGame/Runtime/minigame-default/images/
+Assets/TapTapMiniGame/Runtime/minigame-default/images.meta

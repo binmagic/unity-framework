@@ -41,5 +41,8 @@
 
 ## 注意
 
+- **spine 已锁提交**：`com.esotericsoftware.spine.*` 从 `#4.3` 固定为 `#ce7b5d96fddccf09add094894fed235fb3e8ab97`。原因：脚本会删 `packages-lock.json`，`#分支` 依赖每次都会漂移；2026-12-25 实测漂到 4.3.128 后 `SkeletonAnimation.UsedExternalDeltaTime` 被条件编译包住，`Spine_Unity_SkeletonAnimationWrap.cs:414` 报 CS1061。升级 spine 需重新生成 XLua wrap 后再解绑。
+
 - 切集合后首次打开 Unity 会重新解析包（已删 lock），耗时较长。
 - 抖音的 TTSDK/BGDT 实际装在 `Assets/` 下（版本 6.6.3+），不体现在 manifest；切走抖音集合时要手动卸载其导入目录。
+- **TapTap 配置入库策略（D3）**：`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 入库（配置版本化，AppID 不算 secret）；插件首次 `TapTapUtil.Init()` 自动拷贝的 `Assets/TapTapMiniGame/Runtime/minigame-default/images/`（含 `background.png`）在 `.gitignore` 中忽略。
