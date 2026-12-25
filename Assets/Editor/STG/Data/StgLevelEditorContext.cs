@@ -163,7 +163,7 @@ public class StgLevelEditorContext
         {
             if (string.IsNullOrEmpty(CurrentFilePath)) return false;
             string normalized = CurrentFilePath.Replace('\\', '/');
-            string resourcesRoot = Application.dataPath.Replace('\\', '/') + "/Resources/STG/Levels/";
+            string resourcesRoot = Application.dataPath.Replace('\\', '/') + "/Resources/DataTables/";
             return normalized.StartsWith(resourcesRoot, System.StringComparison.OrdinalIgnoreCase)
                 && normalized.EndsWith(".json", System.StringComparison.OrdinalIgnoreCase);
         }

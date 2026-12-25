@@ -16,18 +16,25 @@ MonoBehaviour:
   bundleMode: 7
   manifest: {fileID: 11400000, guid: edcf2d90aa32b48938eeedd2f15cd600, type: 2}
   assets:
-  - comment:
+  - comment: 
     bundleMode: 2
-    label:
+    label: 
     dependencies: []
     readOnly: 0
     path: Assets/Main/Sprites
     excludePaths: []
-    rootPath:
-    parentGroup: {fileID: 0}
-    bundle:
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
     index: -1
   readOnly: 0
   autoStrip: 0
   resMode: 0
-  allBundleNames: []
+  allBundleNames:
+  - main_sprites_hero.bundle
+  - main_sprites_heroui.bundle
+  - main_sprites_itemicons.bundle
+  - main_sprites_planebattle.bundle
+  - main_sprites_slg.bundle
+  - main_sprites_ui.bundle
+  - main_sprites_uishipcabinclean.bundle

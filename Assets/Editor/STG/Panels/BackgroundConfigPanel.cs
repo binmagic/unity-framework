@@ -225,7 +225,7 @@ public class BackgroundConfigPanel : IStgPanel
         return layerType == "unit" || layerType == "player";
     }
 
-    // 与 Resources/STG/Levels/1001.json 保持同一套主题数据。
+    // 与 Resources/DataTables/1001.json 保持同一套主题数据。
     // 这里仅负责生成编辑器模型，运行时仍只消费导出的 backgroundLayers。
     // 使用去掉地平线、上下接缝处理过的竖卷轴素材；地面和薄云独立滚动。
     static List<StgBackgroundLayer> CreateDesertAirRaidPreset()

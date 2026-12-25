@@ -13,7 +13,7 @@ local v = assert(UIManager:GetInstance():GetWindow(UIWindowNames.UIPlaneBattle),
 local mgr = DataCenter.PlaneBattleDataManager
 assert(mgr:GetFormation()[1] ~= 0, "主机未上阵英雄，请先在探险配置阵容后重试")
 assert(LocalController:instance():getLine(TableName.PlaneLevel_Config, levelId), "该关尚未登记 PlaneLevel_Config")
-local asset = assert(CS.UnityEngine.Resources.Load("STG/Levels/" .. levelId, typeof(CS.UnityEngine.TextAsset)), "missing level JSON")
+local asset = assert(CS.UnityEngine.Resources.Load("DataTables/" .. levelId, typeof(CS.UnityEngine.TextAsset)), "missing level JSON")
 expectedText = expectedText or asset.text
 assert(asset.text == expectedText, "保存文件与 Resources TextAsset 内容不同，资源尚未刷新或验证期间被改写")
 local expected = CommonUtil.JsonDecode(expectedText)

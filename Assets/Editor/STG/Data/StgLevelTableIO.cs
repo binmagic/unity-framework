@@ -5,7 +5,7 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-// 配表 ↔ StgLevelEditorModel。Editor 只读写 Assets/Resources/STG/Levels/*.xlsx。
+// 配表 ↔ StgLevelEditorModel。Editor 只读写 Assets/Resources/DataTables/*.xlsx。
 // 真机不走本类：StgLevelFromPve / LocalController 读 LuaDatatable/*.lua。
 public static class StgLevelTableIO
 {

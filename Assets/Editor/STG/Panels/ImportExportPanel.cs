@@ -411,8 +411,8 @@ public class ImportExportPanel : IStgPanel
         EditorUtility.DisplayDialog(
             "运行时配置已刷新",
             m_Context.IsRuntimeResourceFile
-                ? "已保存并刷新 Resources/STG/Levels 下的 JSON。进入战斗时会清除关卡缓存并重新读取。"
-                : "文件已保存，但当前路径不在 Assets/Resources/STG/Levels 下；运行时不会通过 Resources.Load 读取它。",
+                ? "已保存并刷新 Resources/DataTables 下的 JSON。进入战斗时会清除关卡缓存并重新读取。"
+                : "文件已保存，但当前路径不在 Assets/Resources/DataTables 下；运行时不会通过 Resources.Load 读取它。",
             "确定");
     }
 

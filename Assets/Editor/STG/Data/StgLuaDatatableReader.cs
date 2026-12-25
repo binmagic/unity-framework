@@ -57,7 +57,7 @@ public sealed class StgLuaDatatable
     public IEnumerable<int> Ids => Rows.Keys;
 }
 
-// 只读 Assets/Resources/STG/Levels/*.xlsx（与 lua 表同名）。
+// 只读 Assets/Resources/DataTables/*.xlsx（与 lua 表同名）。
 // 游戏运行时不走这里：Lua 用 LocalController 读 Assets/Main/DataTable/Lua/LuaDatatable/*.lua。
 public static class StgLuaDatatableReader
 {
@@ -66,7 +66,7 @@ public static class StgLuaDatatableReader
 
     public static string DatatableDir
     {
-        get { return Path.Combine(Application.dataPath, "Resources", "STG", "Levels"); }
+        get { return Path.Combine(Application.dataPath, "Resources", "DataTables"); }
     }
 
     public static string ResolveTablePath(string tableFileName)

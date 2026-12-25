@@ -22,7 +22,7 @@ MonoBehaviour:
   showHierarchyIcons: 1
   reloadAfterPlayMode: 1
   setTextureImporterSettings: 1
-  textureSettingsReference: 
+  textureSettingsReference: Packages/com.esotericsoftware.spine.spine-unity/Editor/spine-unity/Editor/ImporterPresets/PMATexturePreset.preset
   fixPrefabOverrideViaMeshFilter: 0
   removePrefabPreviewMeshes: 0
   applyAdditiveMaterial: 0
@@ -35,7 +35,7 @@ MonoBehaviour:
   skeletonDataAssetNoFileError: 1
   workflowMismatchDialog: 1
   skeletonDataAssetMismatchWarning: 1
-  splitComponentChangeWarning: 0
+  splitComponentChangeWarning: 1
   autoReloadSceneSkeletons: 1
   handleScale: 1
   mecanimEventIncludeFolderName: 1

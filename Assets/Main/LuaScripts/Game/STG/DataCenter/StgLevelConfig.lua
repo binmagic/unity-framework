@@ -3,7 +3,7 @@
 --- 真机：选关传入的 levelId 查 aps_pve_level_old（TableName.PVELevelOld），
 ---       与 LastZ JumpLevel 一致，再经 StgLevelFromPve 转成战斗 cfg；背景层读 stg_level_backgroup。
 --- 不要用 aps_pve_level（RPG 地图触发器表，没有 farm_monster）。
---- JSON（Resources/STG/Levels/{id}.json）仅编辑器/调试，正式进关不读。
+--- JSON（Resources/DataTables/{id}.json）仅编辑器/调试，正式进关不读。
 ---
 --- 用法：
 ---   local StgLevelConfig = require "Game.STG.DataCenter.StgLevelConfig"

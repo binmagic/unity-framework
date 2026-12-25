@@ -38,7 +38,7 @@ public class StgNewTableLevelWindow : EditorWindow
 
     void OnGUI()
     {
-        EditorGUILayout.HelpBox("会在 Assets/Resources/STG/Levels/aps_pve_level_old.xlsx 追加一行（play_type=1000），并在 lw_monster_born.xlsx 补出生点。真机仍读 LuaDatatable，需导表后才会进游戏。", MessageType.Info);
+        EditorGUILayout.HelpBox("会在 Assets/Resources/DataTables/aps_pve_level_old.xlsx 追加一行（play_type=1000），并在 lw_monster_born.xlsx 补出生点。真机仍读 LuaDatatable，需导表后才会进游戏。", MessageType.Info);
 
         m_NewId = EditorGUILayout.IntField("新关卡 id", m_NewId);
         EditorGUILayout.LabelField("复制来源（可选）", m_CloneFrom <= 0 ? "空白关（一只默认怪）" : "#" + m_CloneFrom);

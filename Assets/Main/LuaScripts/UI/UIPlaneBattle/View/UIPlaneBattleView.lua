@@ -377,7 +377,7 @@ end
 function UIPlaneBattleView:_LockBattleHero()
     local mgr = DataCenter.HeroDataManager
     local playerRules = nil
-    if self.levelId ~= nil and CS.UnityEngine.Resources.Load("STG/Levels/" .. tostring(self.levelId), typeof(CS.UnityEngine.TextAsset)) ~= nil then
+    if self.levelId ~= nil and CS.UnityEngine.Resources.Load("DataTables/" .. tostring(self.levelId), typeof(CS.UnityEngine.TextAsset)) ~= nil then
         local StgLevelConfig = require "Game.STG.DataCenter.StgLevelConfig"
         -- 编辑器保存后下一次进关重新读JSON，当前局使用锁定快照。
         StgLevelConfig.ClearCache(self.levelId)
@@ -527,7 +527,7 @@ function UIPlaneBattleView:_TryStartStgBattle(levelId)
     end
 
     -- 未导出 JSON 的关卡正常走旧表，缺省资源不是运行错误。
-    if CS.UnityEngine.Resources.Load("STG/Levels/" .. tostring(levelId), typeof(CS.UnityEngine.TextAsset)) == nil then
+    if CS.UnityEngine.Resources.Load("DataTables/" .. tostring(levelId), typeof(CS.UnityEngine.TextAsset)) == nil then
         return false
     end
 

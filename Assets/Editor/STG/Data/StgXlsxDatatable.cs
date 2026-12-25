@@ -9,7 +9,7 @@ using System.Xml.Linq;
 using UnityEditor;
 using UnityEngine;
 
-// 读取/写回 Assets/Resources/STG/Levels/*.xlsx（与 lua 表同名）。
+// 读取/写回 Assets/Resources/DataTables/*.xlsx（与 lua 表同名）。
 // 格式：第 1 行表名，列名行 + 类型行之后是数据；id 在 A 列。
 public static class StgXlsxDatatable
 {

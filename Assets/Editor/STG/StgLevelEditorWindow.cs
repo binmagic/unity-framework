@@ -193,7 +193,7 @@ public class StgLevelEditorWindow : EditorWindow
         }
         if (!m_Context.IsRuntimeResourceFile)
         {
-            EditorUtility.DisplayDialog("无法启动真实验证", "当前文件不在 Assets/Resources/STG/Levels 下，运行时不会读取它。", "确定");
+            EditorUtility.DisplayDialog("无法启动真实验证", "当前文件不在 Assets/Resources/DataTables 下，运行时不会读取它。", "确定");
             return;
         }
         if (StgRuntimeBattleVerifier.Start(m_Context.CurrentFilePath, m_Context.Model.levelId))

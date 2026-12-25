@@ -25,7 +25,7 @@ MonoBehaviour:
     excludePaths:
     - Assets/Main/Prefabs/UI/
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   - comment: 
@@ -36,10 +36,18 @@ MonoBehaviour:
     path: Assets/Main/Prefabs/UI/
     excludePaths: []
     rootPath: 
-    parentGroup: {fileID: 0}
+    parentGroup: {fileID: 11400000}
     bundle: 
     index: -1
   readOnly: 1
   autoStrip: 0
   resMode: 0
-  allBundleNames: []
+  allBundleNames:
+  - main_prefabs_unitygameframework.bundle
+  - main_prefabs_ui_build.bundle
+  - main_prefabs_ui_common.bundle
+  - main_prefabs_ui_uiherodetail.bundle
+  - main_prefabs_ui_uiherolist.bundle
+  - main_prefabs_ui_uiplanebattle.bundle
+  - main_prefabs_ui_uishipcabin.bundle
+  - main_prefabs_ui_uishipcabindetail.bundle

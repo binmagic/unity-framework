@@ -127,6 +127,6 @@ Const.BattleResult = {
 }
 
 --- 资源路径约定
-Const.LEVEL_JSON_DIR = "STG/Levels/"  -- Resources 下相对路径，文件名 = levelId .. ".json"
+Const.LEVEL_JSON_DIR = "DataTables/"  -- Resources 下相对路径，文件名 = levelId .. ".json"
 
 return Const

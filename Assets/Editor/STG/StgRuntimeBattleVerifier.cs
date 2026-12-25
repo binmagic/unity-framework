@@ -38,9 +38,9 @@ public static class StgRuntimeBattleVerifier
         int id;
         if (!int.TryParse(levelId, out id) || id <= 0 || id.ToString() != levelId)
             return "实战验证需要正整数关卡 ID（例如 1001）。";
-        string expected = Path.Combine(Application.dataPath, "Resources/STG/Levels", levelId + ".json");
+        string expected = Path.Combine(Application.dataPath, "Resources/DataTables", levelId + ".json");
         if (string.IsNullOrEmpty(path) || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
-            return "文件必须为 Assets/Resources/STG/Levels/" + levelId + ".json，文件名须与关卡 ID 一致。";
+            return "文件必须为 Assets/Resources/DataTables/" + levelId + ".json，文件名须与关卡 ID 一致。";
         if (!File.Exists(path)) return "关卡 JSON 尚未保存。";
         if (!File.Exists(Path.Combine(Root, "Tools/verify_stg_level_playthrough.lua")))
             return "缺少 Tools/verify_stg_level_playthrough.lua。";
@@ -55,7 +55,7 @@ public static class StgRuntimeBattleVerifier
     }
 
     public static void Start(string levelId) =>
-        Start(Path.Combine(Application.dataPath, "Resources/STG/Levels", levelId + ".json"), levelId);
+        Start(Path.Combine(Application.dataPath, "Resources/DataTables", levelId + ".json"), levelId);
 
     public static bool Start(string path, string levelId)
     {
@@ -64,7 +64,7 @@ public static class StgRuntimeBattleVerifier
             string problem = GetLaunchProblem(path, levelId);
             if (problem != null) { SetStatus(problem); Debug.LogWarning("[STG验证] " + problem); return false; }
             if (StgPreviewRuntime.IsPlaying) StgPreviewRuntime.Stop();
-            AssetDatabase.ImportAsset("Assets/Resources/STG/Levels/" + levelId + ".json", ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            AssetDatabase.ImportAsset("Assets/Resources/DataTables/" + levelId + ".json", ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
             Directory.CreateDirectory(Path.Combine(Root, "Captures"));
             SessionState.SetString(P + "Expected", File.ReadAllText(path));
             File.WriteAllText(Path.Combine(Root, "Captures/stg_runtime_verify_config.json"), SessionState.GetString(P + "Expected", ""));
