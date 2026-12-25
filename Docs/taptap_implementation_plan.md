@@ -1,6 +1,6 @@
 # TapTap 小游戏平台实现 · 细化计划
 
-> 状态：🟢 T1/T2 完成 + T3.1 预演产出 game.zip（2026-12-25：平台层 T1、构建器/产物校验 T2 全部落地并编译 0 error；批处理实跑 `BuildAll` 第 3 次产出 `game.zip` 18.42MB / `game_wasm_split.zip` 21.31MB，见 [taptap_export_report.md](./taptap_export_report.md)；D2/D4 仍待定 · 官方文档复核见 §1.1 · 制定日期：2026-12-25
+> 状态：🟢 T1/T2 完成 + T3.1 预演产出 game.zip（2026-12-25：平台层 T1、构建器/产物校验 T2 全部落地并编译 0 error；批处理实跑 `BuildAll` 第 3 次产出 `game.zip` 18.42MB / `game_wasm_split.zip` 21.31MB，见 [taptap_export_report.md](./taptap_export_report.md)；D2-b/D4-a 已拍板并落地（2026-12-25 下午：TAPTAP_* 命令串 + 维持直接 IPlatformNative） · 官方文档复核见 §1.1 · 制定日期：2026-12-25
 > 依据：`com.taptap.minigame` 2.0.22（2026-12-09 发布，已随 `taptap` 集合真实安装并编译通过）+ 官方文档 `developer.taptap.cn/minigameapidoc`（2026-12-25 复核）
 > 上游：[minigame_plan.md](./minigame_plan.md) §1.4 / §4.3（14 小节）/ 附录 B.2；[minigame_technical_design.md](./minigame_technical_design.md) §4.4 / §12.4 / §15.4
 > 台账：[minigame_progress.md](./minigame_progress.md)
@@ -30,6 +30,8 @@
 | `TapTapMiniGameBuilder`（T2.2） | ✅ | `Assets/Editor/PlatformBuild/TapTapMiniGameBuilder.cs`：菜单 `Build/TapTap/1.校验`·`2.构建并导出`·`3.校验产物...`；静态入口 `Validate()/ApplyBuildInfo()/BuildAll()/ValidateArtifact()`；**插件类型全部走反射**（`AppDomain` 找 `TapTapMiniGame.TapTapUtil/TapTapBuildWindowHelper/TapTapConvertCore`、`minihost.editor.UnityUtil`）→ 非 taptap 集合也能编译；自己校验 Profile（插件 `ValidateRequiredFields` 读 GUI 表单数据，无头下为空，故传 `validateFields=false`）；`BuildAll` 支持 `-tapTapDst/-tapTapAppId/-tapTapCdn` 内存覆盖（不落盘）；失败时 `EditorApplication.Exit(1)` |
 | 产物校验（T2.3） | ✅ | `Assets/Editor/PlatformBuild/TapTapArtifactValidator.cs`：定位 `converted/game|根|≤3 层子目录` 的 zip；zip 根三件套 `game.js/game.json/project.config.json` + 符号文件归属（`game.zip` 剔除、split 全量）；`deviceOrientation ∈ {portrait,landscape}` 且与 Profile 一致；`showStatusBar`/`networkTimeout` 缺失只记 NOTE、写了才校验；`wasm.br` > 6MB WARN / > 10MB ERROR；`game.zip` > 60MB ERROR / > 20MB WARN；文本扫描（localhost/ws:///http:///wx.）统一 WARN；`isWasmSplitSupport` 从 split zip 内 game.json 读真实值 |
 | 导出实跑（T3.1 预演） | 🟡 | 第 1 次卡 XLuaGen 过期（需 WebGL 目标下重生成 `CSObjectWrapEditor.Generator.GenAll`）；第 2/3 次 `Build Finished, Result: Success`，产出 `../TapTapBuild/{game.zip 18.42MB, game_wasm_split.zip 21.31MB}`；`isWasmSplitSupport=true`；校验 `Errors:1（wasm.br 10.36MB>10MB 需分包）/Warnings:4（全是引擎/兼容层自带文本）`。详见 [taptap_export_report.md](./taptap_export_report.md) |
+| D2-b 专属能力命令串（2026-12-25 下午） | ✅ | `PlatformTapTap` 落 `TAPTAP_*` 命令串（契约见 §2.1）：异步 `TAPTAP_CheckSession / TAPTAP_GetPrivacySetting / TAPTAP_RequirePrivacyAuthorize` → `onTapTap*` 事件 + 结果缓存；同步 `TAPTAP_SDK_AVAILABLE / TAPTAP_SESSION_VALID / TAPTAP_PRIVACY_NEED_AUTH / TAPTAP_SYSINFO[:key] / TAPTAP_DEVICEINFO / TAPTAP_ACCOUNTINFO / TAPTAP_LAUNCHOPTIONS`；`GetPermissionByType` 接隐私缓存；`SDKManager.HandleEvent` 加三个 `onTapTap*` 占位 case（不新增 EventId——`EventComponent.Fire` 无订阅者会抛异常） |
+| D4-a 架构形态（2026-12-25 下午） | ✅ | 维持 `PlatformTapTap : IPlatformNative` 直接实现（与 4399 一致），不引入 `PlatformServices/AuthService` 统一层；统一层四端一起做时再复核收编（T5） |
 
 ### 0.2 未开始 / 缺口
 
@@ -40,8 +42,6 @@
 | 缺失符号运行时验证（R1） | ⛔ | 链接被 `ERROR_ON_UNDEFINED_SYMBOLS=0` 放行，但 `luaopen_pb/pbnode/rapidjson/lpeg/mpack/split/native`、`ZLibCompress*`、`xluaL_loadfile`、`Tap_ContactBattleCallback`/`Tap_ContactCloudSaveCallback` 等一被调用就会崩；需在模拟器/真机验启动链 |
 | T2.5 上传与自测入口（CLI） | 🟡 | `Tools/taptap_upload.sh` 已落（预检 + `--dry-run` 实跑通过：CLI 侧 archive_preflight 69 条目、entrypoint=game.json、0 violations/0 warnings）；`taptap-cli` 已装但**未登录**（`hasAccessToken=false`），真实上传等用户设备码授权 + 正式 AppID |
 | 真机 / 模拟器 / 调试 | ❌ | 产物有了，一条都没在 TapTap 客户端/Dev Tools 里跑过（T3.2–T3.4） |
-| D2（`CheckSession` / `GetFileSystemManager` 等 tap 专属能力暴露方式） | ⏳ | T2 已完成，可进入决策；本轮 `GetDataFromNative` 仍只保留通用键 |
-| D4（是否收编进 `PlatformServices/AuthService` 统一层） | ⏳ | 同上，待定 |
 
 ---
 
@@ -97,6 +97,31 @@
 - `PlatformServices` / `AuthService` / `IAuthProvider` / `MiniGameBridge` 统一层（四端一起做）。
 - 支付 / 广告 / 分享 / TapDB / 云存档 / 排行榜（本期范围外，只在接口上留白）。
 - 上传/CI：`taptap-cli package upload`、Wasm 分包采集。
+
+### 2.1 D2-b：TAPTAP_* 命令串契约（2026-12-25 落地）
+
+不扩 `IPlatformNative`，沿用工程 `PM_getVersionCode` 命令串风格。Lua 侧直接 `CS.GameEntry.Sdk:SendDataToNative(cmd, "")` / `CS.GameEntry.Sdk:GetDataFromNative(cmd, "")`。
+
+**异步命令（`SendDataToNative`）**：结果经 `SendDataToGame → HandleEvent` 回传（日志自动脱敏），同时缓存到 `PlatformTapTap`；**不新增 EventId**（`EventComponent.Fire` 无订阅者会抛异常），业务侧用下面的同步缓存键读取。
+
+| 命令 | 底层 API | 回传事件 | 事件 payload | 缓存键 |
+|---|---|---|---|---|
+| `TAPTAP_CheckSession` | `Tap.CheckSession` | `onTapTapCheckSession` | `{valid:bool, errorNo:""或errMsg}` | `TAPTAP_SESSION_VALID` |
+| `TAPTAP_GetPrivacySetting` | `Tap.GetPrivacySetting` | `onTapTapPrivacySetting` | 成功 `{needAuthorization:bool, privacyContractName:string, errorNo:""}`；失败 `{errorNo:errMsg}`（不动缓存） | `TAPTAP_PRIVACY_NEED_AUTH` |
+| `TAPTAP_RequirePrivacyAuthorize` | `Tap.RequirePrivacyAuthorize` | `onTapTapPrivacyAuthorize` | `{ok:bool, errorNo:""或errMsg}` | — |
+
+**同步键（`GetDataFromNative`）**：
+
+| 键 | 返回 |
+|---|---|
+| `TAPTAP_SDK_AVAILABLE` | `"1"/"0"`（InitPlatform 探活结果） |
+| `TAPTAP_SESSION_VALID` / `TAPTAP_PRIVACY_NEED_AUTH` | `"1"/"0"`，`""`=未检查/未知 |
+| `TAPTAP_SYSINFO` / `TAPTAP_DEVICEINFO` / `TAPTAP_ACCOUNTINFO` / `TAPTAP_LAUNCHOPTIONS` | 官方同步接口结果整体 JSON（`JsonMapper.ToJson`，异常返回 `""`） |
+| `TAPTAP_SYSINFO:<key>` | 系统信息单字段（如 `brand/model/system/platform`），字符串原值、其他类型 JSON 标量 |
+
+`GetPermissionByType`：查过隐私设置按缓存回答（`needAuthorization → "0"`），未查过兜底 `"1"`。
+
+**边界**：插件 C# 封装没有 `GetFileSystemManager` / `env.USER_DATA_PATH`（只在 WX 兼容层有，业务不碰），文件系统能力本期不暴露，需要时另评估；一次性登录 `code` 仍只存 `_lastCode` 私有字段，不经命令串外泄。
 
 ---
 
@@ -167,10 +192,10 @@ T1.1 PlatformTapTap.cs                                          ✅ 2026-12-25�
   → T2.5 上传与自测入口（Tools/taptap_upload.sh）                  🟡 2026-12-25（脚本+dry-run 通过，等登录授权实传）
   → 正式 AppID → 重新 BuildAll → 上传自测码 → 模拟器/真机跑主界面  ⬜
   → R1 缺失符号运行时验证 / wasm.br 分包（>10MB 红线）             ⛔
-  → D2 / D4 决策复核                                               ⏳
+  → D2 / D4 决策复核                                               ✅ 2026-12-25（D2-b 命令串落地 + D4-a 维持直接实现，见 §2.1）
 ```
 
-T1 + T2 + T3.1 预演已完成；剩 T2.5（上传入口）与真机验证。
+T1 + T2 + T3.1 预演 + D2/D4 已完成；剩 T2.5 实传（等登录授权）与真机验证。
 
 ---
 
@@ -214,9 +239,9 @@ T1 + T2 + T3.1 预演已完成；剩 T2.5（上传入口）与真机验证。
 | 编号 | 问题 | 选项 | 结论 |
 |---|---|---|---|
 | D1 | `Tap.Login` 只回 `code`，没有 openid；而 `OnLoginCallBack` 要 `result["uid"]`（`Platform.UID = (string)result["uid"]`，缺 key 有风险） | a) `uid = code`，其他非敏感字段照 4399 格式（`platform:"taptap"`、`loginType:"code"`），code 同时留一份私有字段；b) 改 `OnLoginCallBack` 容错 + 回调只带非敏感字段、code 走私有字段/`GetDataFromNative`；c) 本期不接 `onSignInCallback`，`SignIn` 只把 code 放进 `GetDataFromNative("TAPTAP_LAST_CODE")` | **✅ 已定：a（2026-12-25）**。已落 `PlatformTapTap.cs`（`UID = code`、`_lastCode` 私有字段、回调 `uid/platform/loginType/isBind`）＋ `SDKManager.HandleEvent` 日志脱敏（`code/token/sign/session_key/sessionKey/payCode` 一律打码；TapTap 的 `onSignInCallback` 连 `uid` 一起打码，因为 uid 即 code）。长期接服务端时再评估 b |
-| D2 | `IPlatformNative` 没有 `CheckSession/GetFileSystemManager` 这类 tap 专属能力，怎么暴露 | a) 新增可选接口 `ITapTapNative`（`PlatformTapTap` 额外实现，调用方 `as` 取）；b) 走 `GetDataFromNative("TAPTAP_xxx")` 命令串（同工程 `PM_getVersionCode` 风格）；c) 扩 `IPlatformNative` | **⏳ 等 T2 做完再定**。本轮不动：`GetDataFromNative` 只保留通用键（`PM_getVersionCode/PF_DisplayName/...`），不新增 `TAPTAP_*` 命令串；`CheckSession` / `GetFileSystemManager` 暂不封装 |
+| D2 | `IPlatformNative` 没有 `CheckSession/GetFileSystemManager` 这类 tap 专属能力，怎么暴露 | a) 新增可选接口 `ITapTapNative`（`PlatformTapTap` 额外实现，调用方 `as` 取）；b) 走 `GetDataFromNative("TAPTAP_xxx")` 命令串（同工程 `PM_getVersionCode` 风格）；c) 扩 `IPlatformNative` | **✅ 已定：b（2026-12-25 下午落地）**。`TAPTAP_*` 命令串契约见 §2.1：异步 `TAPTAP_CheckSession/GetPrivacySetting/RequirePrivacyAuthorize` → `onTapTap*` 事件 + 缓存；同步 `TAPTAP_SDK_AVAILABLE/SESSION_VALID/PRIVACY_NEED_AUTH/SYSINFO[:key]/DEVICEINFO/ACCOUNTINFO/LAUNCHOPTIONS`；`GetPermissionByType` 接隐私缓存。不新增 EventId（Fire 无订阅者会抛异常）；插件无 `GetFileSystemManager` C# 封装，文件系统本期不暴露 |
 | D3 | `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 是否入库 | a) 入库（配置版本化，AppID 不算 secret）；b) 只入库不用、靠人工填；c) 整体 gitignore | **✅ 已定：a（2026-12-25）**。`.gitignore` 只忽略插件首次 `TapTapUtil.Init()` 自动拷贝的 `Assets/TapTapMiniGame/Runtime/minigame-default/images/`（含 `images.meta`）；`Editor/MiniGameConfig.asset` 入库；`Packages/minigame/README.md` 已加说明。asset 本体待插件首次 `Init()` 生成后随 T2 一起入库 |
-| D4 | TapTap 的 `PlatformTapTap` 是否也照 4399 直接落 `IPlatformNative`（跳过 `PlatformServices/AuthService`） | a) 直接 `IPlatformNative`（与 4399 一致）；b) 先搭统一层再实现 | **⏳ 等 T2 做完再定**。本轮 `PlatformTapTap : IPlatformNative` 是按 a 形态落的最小可编译实现（统一层目前 0 行，没有可接的东西）；是否收编进 `PlatformServices/AuthService` 留到 T2 完成后与四端统一层一起复核 |
+| D4 | TapTap 的 `PlatformTapTap` 是否也照 4399 直接落 `IPlatformNative`（跳过 `PlatformServices/AuthService`） | a) 直接 `IPlatformNative`（与 4399 一致）；b) 先搭统一层再实现 | **✅ 已定：a（2026-12-25 下午）**。维持 `PlatformTapTap : IPlatformNative` 直接实现（与 4399 一致），不搭 `PlatformServices/AuthService` 统一层——现在搭只服务 1 家；统一层四端一起做（T5）时再复核收编，类注释已写明 D4-a 口径 |
 
 ---
 

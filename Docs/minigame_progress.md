@@ -66,13 +66,15 @@
 
 ### 1.5 TapTap 平台层（T1，✅ 已落，2026-12-25）
 
-> 细化计划与决策：[taptap_implementation_plan.md](./taptap_implementation_plan.md)。当前口径：**D1、D3 已拍板并落地；D2、D4 等 T2（构建器/产物校验）做完再定。**
+> 细化计划与决策：[taptap_implementation_plan.md](./taptap_implementation_plan.md)。当前口径：**D1–D4 全部拍板并落地**（D1-a/D3-a 于 2026-12-25 上午，D2-b/D4-a 于 2026-12-25 下午 T2 完成后补落）。
 
 | 项 | 位置 | 说明 |
 |---|---|---|
 | 平台实现（T1.1） | `Assets/Main/Scripts/Framework/SDKManager/PlatformTapTap.cs` | `IPlatformNative` 实现，宏 `UNITY_WEBGL && TAPTAP_MINIGAME`；不自研 jslib，直接调官方 `TapTapMiniGame.Tap.*`（插件自带 `TapSDK.jslib` + `TapExtManagerHandler` 回调宿主）；**无 `Tick()`**，不走 `SDKManager.OnUpdate` |
 | 登录口径（D1-a） | 同上 | `SignIn` → `Tap.Login(new LoginOption{success,fail,complete})`；成功取 `code`：`_lastCode = code`（私有）、`UID = code`（`OnLoginCallBack` 要 `result["uid"]`）、`HasSignedIn = true`；回 `onSignInCallback{uid,isBind,platform:"taptap",loginType:"code"}`；失败归一化 `TAPTAP_LOGIN_CANCEL`（errMsg 含 cancel）/ `TAPTAP_LOGIN_FAILED` / `TAPTAP_LOGIN_EXCEPTION`（调用异常）/ `TAPTAP_LOGIN_EMPTY_CODE` |
-| 其余能力 | 同上 | `InitPlatform`：`Tap.GetSystemInfoSync()` 探活 + 回 `onSDKInit {"1":false}`；`SignOut`：TapTap 无 logout，只清本地回 `onSignOutCallback{code:"1"}`；`Pay/QueryPurchaseOrder/ConsumeProduct`：留白打日志；`GetDataFromNative`：`PM_getVersionCode`（`Application.version`）/`PF_DisplayName`（暂空，待服务端换 openid）/`PAY_CheckPayEnv`→"0"；`GetPermissionByType`→"1"（`Tap.GetPrivacySetting` 异步拿不到，D2 再统一）；**未加 `TAPTAP_*` 专属命令（D2 待定）** |
+| 其余能力 | 同上 | `InitPlatform`：`Tap.GetSystemInfoSync()` 探活 + 回 `onSDKInit {"1":false}`；`SignOut`：TapTap 无 logout，只清本地回 `onSignOutCallback{code:"1"}`；`Pay/QueryPurchaseOrder/ConsumeProduct`：留白打日志；`GetDataFromNative`：通用键 `PM_getVersionCode`（`Application.version`）/`PF_DisplayName`（暂空，待服务端换 openid）/`PAY_CheckPayEnv`→"0" + D2 的 `TAPTAP_*` 键（下行） |
+| D2-b 专属能力命令串（2026-12-25 下午） | 同上 + `SDKManager.HandleEvent` | 不扩 `IPlatformNative`：异步 `SendDataToNative("TAPTAP_CheckSession"/"TAPTAP_GetPrivacySetting"/"TAPTAP_RequirePrivacyAuthorize")` → `Tap.*` 回调 → `onTapTapCheckSession/onTapTapPrivacySetting/onTapTapPrivacyAuthorize` 事件 + 结果缓存；同步 `GetDataFromNative` 读 `TAPTAP_SDK_AVAILABLE/TAPTAP_SESSION_VALID/TAPTAP_PRIVACY_NEED_AUTH`（"1"/"0"/""=未知）与 `TAPTAP_SYSINFO[:key]/TAPTAP_DEVICEINFO/TAPTAP_ACCOUNTINFO/TAPTAP_LAUNCHOPTIONS`（JSON）；`GetPermissionByType` 接隐私缓存（未查过兜底 "1"）；`HandleEvent` 加三个占位 case，**不新增 EventId**（`EventComponent.Fire` 无订阅者会抛异常）。契约详见计划 §2.1 |
+| D4-a 架构形态（2026-12-25 下午） | `PlatformTapTap.cs` 类注释 | 维持直接 `IPlatformNative`（与 4399 一致），不搭 `PlatformServices/AuthService` 统一层；四端统一层（T5）时再复核收编 |
 | SDKManager 装配（T1.2） | `SDKManager.cs` / `PlatformWebGL.cs` | `Initialize` 在 `#elif UNITY_WEBGL` 前插 `#elif UNITY_WEBGL && TAPTAP_MINIGAME → new PlatformTapTap()`；`PlatformWebGL` 守卫收窄为 `#if UNITY_WEBGL && !MINIGAME_4399 && !TAPTAP_MINIGAME`——TapTap 产物不会再掉进 `wx_*` |
 | 日志脱敏（D1） | `SDKManager.HandleEvent` | 打日志前 `MaskSensitiveLogData`：`code/token/sign/session_key/sessionKey/payCode` 值打码成 `********`；TapTap 的 `onSignInCallback` 额外把 `uid` 打码（uid 即一次性 code）；只影响日志文本，回调原始 data 不变 |
 | WebGL 宏（T1.3 部分） | `ProjectSettings/ProjectSettings.asset` | WebGL 脚本宏：`…;TAPTAP_MINIGAME;MINIGAME`（Unity 回写的 `MOREMOUNTAINS_NICEVIBRATIONS` 已抹掉）；Editor 注入方法（`ApplyDefineSymbols`）留到 T2.1 |
@@ -95,6 +97,7 @@
 | TapTap `ValidateArtifact` 单独复跑（2026-12-25） | ✅ 同口径：`game_wasm_split.zip isWasmSplitSupport=True`，磁盘 `game.json` 的 false 属 `PostProcess` 正常行为 |
 | `taptap-cli` 安装（2026-12-25） | ✅ `npm i -g @taptap/cli` → `taptap-cli version 2026.12.25`；`auth status`：`hasAccessToken=false`（未登录） |
 | `Tools/taptap_upload.sh`（T2.5，2026-12-25） | ✅ 新增：`--preflight`（zip 根级 game.json+game.js，69 条目 19MB）与 `--dry-run` 均跑通；CLI 侧 `archive_preflight`：entrypoint=game.json、violations=[]、warnings=[]；真实上传待登录+正式 AppID |
+| D2-b/D4-a（TAPTAP_* 命令串）批处理编译（2026-12-25 下午，WebGL 宏含 `TAPTAP_MINIGAME;MINIGAME`） | ✅ `exit=0`，日志 0 条 `error CS`（约 4 分钟）；`Assembly-CSharp.dll` 内确认含 `CheckSessionAsync`/`GetSystemInfoField` 等新方法（`CheckSessionOption/GetPrivacySettingOption/RequirePrivacyAuthorizeOption` 的 success/fail/complete 与 `needAuthorization/privacyContractName/errMsg` 字段名编译通过）；Unity 回写的 `MOREMOUNTAINS_NICEVIBRATIONS` 已 `git checkout` 还原 |
 
 ### 1.7 TapTap 构建器 / 产物校验 / 导出实跑（T2 + T3.1 预演，✅ 2026-12-25）
 
@@ -131,7 +134,7 @@
 | `PlatformWebGL`（微信） | 🟡 | 半成品：`InitPlatform` 只打日志；`SignIn` 调 `wx_Login("SDKManager","OnWxLoginCallback")`，而 `SDKManager` 里**没有** `OnWxLoginCallback` 方法（回调断链）；`SendMessage("SDKManager",...)` 依赖场景同名 GameObject，当前不存在 |
 | `PlatformServices` / `AuthService` / `IAuthProvider` / `IAuthBackend` / `MiniGameBridge` 统一层 | ❌ | 设计文档有，代码一行未落；当前 4399 直接落在 `PlatformMiniGame4399 : IPlatformNative` 上，与设计的分层还有距离 |
 | 抖音平台实现 | ❌ | 未开始 |
-| TapTap 平台实现 | ✅ T1+T2 | **T1 平台层 + T2 构建器/产物校验已完成**（2026-12-25，见 §1.5/§1.7）：`PlatformTapTap.cs` + `SDKManager` 分支 + `PlatformWebGL` 守卫收窄 + 日志脱敏 + `TapTapBuildInfo`/`TapTapMiniGameBuilder`/`TapTapArtifactValidator` + `MiniGameConfig.asset` 入库 + `BuildAll` 实跑产出 18.42MB/21.31MB 两个 zip。**未完成**：正式 AppID 出包、T2.5 上传/自测码（`taptap-cli` 已装未登录）、Wasm 分包（wasm.br 10.36MB>10MB）、R1 缺失符号运行时验证、真机（T3.2–T3.4）。细化计划见 [taptap_implementation_plan.md](./taptap_implementation_plan.md)，实跑报告 [taptap_export_report.md](./taptap_export_report.md) |
+| TapTap 平台实现 | ✅ T1+T2+D2/D4 | **T1 平台层 + T2 构建器/产物校验已完成**（2026-12-25，见 §1.5/§1.7）：`PlatformTapTap.cs` + `SDKManager` 分支 + `PlatformWebGL` 守卫收窄 + 日志脱敏 + `TapTapBuildInfo`/`TapTapMiniGameBuilder`/`TapTapArtifactValidator` + `MiniGameConfig.asset` 入库 + `BuildAll` 实跑产出 18.42MB/21.31MB 两个 zip。**D2-b/D4-a 已落**（2026-12-25 下午）：`TAPTAP_*` 命令串（CheckSession/隐私/系统信息）+ 维持直接 `IPlatformNative`。**未完成**：正式 AppID 出包、T2.5 上传/自测码（`taptap-cli` 已装未登录）、Wasm 分包（wasm.br 10.36MB>10MB）、R1 缺失符号运行时验证、真机（T3.2–T3.4）。细化计划见 [taptap_implementation_plan.md](./taptap_implementation_plan.md)，实跑报告 [taptap_export_report.md](./taptap_export_report.md) |
 | 4399 激励视频 / 分享 | ❌ | 接口留白，未实现（`createRewardedVideoAd` 全局单例、`share` 无参数） |
 | 4399 支付 | 🟡 | 仅 `dh_call("pay")` 透传；未接服务端回调验签（`MD5(accountId+areaId+orderPrice+orderId+orderTimestamp+itemId+channelId+appkey)`）、未做幂等/补单 |
 | 4399 `uploadRoleInfo` 调用点 | 🟡 | API 已备（四个 type），**尚未接入玩家流程**（登录/建角/升级/支付后各上报一次） |
@@ -164,6 +167,8 @@
 | 2026-12-25 | **D1-a**：TapTap 登录回调 `uid = code`（`_lastCode` 另存私有字段），回调字段 `{uid,isBind,platform:"taptap",loginType:"code"}`；`SDKManager.HandleEvent` 日志脱敏（`code/token/sign/session_key/sessionKey/payCode` 打码，TapTap `onSignInCallback` 连 `uid` 一起打码） | 一次性 code 不落明文日志；`OnLoginCallBack` 的 `result["uid"]` 有值，不改公共回调逻辑；长期接服务端换 openid 时再评估「回调只带非敏感字段」 |
 | 2026-12-25 | **D3-a**：`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 入库，`.gitignore` 只忽略插件自动拷贝的 `Runtime/minigame-default/images/` | 配置版本化、AppID 不算 secret；切集合后不会产生脏文件 |
 | 2026-12-25 | **D2 / D4 延期到 T2 之后再定** | 本轮不加 `TAPTAP_*` 专属命令串、不封装 `CheckSession`/`GetFileSystemManager`；`PlatformTapTap` 暂以 `: IPlatformNative` 最小形态存在，统一层是否收编随 T2 后复核 |
+| 2026-12-25 | **D2-b 落地**：tap 专属能力走 `TAPTAP_*` 命令串（不扩 `IPlatformNative`）：异步 `TAPTAP_CheckSession/GetPrivacySetting/RequirePrivacyAuthorize` → `onTapTap*` 事件 + 缓存，同步 `TAPTAP_SESSION_VALID/PRIVACY_NEED_AUTH/SDK_AVAILABLE/SYSINFO[:key]/DEVICEINFO/ACCOUNTINFO/LAUNCHOPTIONS` 读回；`GetPermissionByType` 接隐私缓存 | 同工程 `PM_getVersionCode` 风格，Lua 可直调；**不新增 EventId**（`EventComponent.Fire` 无订阅者抛异常）；插件 C# 封装无 `GetFileSystemManager`，文件系统本期不暴露；code 仍只在 `_lastCode` 私有字段 |
+| 2026-12-25 | **D4-a 落地**：维持 `PlatformTapTap : IPlatformNative` 直接实现，不搭 `PlatformServices/AuthService` 统一层 | 与 4399 一致；统一层现在搭只服务 1 家，四端一起做（T5）时再复核收编 |
 | 2026-12-25 | **TapTap 构建器对插件类型全走反射**（`TapTapUtil`/`TapTapBuildWindowHelper`/`TapTapConvertCore`/`minihost.editor.UnityUtil`） | `com.taptap.minigame` 只在 `taptap` 集合存在；直接 `using TapTapMiniGame` 会让 base/wechat/douyin/4399 集合编不过。反射后 builder 在任意集合可编译，运行时由 `Validate()` 报集合不匹配 |
 | 2026-12-25 | **产物校验口径**：结构性硬校验（两个 zip / 三件套 / 符号归属 / `deviceOrientation` 与 Profile 一致 / `wasm.br` 6MB·10MB 与 `game.zip` 60MB 阈值）；`showStatusBar`/`networkTimeout` 缺失记 NOTE；文本扫描（localhost/ws:///http/wx.）统一 WARN | 实跑命中全是 Unity loader / emscripten 框架 / 微信兼容层自带文本（业务逻辑在 wasm 内扫不到）；`showStatusBar`/`networkTimeout` 官方可选、插件 2.0.22 不写 |
 | 2026-12-25 | **构建后必须还原插件副作用**：`ProjectSettings.asset`（`webGL*` + 宏 `MOREMOUNTAINS_NICEVIBRATIONS`）、TMP 字体、Sirenix meta、`XLuaGen/link.xml`、`UnityConnectSettings.asset` 一律 `git checkout`；`Assets/TJ-WASM-SDK-V2/` 进 `.gitignore` | 只提交 `TapTapBuild*.cs`、`TapTapArtifactValidator.cs`、`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset`（Appid 清空）、`.gitignore`、Docs |
@@ -176,6 +181,6 @@
 1. **TapTap 发布链路（最近一步）**：用户 `taptap-cli auth login --no-wait --json` → 点 `verification_url` 授权 → `taptap-cli overview --json` 拿 `developerId` → 建游（`package_type: "mini_app"`，需游戏名/分类/正式 AppID）→ **首次打包上传前必须问「云存档 / 排行榜 / 成就」接不接** → `Tools/taptap_upload.sh --app-id <id> --dev-id <id> --version 0.1.0 --yes`（内部即 `upload-mini-app-package` + `package-management +create-mini-app-version --qr-output`） → 模拟器/真机跑主界面（同时验 R1 缺失符号是否阻断启动链）。
 2. **解 P0**：补齐自定义 XLua C 扩展源码到 `WebGLPlugins/` 并加入 `xlua_webgl.cpp` include，重跑 base WebGL 构建，把 `minigame_step0_build.md` 跑成 `Succeeded`。TapTap 的 `ERROR_ON_UNDEFINED_SYMBOLS=0` 只是链接豁免，不能当解法；微信/抖音/4399 也依赖这条。
 3. **TapTap 减包 / Wasm 分包**：`wasm.br` 10.36MB 超 10MB 红线 → 走平台分包采集流程，或先剥 `--profiling-funcs`（插件 `CompileOptions.ProfilingFuncs=1` 默认开）再量。
-4. 基线通了再谈平台：按设计补 `PlatformServices` / `AuthService` / `MiniGameBridge` 统一层，把 4399 的 `PlatformMiniGame4399` 收编为 `MiniGame4399Runtime`（现落点保留即可）；D2/D4 也随这一步拍板。
+4. 基线通了再谈平台：按设计补 `PlatformServices` / `AuthService` / `MiniGameBridge` 统一层，把 4399 的 `PlatformMiniGame4399` 收编为 `MiniGame4399Runtime`（现落点保留即可）；TapTap 按 D4-a 维持直接实现，届时一并复核收编（D2-b 命令串已落，见计划 §2.1）。
 5. 微信纵切（纵切通了，4399 的登录/上报调用点照同一套接上）。
 6. 等 4399 侧给 SDK 文件与转换工具/包体规则，再启动 Phase 4b 真机联调。
