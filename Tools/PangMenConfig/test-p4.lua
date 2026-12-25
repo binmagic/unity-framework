@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机/师父/图鉴模型
--- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息、师父问答台词/问题筛选、图鉴页签/卡片/解锁图标与窗口编排，失败时以非零退出
+-- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息/自定义时长解析、师父问答台词/问题筛选、图鉴页签/卡片/解锁图标与窗口编排，失败时以非零退出
 -- [POS]: P4 挂机/师父/图鉴界面模型及 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -106,6 +106,10 @@ check(rates.lingPer5m > 0 and rates.daoPer5m > 0, 'idle rates positive')
 local presets = PangMenIdleModel.presets()
 eq({ #presets, presets[1].minutes, presets[1].label, presets[4].label },
     { 4, 15, '15 分钟', '2 小时' }, 'idle preset labels')
+eq(PangMenIdleModel.parseCustomMinutes('45'), 45, 'idle custom minutes 45')
+eq(PangMenIdleModel.parseCustomMinutes('5'), 5, 'idle custom minutes min')
+eq(PangMenIdleModel.parseCustomMinutes('4'), nil, 'idle custom minutes below min')
+eq(PangMenIdleModel.parseCustomMinutes(''), nil, 'idle custom minutes empty')
 
 local snap0 = PangMenIdleModel.snapshot(idle, 30)
 eq({ snap0.running, snap0.startEnabled, snap0.untilEnabled, snap0.claimEnabled },
@@ -113,6 +117,7 @@ eq({ snap0.running, snap0.startEnabled, snap0.untilEnabled, snap0.claimEnabled }
 check(contains(snap0.rateText, '每 5 分钟'), 'idle rate text')
 check(contains(snap0.balanceText, '现有灵石'), 'idle balance text')
 check(contains(snap0.previewText, '预计消耗'), 'idle preview text')
+check(contains(PangMenIdleModel.snapshot(idle, 45).previewText, '9 轮'), 'idle custom preview 45')
 check(contains(snap0.warnText, '选择挂机时长'), 'idle idle hint')
 
 local startRes = idle:startFixed(30)

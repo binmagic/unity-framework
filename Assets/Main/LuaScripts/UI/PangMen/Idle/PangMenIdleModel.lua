@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 PangMenIdle 服务与 PangMenFormat 数字格式化
--- [OUTPUT]: 挂机界面只读快照：速率/余额/进度/可领/预览/按钮文案与提示消息
+-- [OUTPUT]: 挂机界面只读快照：速率/余额/进度/可领/预览/按钮文案、自定义分钟解析与提示消息
 -- [POS]: P4 挂机窗口模型层，对应 H5 ui/lobby.js openIdle 的派生逻辑
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -32,6 +32,12 @@ function PangMenIdleModel.rateText(idle)
     return '每 5 分钟：消耗 ' .. raw(rates.lingPer5m)
         .. ' 灵石 · 产出 ' .. raw(rates.daoPer5m)
         .. ' 道行（各已解锁职业累加）'
+end
+
+function PangMenIdleModel.parseCustomMinutes(text)
+    local n = tonumber(text)
+    if not n or n ~= n or n < 5 then return nil end
+    return n
 end
 
 function PangMenIdleModel.snapshot(idle, minutes)

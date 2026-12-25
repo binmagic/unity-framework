@@ -166,6 +166,53 @@ public static class PangMenUiPrefabGenerator
         return btn;
     }
 
+    private static TMP_InputField AddInput(string name, Transform parent, float x, float y, float w, float h,
+        string placeholderText, float fontSize = 24f)
+    {
+        var go = NewUI(name, parent);
+        Place(go, parent, x, y, w, h);
+        go.SetActive(false);
+        var bg = AddImage(go, PanelColor2);
+        var input = go.AddComponent<TMP_InputField>();
+        input.targetGraphic = bg;
+        input.contentType = TMP_InputField.ContentType.IntegerNumber;
+        input.lineType = TMP_InputField.LineType.SingleLine;
+        input.characterLimit = 4;
+        input.richText = false;
+
+        var area = NewUI("TextArea", go.transform);
+        var areaRt = Place(area, go.transform, 15, 10, w - 30, h - 20);
+        area.AddComponent<RectMask2D>();
+
+        var textGo = NewUI("Text", area.transform);
+        Stretch(textGo);
+        var text = textGo.AddComponent<TextMeshProUGUI>();
+        text.font = _font;
+        text.text = "";
+        text.fontSize = fontSize;
+        text.color = TextColor;
+        text.alignment = TextAlignmentOptions.Left;
+        text.enableWordWrapping = false;
+        text.raycastTarget = false;
+
+        var placeholderGo = NewUI("Placeholder", area.transform);
+        Stretch(placeholderGo);
+        var placeholder = placeholderGo.AddComponent<TextMeshProUGUI>();
+        placeholder.font = _font;
+        placeholder.text = placeholderText;
+        placeholder.fontSize = fontSize;
+        placeholder.color = MutedColor;
+        placeholder.alignment = TextAlignmentOptions.Left;
+        placeholder.enableWordWrapping = false;
+        placeholder.raycastTarget = false;
+
+        input.textViewport = areaRt;
+        input.textComponent = text;
+        input.placeholder = placeholder;
+        go.SetActive(true);
+        return input;
+    }
+
     private static GameObject NewRoot(string name)
     {
         var root = new GameObject(name, typeof(RectTransform));
@@ -379,15 +426,17 @@ public static class PangMenUiPrefabGenerator
         running.SetActive(false);
 
         var start = NewUI("StartPanel", panel.transform);
-        Place(start, panel.transform, 20, 90, 630, 500);
+        Place(start, panel.transform, 20, 90, 630, 550);
         AddText("StartWarnText", start.transform, "", 0, 0, 630, 60, 22, MutedColor);
         AddButton("Preset1Btn", start.transform, "15 分钟", 0, 80, 140, 70, ButtonAltColor, 24f);
         AddButton("Preset2Btn", start.transform, "30 分钟", 158, 80, 140, 70, ButtonAltColor, 24f);
         AddButton("Preset3Btn", start.transform, "1 小时", 316, 80, 140, 70, ButtonAltColor, 24f);
         AddButton("Preset4Btn", start.transform, "2 小时", 474, 80, 140, 70, ButtonAltColor, 24f);
-        AddText("PreviewText", start.transform, "", 0, 170, 630, 110, 24, TextColor);
-        AddButton("StartBtn", start.transform, "开始挂机", 0, 290, 630, 90, ButtonColor, 30f);
-        AddButton("UntilBtn", start.transform, "直到灵石耗光", 0, 390, 630, 90, ButtonAltColor, 28f);
+        AddText("CustomLabel", start.transform, "自定义", 0, 160, 120, 60, 22, MutedColor);
+        AddInput("CustomInput", start.transform, 130, 160, 220, 60, "分钟", 24f);
+        AddText("PreviewText", start.transform, "", 0, 230, 630, 110, 24, TextColor);
+        AddButton("StartBtn", start.transform, "开始挂机", 0, 340, 630, 90, ButtonColor, 30f);
+        AddButton("UntilBtn", start.transform, "直到灵石耗光", 0, 440, 630, 90, ButtonAltColor, 28f);
 
         AddButton("CloseBtn", root.transform, "关闭", 275, 1180, 200, 80, ButtonAltColor, 28f);
         AddText("ToastText", root.transform, "", 40, 1250, 670, 50, 22, GoldColor, TextAlignmentOptions.Center);

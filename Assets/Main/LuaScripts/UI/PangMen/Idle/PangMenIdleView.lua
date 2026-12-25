@@ -1,6 +1,6 @@
 --[[
--- [INPUT]: 依赖 PangMenGame、PangMenIdleModel、UIBaseView/UIButton/UIImage/UITextMeshProUGUI
--- [OUTPUT]: 绑定 PangMenIdle 预制体，刷新挂机状态与预览，处理开始/领取/取消/关闭
+-- [INPUT]: 依赖 PangMenGame、PangMenIdleModel、UIBaseView/UIButton/UIImage/UITextMeshProUGUI/UITMPInput
+-- [OUTPUT]: 绑定 PangMenIdle 预制体，刷新挂机状态与预览，处理预设/自定义时长、开始/领取/取消/关闭
 -- [POS]: P4 挂机窗口视图层，对应 H5 ui/lobby.js openIdle 的 DOM 状态切换
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -49,6 +49,8 @@ function PangMenIdleView:ComponentDefine()
         btn:SetOnClick(BindCallback(self, function() self:OnPresetClick(idx) end))
     end
 
+    self.customInput = self:AddComponent(UITMPInput, "Panel/StartPanel/CustomInput")
+
     self.closeBtn = self:AddComponent(UIButton, "CloseBtn")
     self.toastText = self:AddComponent(UITextMeshProUGUI, "ToastText")
 
@@ -56,6 +58,7 @@ function PangMenIdleView:ComponentDefine()
     self.cancelBtn:SetOnClick(BindCallback(self, self.OnCancelClick))
     self.startBtn:SetOnClick(BindCallback(self, self.OnStartClick))
     self.untilBtn:SetOnClick(BindCallback(self, self.OnUntilClick))
+    self.customInput:SetOnValueChange(BindCallback(self, self.OnCustomValueChange))
     self.closeBtn:SetOnClick(BindCallback(self, self.OnCloseClick))
 end
 
@@ -75,6 +78,7 @@ function PangMenIdleView:OnEnable()
     local game = PangMenGame:GetInstance()
     self.idle = game.idle
     self.minutes = self.idle:defaultMinutes()
+    self.customInput:SetText('')
     self.toastTimer = 0
     self.tickTimer = 0
     self:RefreshView()
@@ -145,6 +149,15 @@ end
 function PangMenIdleView:OnPresetClick(idx)
     if not self.idle or self.idle:status().running then return end
     self.minutes = self.presetMinutes[idx]
+    self.customInput:SetText('')
+    self:RefreshView()
+end
+
+function PangMenIdleView:OnCustomValueChange(text)
+    if not self.idle or self.idle:status().running then return end
+    local minutes = PangMenIdleModel.parseCustomMinutes(text)
+    if not minutes then return end
+    self.minutes = minutes
     self:RefreshView()
 end
 
