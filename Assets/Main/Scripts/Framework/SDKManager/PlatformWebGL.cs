@@ -4,7 +4,8 @@
  * [POS]: Framework SDK 子系统在 UNITY_WEBGL(微信小游戏)下的平台实现，供 SDKManager 注入——是 C# 与微信小游戏 JS 运行时的桥
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
-#if UNITY_WEBGL
+// 仅微信小游戏走 wx_*；4399 / TapTap 有各自平台实现，不能再落进这里（它们的运行时没有 wx）
+#if UNITY_WEBGL && !MINIGAME_4399 && !TAPTAP_MINIGAME
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;

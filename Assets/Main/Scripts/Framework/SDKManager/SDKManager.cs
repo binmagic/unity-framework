@@ -35,6 +35,8 @@ public class SDKManager : IGameController
         Platform = new PlatformIOS();
 #elif UNITY_WEBGL && MINIGAME_4399
         Platform = new PlatformMiniGame4399();
+#elif UNITY_WEBGL && TAPTAP_MINIGAME
+        Platform = new PlatformTapTap();
 #elif UNITY_WEBGL
         Platform = new PlatformWebGL();
 #elif UNITY_STANDALONE
@@ -477,7 +479,8 @@ public class SDKManager : IGameController
 
     public void HandleEvent(string funcName, string data)
     {
-        Log.Info("HandleEvent, funcName = {0}, data = {1}", funcName, data);
+        // D1：日志脱敏——code/token/sign 等凭据不进日志；TapTap 登录回调的 uid 即一次性 code，一并打码
+        Log.Info("HandleEvent, funcName = {0}, data = {1}", funcName, MaskSensitiveLogData(funcName, data));
         try
         {
             switch (funcName)
@@ -658,6 +661,75 @@ public class SDKManager : IGameController
             Log.Error("HandleEvent_Exception: {0}", e.Message);
             //Console.WriteLine(e);
         }
+    }
+
+    // ===== HandleEvent 日志脱敏（D1）=====
+
+    private static readonly string[] s_SensitiveLogKeys = { "code", "token", "sign", "session_key", "sessionKey", "payCode" };
+
+    /// <summary>
+    /// 打日志前把 JSON 里敏感字段的值替换成 ***。
+    /// TapTap 的 onSignInCallback 里 uid 就是一次性 code（D1-a 口径），所以该回调额外把 uid 打码。
+    /// 仅影响日志文本，不改动回调原始 data。
+    /// </summary>
+    private string MaskSensitiveLogData(string funcName, string data)
+    {
+        if (string.IsNullOrEmpty(data)) return data;
+
+        string masked = MaskJsonStringValues(data, s_SensitiveLogKeys);
+        if (Platform != null && Platform.ID == GamePlatform.TapTap && funcName == "onSignInCallback")
+            masked = MaskJsonStringValues(masked, s_TapTapLoginExtraKeys);
+        return masked;
+    }
+
+    private static readonly string[] s_TapTapLoginExtraKeys = { "uid" };
+
+    /// <summary>把 "key":"value" 形态的值替换为等长打码串；值非字符串（对象/数组/数字）时原样保留</summary>
+    private static string MaskJsonStringValues(string json, string[] keys)
+    {
+        string result = json;
+        foreach (string key in keys)
+        {
+            string pattern = "\"" + key + "\"";
+            int from = 0;
+            while (true)
+            {
+                int k = result.IndexOf(pattern, from, StringComparison.Ordinal);
+                if (k < 0) break;
+
+                int colon = result.IndexOf(':', k + pattern.Length);
+                if (colon < 0) break;
+
+                // 冒号后必须紧跟引号才是 "key":"value" 形态
+                int q1 = colon + 1;
+                while (q1 < result.Length && char.IsWhiteSpace(result[q1])) q1++;
+                if (q1 >= result.Length || result[q1] != '"')
+                {
+                    from = k + pattern.Length;
+                    continue;
+                }
+
+                int q2 = q1 + 1;
+                while (q2 < result.Length)
+                {
+                    if (result[q2] == '"' && result[q2 - 1] != '\\') break;
+                    q2++;
+                }
+                if (q2 >= result.Length) break;
+
+                int len = q2 - q1 - 1;
+                if (len <= 0)
+                {
+                    from = q2 + 1;
+                    continue;
+                }
+
+                string stars = new string('*', Math.Min(8, len));
+                result = result.Substring(0, q1 + 1) + stars + result.Substring(q2);
+                from = q1 + 1 + stars.Length;
+            }
+        }
+        return result;
     }
 
     public void SendDataToNative(string funcName, string data)
