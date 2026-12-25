@@ -530,6 +530,13 @@ public class SDKManager : IGameController
                         }
                     }
                     break;
+                // D2-b：TapTap 专属能力异步结果——结果已缓存于 PlatformTapTap，
+                // 业务侧经 GetDataFromNative("TAPTAP_SESSION_VALID"/"TAPTAP_PRIVACY_NEED_AUTH") 读取；
+                // 不新增 EventId（EventComponent.Fire 无订阅者会抛异常），此处仅留契约占位
+                case "onTapTapCheckSession":
+                case "onTapTapPrivacySetting":
+                case "onTapTapPrivacyAuthorize":
+                    break;
                 case "PermissionRecv":
                     {
                         Debug.Log(">>>> PermissionRecv C#");
