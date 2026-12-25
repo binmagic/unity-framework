@@ -1,0 +1,52 @@
+--[[
+-- [INPUT]: 依赖 PangMenGame 单例、UIManager、UIUtil
+-- [OUTPUT]: 大厅按钮动作：开始/关卡、各系统入口占位提示
+-- [POS]: 大厅控制器，对应 H5 lobby.js 的按钮分派；P3 只打通开始→选关
+-- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-- ]]
+
+local PangMenGame = require "Game.PangMen.Services.PangMenGame"
+
+local PangMenLobbyCtrl = BaseClass("PangMenLobbyCtrl", UIBaseCtrl)
+
+function PangMenLobbyCtrl:GetProfile()
+    return PangMenGame:GetInstance().profile
+end
+
+function PangMenLobbyCtrl:GetCfg()
+    return PangMenGame:GetInstance().cfg
+end
+
+function PangMenLobbyCtrl:GetIdle()
+    return PangMenGame:GetInstance().idle
+end
+
+function PangMenLobbyCtrl:OpenLevels()
+    PangMenGame:GetInstance():OpenLevels()
+end
+
+function PangMenLobbyCtrl:OpenMarket()
+    UIUtil.ShowTips('坊市将在 P4 阶段接入')
+end
+
+function PangMenLobbyCtrl:OpenBag()
+    UIUtil.ShowTips('储物袋将在 P4 阶段接入')
+end
+
+function PangMenLobbyCtrl:OpenCodex()
+    UIUtil.ShowTips('图鉴将在 P4 阶段接入')
+end
+
+function PangMenLobbyCtrl:OpenIdle()
+    UIUtil.ShowTips('挂机界面将在 P4 阶段接入')
+end
+
+function PangMenLobbyCtrl:OpenMaster()
+    UIUtil.ShowTips('师父问答将在 P4 阶段接入')
+end
+
+function PangMenLobbyCtrl:OpenSettings()
+    UIUtil.ShowTips('设置将在 P4 阶段接入')
+end
+
+return PangMenLobbyCtrl

@@ -1,0 +1,135 @@
+--[[
+-- [INPUT]: 依赖 PangMen 配置/档案/剧情/引导/坊市/图鉴/挂机服务、PangMenStorage、UIManager/UIWindowNames/UIUtil/TimerManager
+-- [OUTPUT]: P3 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡与准备界面、装配引导提示
+-- [POS]: Unity 侧 PangMen 启动与窗口编排入口，对应 H5 src/main.js 的 boot/showStory/showLobby/showReady 骨架
+-- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-- ]]
+
+local PangMenConfig = require "Game.PangMen.Config.PangMenConfig"
+local PangMenProfile = require "Game.PangMen.DataCenter.PangMenProfile"
+local PangMenMarket = require "Game.PangMen.DataCenter.PangMenMarket"
+local PangMenCodex = require "Game.PangMen.DataCenter.PangMenCodex"
+local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
+local PangMenGuide = require "Game.PangMen.Services.PangMenGuide"
+local PangMenIdle = require "Game.PangMen.Services.PangMenIdle"
+local PangMenStorage = require "Game.PangMen.Services.PangMenStorage"
+
+local PangMenGame = BaseClass("PangMenGame", Singleton)
+
+function PangMenGame:__init()
+    self.cfg = PangMenConfig:GetInstance()
+    self.storage = PangMenStorage.New()
+    self.profile = PangMenProfile.New(self.cfg, self.storage)
+    self.plot = PangMenPlot.New(self.cfg, self.profile)
+    self.guide = PangMenGuide.New(self.cfg, self.profile, self.plot)
+    self.market = PangMenMarket.New(self.cfg, self.profile)
+    self.codex = PangMenCodex.New(self.cfg, self.profile)
+    self.idle = PangMenIdle.New(self.cfg, self.profile)
+    self.guideHighlight = ''
+    self:_SetupGuide()
+end
+
+function PangMenGame:__delete()
+    self.cfg = nil
+    self.storage = nil
+    self.profile = nil
+    self.plot = nil
+    self.guide = nil
+    self.market = nil
+    self.codex = nil
+    self.idle = nil
+    self.guideHost = nil
+    self.guideHighlight = nil
+end
+
+function PangMenGame:_SetupGuide()
+    local host = {}
+    function host:clear() end
+    function host:hide() end
+    function host:setHighlight(key)
+        self.highlight = key
+    end
+    self.guideHost = host
+    self.guide:mount(host)
+    self.guide.onShow = function(row)
+        local speaker = row and row.speaker or ''
+        local text = row and row.text or ''
+        local line = speaker ~= '' and (speaker .. '：' .. text) or text
+        if UIUtil and UIUtil.ShowTips then
+            UIUtil.ShowTips(line, 6)
+        end
+    end
+    self.guide.onTimer = function(seconds, callback)
+        if TimerManager and TimerManager.GetInstance then
+            return TimerManager:GetInstance():DelayInvoke(callback, seconds)
+        end
+        return nil
+    end
+    self.guide.onCancelTimer = function(timer)
+        if timer and timer.Stop then
+            timer:Stop()
+        end
+    end
+    self.guide.onHighlight = function(key)
+        self.guideHighlight = key or ''
+    end
+end
+
+function PangMenGame:Start()
+    if not self.profile:storyDone() then
+        UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenStory)
+    else
+        self:OpenLobby()
+    end
+end
+
+function PangMenGame:OpenStory()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenStory, true)
+end
+
+function PangMenGame:OpenLobby()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenLobby, true)
+    self.guide:sayPlot('First_1')
+end
+
+function PangMenGame:OpenLevels()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenLevels)
+end
+
+function PangMenGame:OpenReady(levelId)
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenLevels)
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenReady, levelId)
+end
+
+function PangMenGame:BackToLevels()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenReady)
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenLevels)
+end
+
+function PangMenGame:StartBattle(levelId)
+    UIUtil.ShowTips('战斗界面将在 P3 下一步接入')
+end
+
+function PangMenGame:BackToLobby()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenLevels)
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenReady)
+    self:OpenLobby()
+end
+
+function PangMenGame:CompleteStory(jobId)
+    local res = self.profile:chooseFirstJob(jobId)
+    if not res.ok then
+        return res
+    end
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenStory)
+    self:OpenLobby()
+    return res
+end
+
+function PangMenGame:ResetProfile()
+    self.profile:reset()
+    self.guide:newSession()
+    self:OpenStory()
+end
+
+return PangMenGame

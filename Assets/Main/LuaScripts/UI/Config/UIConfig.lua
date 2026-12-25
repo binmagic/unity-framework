@@ -25,6 +25,12 @@ local UIConfig = {
 	[UIWindowNames.LianLianDebug] = "UI.LianLian.LianLianDebug.Config",
 	[UIWindowNames.LianLianUnlock] = "UI.LianLian.LianLianUnlock.Config",
 
+	-- 旁门仙路 P3 纵切片
+	[UIWindowNames.PangMenStory] = "UI.PangMen.Story.Config",
+	[UIWindowNames.PangMenLobby] = "UI.PangMen.Lobby.Config",
+	[UIWindowNames.PangMenLevels] = "UI.PangMen.Levels.Config",
+	[UIWindowNames.PangMenReady] = "UI.PangMen.Ready.Config",
+
 	-- 通用消息提示条（UIUtil.ShowTips 依赖）
 	[UIWindowNames.UICommonMessageBar] = "UI.UICommonMessageBar.Config",
 	-- [识图生成] 以下由工具维护

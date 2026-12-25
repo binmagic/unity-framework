@@ -322,10 +322,11 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 
 ## 10. 下一步（实施中）
 
-1. 移植分支 `feature/pangmen-port` 已建立；仍待合并/挑选 `origin/feature/minigame-step0` 的 WebGL 基建。
+1. 移植分支 `feature/pangmen-port` 已建立；仍待合并/挑选 `origin/feature/minigame-step0` 的 WebGL 基建。当前主工作树 `unity-framework` 已切到 `XiuXian`，后续实现直接落在该分支，`feature/pangmen-port` 作为历史基线保留。
 2. 执行 P0 spike：解决 XLua 自定义扩展；产出抖音新格式最小包；同时验证竖屏 750×1625 和 TTSDK 初始化。
-3. P1 配置层已完成，P2 离线模拟继续推进；保持 `XiuXian` 当前代码可随时回退。
-4. P0 通过后再开始 P3 UI 纵切片；任何阶段不把 GM、xlsx/SheetJS、SLG 网络依赖带进正式包。
+3. P1 配置层与 P2 离线模拟已完成；P3 纵切片进行中：`PangMenStorage`/`PangMenGame`、序章/大厅/选关/准备窗口与模型已落，战斗 HUD、结算与存档恢复待接。业务规则与 UI 控制优先写 Lua，C# 仅保留渲染/平台/构建辅助；保持 `XiuXian` 当前代码可随时回退。
+4. 战斗窗口完成后在 Unity 内做 P3 手动走查；任何阶段不把 GM、xlsx/SheetJS、SLG 网络依赖带进正式包。
+5. LianLian 作为可运行参考小游戏暂留源码，启动链已切到 PangMen；若后续确认不再需要，再整模块清理，不阻塞 P3。
 
 ---
 

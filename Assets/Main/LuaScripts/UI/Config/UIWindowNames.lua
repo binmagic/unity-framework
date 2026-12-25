@@ -25,6 +25,11 @@ UIWindowNames = {
     LianLianTest = "LianLianTest",
     LianLianDebug = "LianLianDebug",
     LianLianUnlock = "LianLianUnlock",
+    -- 旁门仙路 P3 纵切片
+    PangMenStory = "PangMenStory",
+    PangMenLobby = "PangMenLobby",
+    PangMenLevels = "PangMenLevels",
+    PangMenReady = "PangMenReady",
     -- 通用消息提示条（UIUtil.ShowTips 依赖它，缺失会让所有提示调用报错）
     UICommonMessageBar = "UICommonMessageBar",
     -- [识图生成] 以下由工具维护
