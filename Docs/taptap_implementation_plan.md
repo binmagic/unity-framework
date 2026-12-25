@@ -38,7 +38,7 @@
 | 正式 AppID 构建 | ❌ | 实跑用的是占位 `taptap_minigame_test`；`MiniGameConfig.asset` 里 Appid 已清空，等运营/发行给正式小游戏 AppID 后填上重跑 `BuildAll` |
 | `wasm.br` 10.36MB 超 10MB | ⛔ | 官方红线：必须开 Wasm 分包（平台侧扫码采集流程，Android/iOS 各 ≥ 2 台）；或后续减包（插件默认 `ProfilingFuncs=1` 带 `--profiling-funcs`） |
 | 缺失符号运行时验证（R1） | ⛔ | 链接被 `ERROR_ON_UNDEFINED_SYMBOLS=0` 放行，但 `luaopen_pb/pbnode/rapidjson/lpeg/mpack/split/native`、`ZLibCompress*`、`xluaL_loadfile`、`Tap_ContactBattleCallback`/`Tap_ContactCloudSaveCallback` 等一被调用就会崩；需在模拟器/真机验启动链 |
-| T2.5 上传与自测入口（CLI） | ❌ | `taptap-cli` 2026.12.25 已装（`npm i -g @taptap/cli`），`auth status` 显示未登录（`hasAccessToken=false`），等用户设备码授权；上传/建版/自测码命令以 `taptap-cli schema` 为准（发布手册：`upload-mini-app-package` + `package-management +create-mini-app-version`） |
+| T2.5 上传与自测入口（CLI） | 🟡 | `Tools/taptap_upload.sh` 已落（预检 + `--dry-run` 实跑通过：CLI 侧 archive_preflight 69 条目、entrypoint=game.json、0 violations/0 warnings）；`taptap-cli` 已装但**未登录**（`hasAccessToken=false`），真实上传等用户设备码授权 + 正式 AppID |
 | 真机 / 模拟器 / 调试 | ❌ | 产物有了，一条都没在 TapTap 客户端/Dev Tools 里跑过（T3.2–T3.4） |
 | D2（`CheckSession` / `GetFileSystemManager` 等 tap 专属能力暴露方式） | ⏳ | T2 已完成，可进入决策；本轮 `GetDataFromNative` 仍只保留通用键 |
 | D4（是否收编进 `PlatformServices/AuthService` 统一层） | ⏳ | 同上，待定 |
@@ -115,7 +115,7 @@
 
 ### T2 · 构建器与产物校验（估 1 ~ 1.5 人日）
 
-> **状态（2026-12-25 实跑后）**：T2.1 ✅ · T2.2 ✅ · T2.3 ✅ · T2.4 ✅ · T2.5 ❌（CLI 已装，未登录/未上传）。与下表的实现偏差：① 产物落在 `<DST>/` 根（`webgl/`+`minigame/`+两个 zip），不是 `converted/game/`（校验器两种都认）；② `showStatusBar`/`networkTimeout` 插件 2.0.22 不写 → 校验改为缺省记 NOTE；③ 文本扫描全部降为 WARN（命中项均为引擎/兼容层自带）；④ 构建入口走反射调 `TapTapConvertCore.DoExport`（不调 `BuildTapTapMiniGame`，因为后者会先跑读 GUI 表单的 `ValidateRequiredFields`）；⑤ 实跑先重生成 XLuaGen，再产出 18.42MB/21.31MB 两个 zip，见 [taptap_export_report.md](./taptap_export_report.md)
+> **状态（2026-12-25 实跑后）**：T2.1 ✅ · T2.2 ✅ · T2.3 ✅ · T2.4 ✅ · T2.5 🟡（`Tools/taptap_upload.sh` 已落、dry-run 通过；未登录/未真传）。与下表的实现偏差：① 产物落在 `<DST>/` 根（`webgl/`+`minigame/`+两个 zip），不是 `converted/game/`（校验器两种都认）；② `showStatusBar`/`networkTimeout` 插件 2.0.22 不写 → 校验改为缺省记 NOTE；③ 文本扫描全部降为 WARN（命中项均为引擎/兼容层自带）；④ 构建入口走反射调 `TapTapConvertCore.DoExport`（不调 `BuildTapTapMiniGame`，因为后者会先跑读 GUI 表单的 `ValidateRequiredFields`）；⑤ 实跑先重生成 XLuaGen，再产出 18.42MB/21.31MB 两个 zip，见 [taptap_export_report.md](./taptap_export_report.md)
 
 | ID | 任务 | 产出 | 验收 | 估时 | 依赖 |
 |---|---|---|---|---|---|
@@ -123,9 +123,9 @@
 | T2.2 | `TapTapMiniGameBuilder`：菜单 `Build/TapTap/1.校验（集合+宏）`、`2.构建并导出（调 TapTapBuildWindowHelper.BuildTapTapMiniGame）`、`3.校验产物`；静态入口 `Validate() / BuildAll() / ValidateArtifact(path)` 供 `-executeMethod` 与 CI 调用；入口先跑 `PackageSetValidator.ValidateFor("taptap")`（不通过直接失败），再把 `TapTapBuildInfo` 写进 `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset`（或提示人工在 `TapTap小游戏 > 构建` 面板填一次） | `Assets/Editor/PlatformBuild/TapTapMiniGameBuilder.cs` | 菜单出现；非 taptap 集合时直接报错退出；CLI 可调用（注意 `TapTapConvertCore.DoExport` 末尾可能在无头模式抛 `ExitGUIException`，需要 try/catch 识别为成功） | 0.5 ~ 0.75 天 | T1.3、T2.1 |
 | T2.3 | 产物校验 `ValidateArtifact`（**2026-12-25 按官方文档修正**，见 §1.1）：`<导出根>/converted/game/` 下必须有 `game.zip` + `game_wasm_split.zip`；zip 根目录三件套 `game.js` / `game.json` / `project.config.json` 齐全；`game.json` 硬校验 `deviceOrientation ∈ {portrait,landscape}`、`showStatusBar` 为 bool、`networkTimeout` 四键为正数（插件写的 `convertToolVersion`/`isWasmSplitSupport` 非官方字段，只记录不硬校验）；zip 内不得含 `webgl.wasm.symbols.unityweb`（`game.zip` 应剔除、`game_wasm_split.zip` 全量）；扫描产物文本禁 `localhost`、`ws://`、明文 `http://`（CDN 白名单除外）、不得出现 `wx.` / `tt.` / `gamebox.` 业务直调；体积：`game.zip` ≤ 60MB、`*.wasm.br` > 6MB 警告 / > 10MB 报错级提示 | 同 T2.2 文件或独立 `TapTapArtifactValidator.cs` | 校验函数对空目录/缺 zip 能明确报错；对 4399 产物也能复用扫描思路 | 0.5 天 | T2.2 |
 | T2.4 | `Assets/TapTapMiniGame/` 入库策略：建议入库 `Editor/MiniGameConfig.asset`（配置版本化、与 `TapTapBuildInfo` 对应），忽略自动复制的 `Runtime/minigame-default/images/background.png`；同步 `.gitignore` 与 `Packages/minigame/README.md` 的一行说明 | `.gitignore`、README | 切集合后首次打开不再产生未跟踪脏文件 | 🟡 策略已落（2026-12-25，D3-a）：`.gitignore` 已忽略 `Assets/TapTapMiniGame/Runtime/minigame-default/images/`（含 `images.meta`）；README 已补一行；`MiniGameConfig.asset` 本体待插件首次 `Init()` 生成后随 T2 入库 | T2.2 |
-| T2.5 | **（2026-12-25 新增）上传与自测入口**：菜单 `Build/TapTap/4.上传并取自测码` 或脚本 `Tools/taptap_upload.sh`，串 `taptap-cli package upload --app-id <id> --file <converted/game/game_wasm_split.zip> --version x.y.z [--dry-run]` → `taptap-cli package status --app-id <id>` 拿自测二维码；前提：Node ≥ 16、`taptap-cli auth login` 已授权、`identity list-games` 拿到 `appId`；版本号 `x.y.z` 严格递增；CI 用 `--dry-run` 预检 + `--version` 由 tag 注入 | `Tools/taptap_upload.sh`（或构建器 `Upload()` 静态入口） | 非 taptap 产物直接拒绝；`--dry-run` 可跑通；文档写清「先传包体、再绑版本触发平台解析」两步 | 0.25 天 | T2.2 |
+| T2.5 | **（2026-12-25 落）上传与自测入口**：`Tools/taptap_upload.sh`（bash），两阶段：`upload-mini-app-package <dst>/game.zip`（artifact，不可自测）→ 解析 artifactId/taskId → `package-management +create-mini-app-version --artifact-id --task-id --version-name --qr-output <dst>/self-test-<ver>.png --yes`（package_id 读回）。`--preflight`（离线，zip 根入口检查）/`--dry-run`（CLI 预演，占位 app-id/dev-id 即可）/`--yes`（真实写入）；`--version` 三段数字校验；`--idempotency-key` 固定为 `taptap-miniapp-<ver>-<artifactId>`；脚本 cd 到包体父目录以满足 CLI「路径须在 cwd 内」；真实上传用 `game.zip` 不用 split | `Tools/taptap_upload.sh` | 预检 + dry-run 已跑通；真实上传待登录 + 正式 AppID | 0.25 天 | T2.2 |
 
-> **T2.5 备注（2026-12-25）**：`taptap-cli`（`@taptap/cli`）已全局安装成功（`taptap-cli version 2026.12.25`），`auth status` 为未登录（`hasAccessToken=false`）。命令以 `taptap-cli schema` 为准：最新发布手册（`docs/create/mini-app-maker.md`）给的是 `upload-mini-app-package <dir|zip> --dev-id --app-id` + `package-management +create-mini-app-version --artifact-id --task-id --version-name --qr-output .taptap/test-qr.png`，与 §1.1 里旧的 `package upload --file --version` 不同；等登录后以 `taptap-cli schema` 实查为准再决定要不要包 `Tools/taptap_upload.sh`。
+> **T2.5 实跑事实（2026-12-25）**：① 口语里的 `package upload` 在 CLI 里不存在，实际是 `upload-mini-app-package <dir|zip>` + `package-management +create-mini-app-version`（见内置 skill `taptap-package-management` 的 `references/mini-app-version-workflow.md`）；② 上传路径必须在 cwd 内（绝对路径/`..` 越界被拒），故脚本先 cd 到包体父目录；③ `upload-mini-app-package --dry-run` 仍强制 `--app-id/--dev-id`，占位 1 即可离线出 `archive_preflight`；④ 本项目 game.zip 预检：69 条目、entrypoint=game.json、violations=[]、warnings=[]（`game.json`/`game.js` 已在根级，无单层嵌套）；⑤ 上传后不得再调 `complete-mini-app-package-upload`；`artifact_only` 不是失败；⑥ CLI 分包固定关闭（`enable_split=false`），分包须去开发者后台。
 
 **说明**：T2.2 的「把 BuildInfo 写进 `MiniGameConfig.asset`」需要读 `TJEditorScriptObject` 的字段（在 `minihost-plugin.editor.dll` 里，无源码）——如果反射写入太绕，退一步：BuildInfo 只做「版本号 / 输出路径 / 校验项」，AppID 与 CDN 由人工在 `TapTap小游戏 > 构建` 面板填一次并存进 `MiniGameConfig.asset`（资产入库），构建器只读不写。
 
@@ -164,7 +164,7 @@ T1.1 PlatformTapTap.cs                                          ✅ 2026-12-25�
   → T2.3 产物校验（TapTapArtifactValidator）                       ✅ 2026-12-25
   → T2.4 入库策略                                                 ✅ 2026-12-25（MiniGameConfig.asset 入库、TJ-WASM-SDK-V2/ 忽略）
   → T3.1 预演出包（重生成 XLuaGen → BuildAll）                    ✅ 2026-12-25（game.zip 18.42MB / split 21.31MB）
-  → T2.5 上传与自测入口（taptap-cli，等登录授权）                  ⬜ 下一个
+  → T2.5 上传与自测入口（Tools/taptap_upload.sh）                  🟡 2026-12-25（脚本+dry-run 通过，等登录授权实传）
   → 正式 AppID → 重新 BuildAll → 上传自测码 → 模拟器/真机跑主界面  ⬜
   → R1 缺失符号运行时验证 / wasm.br 分包（>10MB 红线）             ⛔
   → D2 / D4 决策复核                                               ⏳

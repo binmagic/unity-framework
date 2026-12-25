@@ -94,6 +94,7 @@
 | TapTap 导出 `BuildAll` 第 3 次（2026-12-25） | ✅ `isSupportWasmSplit=True`；产出 `../TapTapBuild/{game.zip 18.42MB, game_wasm_split.zip 21.31MB}`；校验 `Errors:1 / Warnings:4 / Notes:10`（唯一 ERROR：`wasm.br` 10.36MB > 10MB 须分包；4 条 WARN 全是 Unity loader / emscripten 框架 / 微信兼容层自带文本） |
 | TapTap `ValidateArtifact` 单独复跑（2026-12-25） | ✅ 同口径：`game_wasm_split.zip isWasmSplitSupport=True`，磁盘 `game.json` 的 false 属 `PostProcess` 正常行为 |
 | `taptap-cli` 安装（2026-12-25） | ✅ `npm i -g @taptap/cli` → `taptap-cli version 2026.12.25`；`auth status`：`hasAccessToken=false`（未登录） |
+| `Tools/taptap_upload.sh`（T2.5，2026-12-25） | ✅ 新增：`--preflight`（zip 根级 game.json+game.js，69 条目 19MB）与 `--dry-run` 均跑通；CLI 侧 `archive_preflight`：entrypoint=game.json、violations=[]、warnings=[]；真实上传待登录+正式 AppID |
 
 ### 1.7 TapTap 构建器 / 产物校验 / 导出实跑（T2 + T3.1 预演，✅ 2026-12-25）
 
@@ -172,7 +173,7 @@
 
 ## 4. 下一步（建议顺序）
 
-1. **TapTap 发布链路（最近一步）**：用户 `taptap-cli auth login --no-wait --json` → 点 `verification_url` 授权 → `taptap-cli overview --json` 拿 `developerId` → 建游（`package_type: "mini_app"`，需游戏名/分类/正式 AppID）→ **首次打包上传前必须问「云存档 / 排行榜 / 成就」接不接** → `upload-mini-app-package` → `package-management +create-mini-app-version` 取自测码 → 模拟器/真机跑主界面（同时验 R1 缺失符号是否阻断启动链）。
+1. **TapTap 发布链路（最近一步）**：用户 `taptap-cli auth login --no-wait --json` → 点 `verification_url` 授权 → `taptap-cli overview --json` 拿 `developerId` → 建游（`package_type: "mini_app"`，需游戏名/分类/正式 AppID）→ **首次打包上传前必须问「云存档 / 排行榜 / 成就」接不接** → `Tools/taptap_upload.sh --app-id <id> --dev-id <id> --version 0.1.0 --yes`（内部即 `upload-mini-app-package` + `package-management +create-mini-app-version --qr-output`） → 模拟器/真机跑主界面（同时验 R1 缺失符号是否阻断启动链）。
 2. **解 P0**：补齐自定义 XLua C 扩展源码到 `WebGLPlugins/` 并加入 `xlua_webgl.cpp` include，重跑 base WebGL 构建，把 `minigame_step0_build.md` 跑成 `Succeeded`。TapTap 的 `ERROR_ON_UNDEFINED_SYMBOLS=0` 只是链接豁免，不能当解法；微信/抖音/4399 也依赖这条。
 3. **TapTap 减包 / Wasm 分包**：`wasm.br` 10.36MB 超 10MB 红线 → 走平台分包采集流程，或先剥 `--profiling-funcs`（插件 `CompileOptions.ProfilingFuncs=1` 默认开）再量。
 4. 基线通了再谈平台：按设计补 `PlatformServices` / `AuthService` / `MiniGameBridge` 统一层，把 4399 的 `PlatformMiniGame4399` 收编为 `MiniGame4399Runtime`（现落点保留即可）；D2/D4 也随这一步拍板。
