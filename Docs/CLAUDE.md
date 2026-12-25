@@ -34,6 +34,8 @@ minigame_progress_report.md: 小游戏四端进度汇报（2026-12-24 快照，�
 
 minigame_progress.md: 小游戏四端进度台账。已完成/未完成/阻塞/决策记录/下一步，含验证记录与提交号。当前口径：只做架构，不做 4399 实际对接。
 
+taptap_implementation_plan.md: TapTap 平台实现细化计划（2026-12-25）。现状盘点（文档+集合+插件 2.0.22 已通，平台层代码 0 行）、插件包实测事实（Tap.* C# 封装/内置 jslib 与 TapExtManagerHandler/可批处理入口 BuildTapTapMiniGame/配置落 Assets/TapTapMiniGame）、任务分解 T1 平台层/T2 构建器与产物校验/T3 真机（阻塞 P0）/T4-T5 延后、风险与决策点 D1-D4。
+
 minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。
 
 minigame_step0_findings.md: Step 0 实测发现。记录本次基线的两次构建：含微信 SDK 时卡在 `Wx` 程序集的 `WebGLInput` 缺失；切 base 包集合后卡在 `XLuaGen` 过期包装（NetProxy/NetworkManager/Material/QualitySettings/Spine）与 `UnityPing` 的 `System.Net`。给出先重生成 XLua、再处理 WebGL 阻塞、最后做三端 spike 的顺序。

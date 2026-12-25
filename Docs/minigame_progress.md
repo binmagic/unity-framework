@@ -9,7 +9,7 @@
 
 ## 0. 一句话现状
 
-四平台的**文档规划**与**4399 的架构骨架**已完成，代码可通过 Unity 批处理编译（0 error）；但**一条 WebGL 产物都还没产出**——基线卡在自定义 XLua C 扩展源码缺失（原生链接阶段），微信/抖音/TapTap 的平台层也还没动。
+四平台的**文档规划**与**4399 的架构骨架**已完成，TapTap 的**平台层（T1）**也已完成并批处理编译 0 error（2026-12-25）；但**一条 WebGL 产物都还没产出**——基线卡在自定义 XLua C 扩展源码缺失（原生链接阶段），微信/抖音的平台层也还没动，TapTap 的构建器（T2）与真机（T3）仍是缺口。
 
 ---
 
@@ -46,7 +46,7 @@
 | 产物校验 | `MiniGame4399Builder.Validate` | 注入段在最前、`__DH_SDK__` 存在、占位符无残留、无 `wx./tt./tap.`、SDK 文件存在、`dh-sdk-version.txt` sha256 与版本一致 |
 | 文档同步 | `Docs/minigame_technical_design.md` 4.5 / 12.5 | jslib 实际入口、`Platform*` 落点、凭据不落日志约定 |
 
-### 1.4 Package 集合（四平台构建隔离）（🟡 文件齐、未真机验证）
+### 1.4 Package 集合（四平台构建隔离）（🟢 TapTap 集合已实测解析；其余集合仅编译验证）
 
 | 项 | 位置 | 说明 |
 |---|---|---|
@@ -57,13 +57,34 @@
 | 构建前守卫 | `MiniGame4399Builder.BuildWebGL` | 非 4399/base 集合直接失败 |
 | 包说明 | `Packages/minigame/README.md` | 五集合表 + 两种切换方式 + 注意事项 |
 
-验证：Unity 2022.3.62f3c1 批处理编译 0 error；`switch_package_set.sh wechat` 幂等实测通过；**TapTap 插件未实际安装/解析，`manifest.taptap.json` 未跑过真实 Package 还原**（需切集合后开 Unity 验证）。
+验证（2026-12-25 切到 `taptap` 集合实跑 Unity 批处理）：
 
-### 1.5 验证记录
+- `com.taptap.minigame` **2.0.22 已成功拉取并编译**：`Library/PackageCache/com.taptap.minigame@8edb2ec9aa`，依赖 `com.unity.nuget.newtonsoft-json 3.2.1` 自动装上；产出程序集 `taptap.runtime.dll` / `TapTapMiniGame.dll` / `TapMiniGameTools.Debug.dll`；`exit=0`，0 编译错误。
+- `com.qq.weixin.minigame` 已从解析结果移除（lock 中不存在）；包 `package.json` 要求 `unity 2019.4.29f1+`，对 2022.3.62f3c1 无版本告警。
+- **坑：删 lock 会让 `#分支` 依赖漂移**。本次清 lock 后 spine 的 `#4.3` 解析到新提交 `a58210a5f2`（4.3.128），其中 `SkeletonAnimation.UsedExternalDeltaTime` 被 `#if USE_THREADED_ANIMATION_UPDATE` 包住，`Assets/Main/Scripts/XLuaGen/Spine_Unity_SkeletonAnimationWrap.cs:414` 引用它 → CS1061 编译失败（与 TapTap 无关）。已把 5 份 manifest 的 spine 锁到原提交 `ce7b5d96fddccf09add094894fed235fb3e8ab97`（即旧 lock 的 hash），重跑后 0 error。
+- 另：`com.besty.unity-skills` 的 main 分支也从 `d5637d60` 漂到 `5392f98a`，编译无影响，暂未锁。
+
+### 1.5 TapTap 平台层（T1，✅ 已落，2026-12-25）
+
+> 细化计划与决策：[taptap_implementation_plan.md](./taptap_implementation_plan.md)。当前口径：**D1、D3 已拍板并落地；D2、D4 等 T2（构建器/产物校验）做完再定。**
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| 平台实现（T1.1） | `Assets/Main/Scripts/Framework/SDKManager/PlatformTapTap.cs` | `IPlatformNative` 实现，宏 `UNITY_WEBGL && TAPTAP_MINIGAME`；不自研 jslib，直接调官方 `TapTapMiniGame.Tap.*`（插件自带 `TapSDK.jslib` + `TapExtManagerHandler` 回调宿主）；**无 `Tick()`**，不走 `SDKManager.OnUpdate` |
+| 登录口径（D1-a） | 同上 | `SignIn` → `Tap.Login(new LoginOption{success,fail,complete})`；成功取 `code`：`_lastCode = code`（私有）、`UID = code`（`OnLoginCallBack` 要 `result["uid"]`）、`HasSignedIn = true`；回 `onSignInCallback{uid,isBind,platform:"taptap",loginType:"code"}`；失败归一化 `TAPTAP_LOGIN_CANCEL`（errMsg 含 cancel）/ `TAPTAP_LOGIN_FAILED` / `TAPTAP_LOGIN_EXCEPTION`（调用异常）/ `TAPTAP_LOGIN_EMPTY_CODE` |
+| 其余能力 | 同上 | `InitPlatform`：`Tap.GetSystemInfoSync()` 探活 + 回 `onSDKInit {"1":false}`；`SignOut`：TapTap 无 logout，只清本地回 `onSignOutCallback{code:"1"}`；`Pay/QueryPurchaseOrder/ConsumeProduct`：留白打日志；`GetDataFromNative`：`PM_getVersionCode`（`Application.version`）/`PF_DisplayName`（暂空，待服务端换 openid）/`PAY_CheckPayEnv`→"0"；`GetPermissionByType`→"1"（`Tap.GetPrivacySetting` 异步拿不到，D2 再统一）；**未加 `TAPTAP_*` 专属命令（D2 待定）** |
+| SDKManager 装配（T1.2） | `SDKManager.cs` / `PlatformWebGL.cs` | `Initialize` 在 `#elif UNITY_WEBGL` 前插 `#elif UNITY_WEBGL && TAPTAP_MINIGAME → new PlatformTapTap()`；`PlatformWebGL` 守卫收窄为 `#if UNITY_WEBGL && !MINIGAME_4399 && !TAPTAP_MINIGAME`——TapTap 产物不会再掉进 `wx_*` |
+| 日志脱敏（D1） | `SDKManager.HandleEvent` | 打日志前 `MaskSensitiveLogData`：`code/token/sign/session_key/sessionKey/payCode` 值打码成 `********`；TapTap 的 `onSignInCallback` 额外把 `uid` 打码（uid 即一次性 code）；只影响日志文本，回调原始 data 不变 |
+| WebGL 宏（T1.3 部分） | `ProjectSettings/ProjectSettings.asset` | WebGL 脚本宏：`…;TAPTAP_MINIGAME;MINIGAME`（Unity 回写的 `MOREMOUNTAINS_NICEVIBRATIONS` 已抹掉）；Editor 注入方法（`ApplyDefineSymbols`）留到 T2.1 |
+| 配置资产入库策略（D3-a / T2.4 部分） | `.gitignore` / `Packages/minigame/README.md` | `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 入库；仅忽略插件首次 `TapTapUtil.Init()` 自动拷贝的 `Assets/TapTapMiniGame/Runtime/minigame-default/images/`（含 `images.meta`）。asset 本体待插件首次 `Init()` 生成后随 T2 入库 |
+
+### 1.6 验证记录
 
 | 验证 | 结果 |
 |---|---|
 | Unity 2022.3.62f3c1 批处理编译（`-batchmode -quit`，2026-12-24） | ✅ `exit=0`，0 error |
+| 切 `taptap` 集合后 Unity 包解析 + 编译（2026-12-25） | ✅ `exit=0`，0 error；`com.taptap.minigame@2.0.22` 已安装，wx SDK 已移除 |
+| TapTap 平台层（T1.1/T1.2 + D1 脱敏）批处理编译（2026-12-25，WebGL 宏含 `TAPTAP_MINIGAME;MINIGAME`） | ✅ `exit=0`，日志 0 条 `error CS`；`Assembly-CSharp.dll` 内确认含 `PlatformTapTap` / `MaskSensitiveLogData`（`Tap.Login/LoginOption/LoginSuccessCallbackResult.code/RequestFailCallbackErr.errMsg` 字段名编译通过）；Unity 回写的 `MOREMOUNTAINS_NICEVIBRATIONS` 已手工抹掉，`ProjectSettings.asset` 仅保留 `TAPTAP_MINIGAME;MINIGAME` 一处改动 |
 | `PlatformMiniGame4399.cs` 的编译覆盖 | ✅ 用「临时把宏放宽为 `UNITY_EDITOR \|\| (UNITY_WEBGL && MINIGAME_4399)`」编过一次后已还原（该文件在 Editor 下不参与编译） |
 | 真机 / 模拟器 / WASM 链接 / jslib 实际编译 | ❌ 未验证（缺 SDK 文件与 WebGL 产物，且按当前口径不对接） |
 | 构建器注入与校验的实跑 | ❌ 未跑（没有 `dh-mini-sdk-for-4399-*.js`，也没有已转换的 `game.js`） |
@@ -80,7 +101,8 @@
 | WebGL 最终产物 | ❌ | 基线不通，四端产物一个都没有 |
 | `dh-mini-sdk-for-4399-*.js` | ❌ | 需 4399 侧提供。目前 `dhMiniSdkFile` 未指定，构建器第 2 步会直接失败（按“只做架构”口径，暂不需要拿到） |
 | 4399 转换工具形态/产物结构/包体上限/是否有 CLI | ❌ | `mga.5054399.net/docs/developer/` 抓取被 514 限流，全部未知；当前按「手动转换 → 注入 → 校验」半自动 |
-| 抖音 TTSDK/BGDT、TapTap 插件 | ❌ | manifest 已备（`manifest.douyin.json`/`manifest.taptap.json`），但插件本身未安装、未真实解析；TapTap 需先卸载微信 SDK 再切集合 |
+| 抖音 TTSDK/BGDT | ❌ | `manifest.douyin.json` 已备（= base，TTSDK/BGDT 走 `.unitypackage` 进 `Assets/`），插件未装 |
+| TapTap 插件 | 🟢 | `com.taptap.minigame` 2.0.22 已随 `taptap` 集合真实安装并编译通过（当前工作区即 taptap 集合，wx SDK 已卸）；未做真正的 WebGL 构建/导出 |
 
 ### 2.2 P1 · 平台层与架构后续
 
@@ -89,7 +111,7 @@
 | `PlatformWebGL`（微信） | 🟡 | 半成品：`InitPlatform` 只打日志；`SignIn` 调 `wx_Login("SDKManager","OnWxLoginCallback")`，而 `SDKManager` 里**没有** `OnWxLoginCallback` 方法（回调断链）；`SendMessage("SDKManager",...)` 依赖场景同名 GameObject，当前不存在 |
 | `PlatformServices` / `AuthService` / `IAuthProvider` / `IAuthBackend` / `MiniGameBridge` 统一层 | ❌ | 设计文档有，代码一行未落；当前 4399 直接落在 `PlatformMiniGame4399 : IPlatformNative` 上，与设计的分层还有距离 |
 | 抖音平台实现 | ❌ | 未开始 |
-| TapTap 平台实现 | ❌ | 未开始 |
+| TapTap 平台实现 | 🟡 | **T1 平台层已完成**（2026-12-25，见 §1.5）：`PlatformTapTap.cs` + `SDKManager` TapTap 分支 + `PlatformWebGL` 守卫收窄 + `HandleEvent` 日志脱敏 + WebGL 宏 `TAPTAP_MINIGAME;MINIGAME`，批处理编译 0 error。**未完成**：T2 构建器/BuildInfo/产物校验（❌）、`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 实体（❌，待插件首次 `Init()` 生成）、T3 真机（⛔ P0）。细化计划见 [taptap_implementation_plan.md](./taptap_implementation_plan.md) |
 | 4399 激励视频 / 分享 | ❌ | 接口留白，未实现（`createRewardedVideoAd` 全局单例、`share` 无参数） |
 | 4399 支付 | 🟡 | 仅 `dh_call("pay")` 透传；未接服务端回调验签（`MD5(accountId+areaId+orderPrice+orderId+orderTimestamp+itemId+channelId+appkey)`）、未做幂等/补单 |
 | 4399 `uploadRoleInfo` 调用点 | 🟡 | API 已备（四个 type），**尚未接入玩家流程**（登录/建角/升级/支付后各上报一次） |
@@ -117,7 +139,11 @@
 | 2026-12-24 | **4399 当前只做架构，不做实际对接** | 代码只落接口/桥接/构建/校验；不拿 SDK 文件、不联调登录与上报、不接支付/广告/分享；`uploadRoleInfo` 调用点后置 |
 | 2026-12-24 | 4399 的 JS→C# 响应改「队列 + 轮询」 | 替代文档里的 `SendMessage("MiniGameBridge",...)`；规避现工程无同名 GameObject 的断链问题 |
 | 2026-12-24 | 4399 凭据不落日志 | `token/sign/code` 只存私有字段，`onSignInCallback` 只回非敏感字段（`SDKManager.HandleEvent` 会整体打日志） |
+| 2026-12-25 | TapTap 平台层走官方 `TapTapMiniGame.Tap.*` C# API，不自研 jslib | 插件自带 `TapSDK.jslib` 与 `TapExtManagerHandler` 回调宿主（DLL 自建 GameObject + DontDestroyOnLoad），与微信 `SendMessage("SDKManager",...)` 断链不同；Tap.Login/CheckSession/GetFileSystemManager/OnShow/OnHide/RequirePrivacyAuthorize 均有 C# 封装 |
 | 2026-12-25 | Package 集合改为脚本 + 编辑器双通道，构建前强校验 | `manifest.taptap.json` 锁 `com.taptap.minigame` 标签 `2.0.22`；`manifest.douyin.json` = base（TTSDK 不走 UPM）；`MiniGame4399Builder` 构建前校验集合 |
+| 2026-12-25 | **D1-a**：TapTap 登录回调 `uid = code`（`_lastCode` 另存私有字段），回调字段 `{uid,isBind,platform:"taptap",loginType:"code"}`；`SDKManager.HandleEvent` 日志脱敏（`code/token/sign/session_key/sessionKey/payCode` 打码，TapTap `onSignInCallback` 连 `uid` 一起打码） | 一次性 code 不落明文日志；`OnLoginCallBack` 的 `result["uid"]` 有值，不改公共回调逻辑；长期接服务端换 openid 时再评估「回调只带非敏感字段」 |
+| 2026-12-25 | **D3-a**：`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 入库，`.gitignore` 只忽略插件自动拷贝的 `Runtime/minigame-default/images/` | 配置版本化、AppID 不算 secret；切集合后不会产生脏文件 |
+| 2026-12-25 | **D2 / D4 延期到 T2 之后再定** | 本轮不加 `TAPTAP_*` 专属命令串、不封装 `CheckSession`/`GetFileSystemManager`；`PlatformTapTap` 暂以 `: IPlatformNative` 最小形态存在，统一层是否收编随 T2 后复核 |
 
 ---
 
