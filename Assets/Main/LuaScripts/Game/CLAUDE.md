@@ -1,7 +1,7 @@
 # Game/
 > L2 | 父级: ../../../CLAUDE.md
 
-游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含可运行的 `LianLian/` 参考小游戏与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster、Market/Codex/Plot/Guide/Idle 等 P2 纯逻辑，以及 P3 的 Storage/Game 启动服务、序章/大厅/选关/准备/战斗窗口与模型，P4 的挂机、师父问答、图鉴与设置窗口已接入。
+游戏业务代码根，承接母工程被移除的 `Slg/`、`Scene/` 顶层目录位置。当前包含可运行的 `LianLian/` 参考小游戏与 `PangMen/` 迁移模块；`PangMen` 已落配置层、形状算法与 Profile/StorageBag/随机数、Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster、Market/Codex/Plot/Guide/Idle 等 P2 纯逻辑，以及 P3 的 Storage/Game 启动服务、序章/大厅/选关/准备/战斗窗口与模型，P4 的挂机、师父问答、图鉴、设置与坊市/储物袋窗口已接入。
 
 ## LianLian 规划
 `Game/LianLian/` 保留完整可运行的连连看业务与数据层，作为 UI/玩法参考实现；启动入口已切到 PangMen，默认不再拉起 LianLian，若确认不需要可在后续清理阶段整模块删除。
@@ -34,7 +34,7 @@
 - `PangMen/Util/PangMenBit.lua`：32 位无符号算术，规避 Fengari/32 位整数溢出。
 - `PangMen/Util/PangMenFormat.lua`：UI 表现层数字/名称格式化，对齐 H5 `formatNum`（万/亿）、玩家名与 id 文本化。
 - `PangMen/Services/PangMenStorage.lua`：存档存储适配器，Unity 下写 `PlayerPrefs`，离线测试退回进程内表存储。
-- `PangMen/Services/PangMenGame.lua`：P3/P4 启动与窗口编排单例，持有配置/档案/剧情/引导/坊市/图鉴/挂机服务并分流序章/大厅，同时负责战斗创建/结算/重开/返回大厅与挂机/师父问答/图鉴/设置窗口开闭，导入或重置存档后关闭设置与大厅并重新分流。
+- `PangMen/Services/PangMenGame.lua`：P3/P4 启动与窗口编排单例，持有配置/档案/剧情/引导/坊市/储物袋/图鉴/挂机服务并分流序章/大厅，同时负责战斗创建/结算/重开/返回大厅与挂机/师父问答/图鉴/设置/坊市/储物袋窗口开闭，导入或重置存档后关闭设置与大厅并重新分流。
 - `PangMen/Services/PangMenPlot.lua`：剧情服务，按 trigger/nextTrigger 收集线性演出、识别 `PopUp*` 动作、一次性触发与高亮别名。
 - `PangMen/Services/PangMenGuide.lua`：师父引导状态机，负责剧情链/单句入队、一次性/本局去重、逐句推进/跳过、定时器与 UI 回调。
 - `PangMen/Services/PangMenIdle.lua`：挂机服务，负责速率/状态/可负担轮数、预设时长、预览文案、开始/领取/取消/自动停止判定与 `formatDuration`。

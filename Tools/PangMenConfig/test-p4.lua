@@ -1,7 +1,7 @@
 --[[
--- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机/师父/图鉴模型
--- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息/自定义时长解析、师父问答台词/问题筛选、图鉴页签/卡片/解锁图标与窗口编排，失败时以非零退出
--- [POS]: P4 挂机/师父/图鉴界面模型及 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
+-- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机/师父/图鉴/设置/坊市储物袋模型
+-- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息/自定义时长解析、师父问答台词/问题筛选、图鉴页签/卡片/解锁图标、设置模型、坊市/储物袋模型与窗口编排，失败时以非零退出
+-- [POS]: P4 挂机/师父/图鉴/设置/坊市储物袋界面模型及 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
 
@@ -48,6 +48,9 @@ local PangMenMasterModel = require "UI.PangMen.Master.PangMenMasterModel"
 local PangMenCodex = require "Game.PangMen.DataCenter.PangMenCodex"
 local PangMenCodexModel = require "UI.PangMen.Codex.PangMenCodexModel"
 local PangMenSettingsModel = require "UI.PangMen.Settings.PangMenSettingsModel"
+local PangMenMarket = require "Game.PangMen.DataCenter.PangMenMarket"
+local PangMenStorageBag = require "Game.PangMen.DataCenter.PangMenStorageBag"
+local PangMenMarketModel = require "UI.PangMen.Market.PangMenMarketModel"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -291,6 +294,83 @@ local importMsg = PangMenSettingsModel.importSuccessMessageFor({ job = 100001, r
 check(contains(importMsg, '存档已导入：'), 'settings import success message')
 check(contains(PangMenSettingsModel.exportMessage(), '剪贴板'), 'settings export message')
 
+-- ---- 坊市/储物袋模型 ----
+local marketProfile = PangMenProfile.New(cfg, PangMenStorage.newMemory(), {
+    now = function() return now end,
+    todayStr = function() return '2026-12-24' end,
+})
+marketProfile:chooseFirstJob(100001)
+marketProfile:addLingShi(1000000)
+local market = PangMenMarket.New(cfg, marketProfile)
+local bag = PangMenStorageBag.New(cfg, marketProfile)
+
+local marketTabs = PangMenMarketModel.tabs(cfg)
+eq(#marketTabs, 4, 'market tab count')
+eq(marketTabs[1], '灵材', 'market first tab')
+local shelf = PangMenMarketModel.shelf(market, '灵材')
+check(#shelf > 0, 'market shelf has items')
+local shelfCard = PangMenMarketModel.shelfCard(market, shelf[1])
+check(contains(shelfCard.name, ''), 'market shelf card name')
+check(contains(shelfCard.priceText, '灵石') or contains(shelfCard.priceText, '免费') or contains(shelfCard.priceText, '广告'),
+    'market shelf card price')
+check(contains(shelfCard.stockText, '剩'), 'market shelf card stock')
+local shelfDetail = PangMenMarketModel.shelfDetail(market, marketProfile, shelf[1])
+check(contains(shelfDetail, '单价：'), 'market shelf detail price')
+check(contains(shelfDetail, '持有：'), 'market shelf detail owned')
+check(contains(shelfDetail, '货架剩余：'), 'market shelf detail stock')
+
+local purchasable = false
+for _, item in ipairs(shelf) do
+    local info = PangMenMarketModel.buyInfo(marketProfile, market, item, 'lingShi')
+    if info.ok then
+        purchasable = true
+        check(info.max >= 1, 'market buy max')
+        check(contains(info.body, '数量上限：'), 'market buy body max')
+        check(contains(info.body, '单价：'), 'market buy body price')
+        break
+    end
+end
+check(purchasable, 'market has purchasable shelf item')
+
+local firstItem = shelf[1]
+local addRes = marketProfile:addToBag(firstItem.kind, firstItem.id, 2)
+check(addRes.ok, 'market test add to bag')
+bag:rebuild()
+local bagInfo = PangMenMarketModel.bagInfo(marketProfile, bag)
+check(bagInfo.capacity > 0, 'bag info capacity')
+check(contains(bagInfo.headerText, '储物袋'), 'bag info header')
+check(bagInfo.used >= 1, 'bag info used')
+local cells = PangMenMarketModel.bagCells(bag, market)
+local cellEntry = nil
+for i = 1, 78 do
+    if cells[i] and cells[i].entry then
+        cellEntry = cells[i].entry
+        check(cells[i].text ~= '', 'bag cell label')
+        break
+    end
+end
+check(cellEntry ~= nil, 'bag cell has entry')
+check(contains(PangMenMarketModel.bagDetail(bag, cellEntry, cfg), '卖价')
+    or contains(PangMenMarketModel.bagDetail(bag, cellEntry, cfg), '无售卖价')
+    or contains(PangMenMarketModel.bagDetail(bag, cellEntry, cfg), '不可出售'), 'bag detail price')
+
+marketProfile:stagingAdd(firstItem.kind, firstItem.id, 2)
+local stagingRows = PangMenMarketModel.stagingRows(marketProfile, bag, market)
+check(not stagingRows[1].empty, 'staging row has item')
+check(contains(stagingRows[1].text, '×'), 'staging row count')
+marketProfile:tempBagAdd(firstItem.kind, firstItem.id, 1)
+local tempRows = PangMenMarketModel.tempRows(marketProfile, bag, market)
+check(not tempRows[1].empty, 'temp row has item')
+check(contains(tempRows[1].text, '×'), 'temp row count')
+
+local sellInfo = PangMenMarketModel.sellInfo(cellEntry, cfg)
+eq(sellInfo.max, cellEntry.count, 'sell info max')
+check(contains(PangMenMarketModel.sellTotal(cellEntry, cfg, 1), '预计'), 'sell total text')
+check(contains(PangMenMarketModel.refreshLabel(market), '今日免费'), 'market refresh label')
+local upgrade = marketProfile:bagUpgradeInfo()
+check(upgrade ~= nil, 'bag upgrade info exists')
+check(contains(PangMenMarketModel.upgradeDetail(marketProfile, upgrade), '容量：'), 'bag upgrade detail')
+
 -- ---- 窗口编排 ----
 local opened, closed = {}, {}
 UIWindowNames = {
@@ -303,6 +383,7 @@ UIWindowNames = {
     PangMenMaster = 'PangMenMaster',
     PangMenCodex = 'PangMenCodex',
     PangMenSettings = 'PangMenSettings',
+    PangMenMarket = 'PangMenMarket',
 }
 UIUtil = { ShowTips = function() end }
 UIManager = {}
@@ -337,6 +418,17 @@ game:OpenSettings()
 eq(opened[#opened].name, 'PangMenSettings', 'game open settings')
 game:CloseSettings()
 eq(closed[#closed], 'PangMenSettings', 'game close settings')
+check(game.bag ~= nil, 'game bag service exists')
+game:OpenMarket('灵材')
+eq(opened[#opened].name, 'PangMenMarket', 'game open market')
+eq(opened[#opened].userData, '灵材', 'game open market tab')
+game:CloseMarket()
+eq(closed[#closed], 'PangMenMarket', 'game close market')
+game:OpenBag()
+eq(opened[#opened].name, 'PangMenMarket', 'game open bag')
+eq(opened[#opened].userData, 'bag', 'game open bag mode')
+game:CloseMarket()
+eq(closed[#closed], 'PangMenMarket', 'game close bag')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P4 tests failed') end

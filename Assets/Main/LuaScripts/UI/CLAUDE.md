@@ -1,7 +1,7 @@
 # UI/
 > L2 | 父级: ../../../CLAUDE.md
 
-UI 窗口配置与 MVC 实现层。`Config/` 下的两张路由表把窗口名映射到 Config 类路径，供 UIManager:OpenWindow 使用；`LianLian/` 为保留的参考小游戏窗口，`PangMen/` 为迁移中的旁门窗口（P3 已落序章/大厅/选关/准备/战斗，P4 已落挂机/师父问答/图鉴/设置）。
+UI 窗口配置与 MVC 实现层。`Config/` 下的两张路由表把窗口名映射到 Config 类路径，供 UIManager:OpenWindow 使用；`LianLian/` 为保留的参考小游戏窗口，`PangMen/` 为迁移中的旁门窗口（P3 已落序章/大厅/选关/准备/战斗，P4 已落挂机/师父问答/图鉴/设置/坊市储物袋）。
 
 ## 注册规则
 - UIWindowNames.lua：格式 `Name = "Name",`（key 与 value 同名），新增窗口先在此登记
@@ -15,6 +15,6 @@ Config/UIWindowNames.lua: 窗口名常量表，ConstClass 只读并注入全局�
 Config/UIConfig.lua: 窗口路由表，ConstClass 只读，窗口名→Config 类 require 路径（连连看统一 UI.LianLian.XXX.Config）；含识图工具锚点
 Generated/: 识图工具产物目录，每个窗口一套 Config/View/Ctrl，不手写业务
 LianLian/: 保留的连连看窗口（MVC），当前不参与启动链
-PangMen/: 旁门迁移窗口，按 `Story/`、`Lobby/`、`Levels/`、`Ready/`、`Battle/`、`Idle/`、`Master/`、`Codex/`、`Settings/` 分目录，每窗一套 Config/View/Ctrl/Model；`PangMenStoryModel`、`PangMenLobbyModel`、`PangMenLevelsModel`、`PangMenReadyModel`、`PangMenBattleModel`、`PangMenIdleModel`、`PangMenMasterModel`、`PangMenCodexModel`、`PangMenSettingsModel` 为可离线测试的纯数据快照
+PangMen/: 旁门迁移窗口，按 `Story/`、`Lobby/`、`Levels/`、`Ready/`、`Battle/`、`Idle/`、`Master/`、`Codex/`、`Settings/`、`Market/` 分目录，每窗一套 Config/View/Ctrl/Model；`PangMenStoryModel`、`PangMenLobbyModel`、`PangMenLevelsModel`、`PangMenReadyModel`、`PangMenBattleModel`、`PangMenIdleModel`、`PangMenMasterModel`、`PangMenCodexModel`、`PangMenSettingsModel`、`PangMenMarketModel` 为可离线测试的纯数据快照
 
 [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md

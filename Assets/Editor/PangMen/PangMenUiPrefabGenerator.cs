@@ -1,6 +1,6 @@
 // [[
 // [INPUT]: UnityEditor/UGUI/TextMeshPro API 与 Assets/Main/Fonts/NotoSansSC-Bold SDF.asset
-// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master/Codex/Settings 预制体
+// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master/Codex/Settings/Market 预制体
 // [POS]: P3 阶段 PangMen UI 预制体生成器；批量模式入口 PangMenUiPrefabGenerator.GenerateAll
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 // ]]
@@ -44,10 +44,11 @@ public static class PangMenUiPrefabGenerator
         SavePrefab(BuildMaster(), "PangMenMaster");
         SavePrefab(BuildCodex(), "PangMenCodex");
         SavePrefab(BuildSettings(), "PangMenSettings");
+        SavePrefab(BuildMarket(), "PangMenMarket");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("PangMen UI: generated 9 prefabs at " + RootDir);
+        Debug.Log("PangMen UI: generated 10 prefabs at " + RootDir);
     }
 
     private static void EnsureFolder()
@@ -554,6 +555,139 @@ public static class PangMenUiPrefabGenerator
         AddButton("DetailCloseBtn", box.transform, "关闭", 140, 520, 270, 70, ButtonAltColor, 26f);
         detailMask.SetActive(false);
         return root;
+    }
+
+    private static GameObject BuildMarket()
+    {
+        var root = NewRoot("PangMenMarket");
+        AddText("TitleText", root.transform, "坊市", 30, 18, 360, 68, 44, GoldColor, TextAlignmentOptions.Left);
+        AddText("LingText", root.transform, "", 380, 18, 260, 68, 26, TextColor, TextAlignmentOptions.TopRight);
+        AddText("BagInfoText", root.transform, "", 30, 94, 690, 44, 20, MutedColor, TextAlignmentOptions.Left);
+        AddButton("CloseBtn", root.transform, "×", 650, 18, 70, 68, ButtonAltColor, 32f);
+
+        var tabs = NewUI("TabsPanel", root.transform);
+        Place(tabs, root.transform, 30, 150, 690, 70);
+        AddImage(tabs, PanelColor);
+        for (int i = 1; i <= 4; i++)
+        {
+            AddButton("Tab" + i + "Btn", tabs.transform, "", 10 + (i - 1) * 170, 5, 160, 60, ButtonAltColor, 26f);
+        }
+
+        var shelf = NewUI("ShelfPanel", root.transform);
+        Place(shelf, root.transform, 30, 235, 690, 370);
+        AddImage(shelf, PanelColor);
+        AddText("ShelfTitle", shelf.transform, "货架", 18, 6, 640, 36, 22, TextColor, TextAlignmentOptions.Left);
+        for (int i = 1; i <= 6; i++)
+        {
+            int col = (i - 1) % 3;
+            int row = (i - 1) / 3;
+            AddMarketShelfCard(shelf.transform, "Shelf" + i + "Btn", 15 + col * 225, 48 + row * 160, 205, 150);
+        }
+
+        var staging = NewUI("StagingPanel", root.transform);
+        Place(staging, root.transform, 30, 620, 690, 155);
+        AddImage(staging, PanelColor);
+        AddText("StagingTitle", staging.transform, "暂存", 18, 6, 640, 32, 22, TextColor, TextAlignmentOptions.Left);
+        for (int i = 1; i <= 3; i++)
+        {
+            AddButton("Staging" + i + "Btn", staging.transform, "", 15 + (i - 1) * 225, 42, 205, 100, PanelColor2, 22f);
+        }
+
+        AddText("BagTitle", root.transform, "储物袋", 180, 785, 390, 40, 22, GoldColor, TextAlignmentOptions.Center);
+        AddMarketBagViewport(root.transform);
+
+        var temp = NewUI("TempPanel", root.transform);
+        Place(temp, root.transform, 30, 1216, 690, 125);
+        AddImage(temp, PanelColor);
+        AddText("TempTitle", temp.transform, "临时袋子", 18, 6, 640, 32, 22, TextColor, TextAlignmentOptions.Left);
+        for (int i = 1; i <= 3; i++)
+        {
+            AddButton("Temp" + i + "Btn", temp.transform, "", 15 + (i - 1) * 225, 38, 205, 78, PanelColor2, 20f);
+        }
+
+        AddText("WarnText", root.transform, "", 180, 1190, 390, 24, 18, GoldColor, TextAlignmentOptions.Center);
+
+        var foot = NewUI("FootPanel", root.transform);
+        Place(foot, root.transform, 30, 1342, 690, 100);
+        AddImage(foot, PanelColor);
+        AddButton("RefreshBtn", foot.transform, "刷新", 10, 8, 205, 64, ButtonColor, 22f);
+        AddButton("UpgradeBtn", foot.transform, "升级", 240, 8, 205, 64, ButtonColor, 22f);
+        AddButton("ArrangeBtn", foot.transform, "一键整理", 470, 8, 205, 64, ButtonAltColor, 22f);
+        AddText("FootTip", foot.transform, "", 12, 74, 666, 26, 15, MutedColor, TextAlignmentOptions.Left);
+
+        var modalMask = NewUI("ModalMask", root.transform);
+        Stretch(modalMask);
+        AddImage(modalMask, new Color(0, 0, 0, 0.78f));
+        AddButton("ModalMaskBtn", modalMask.transform, "", 0, 0, 750, 1625, new Color(0, 0, 0, 0.01f), 1f);
+        var modalBox = NewUI("ModalBox", modalMask.transform);
+        Place(modalBox, modalMask.transform, 65, 390, 620, 840);
+        AddImage(modalBox, PanelColor2);
+        AddText("ModalTitle", modalBox.transform, "", 30, 18, 480, 64, 34, GoldColor, TextAlignmentOptions.Left);
+        AddButton("ModalCloseBtn", modalBox.transform, "×", 530, 18, 70, 64, ButtonAltColor, 32f);
+        AddText("ModalBody", modalBox.transform, "", 30, 90, 560, 480, 22, TextColor, TextAlignmentOptions.TopLeft);
+        AddSlider("ModalSlider", modalBox.transform, 30, 585, 560, 50);
+        AddText("ModalSliderLabel", modalBox.transform, "", 30, 640, 560, 34, 22, MutedColor, TextAlignmentOptions.Center);
+        AddButton("ModalBtn1", modalBox.transform, "", 30, 700, 170, 80, ButtonColor, 22f);
+        AddButton("ModalBtn2", modalBox.transform, "", 225, 700, 170, 80, ButtonAltColor, 22f);
+        AddButton("ModalBtn3", modalBox.transform, "", 420, 700, 170, 80, ButtonColor, 22f);
+        modalMask.SetActive(false);
+
+        AddText("ToastText", root.transform, "", 30, 1510, 690, 60, 22, GoldColor, TextAlignmentOptions.Center);
+        return root;
+    }
+
+    private static void AddMarketShelfCard(Transform parent, string name, float x, float y, float w, float h)
+    {
+        var card = AddButton(name, parent, "", x, y, w, h, PanelColor2, 20f);
+        var label = card.transform.Find("Text");
+        if (label != null)
+        {
+            Object.DestroyImmediate(label.gameObject);
+        }
+        AddText("Name", card.transform, "", 10, 8, w - 20, 44, 20, TextColor, TextAlignmentOptions.Left);
+        AddText("Price", card.transform, "", 10, 52, w - 20, 28, 16, GoldColor, TextAlignmentOptions.Left);
+        AddText("Stock", card.transform, "", 10, 84, w - 20, 56, 14, MutedColor, TextAlignmentOptions.TopLeft);
+    }
+
+    private static void AddMarketBagViewport(Transform root)
+    {
+        var bagViewport = NewUI("BagViewport", root);
+        Place(bagViewport, root, 180, 840, 390, 350);
+        AddImage(bagViewport, new Color(0.07f, 0.10f, 0.13f, 0.92f));
+
+        var viewport = NewUI("Viewport", bagViewport.transform);
+        Stretch(viewport);
+        AddImage(viewport, new Color(0, 0, 0, 0), false);
+        viewport.AddComponent<RectMask2D>();
+
+        var content = NewUI("Content", viewport.transform);
+        Place(content, viewport.transform, 15, 0, 360, 780);
+        for (int i = 1; i <= 78; i++)
+        {
+            AddMarketBagCell(content.transform, i);
+        }
+
+        var scroll = bagViewport.AddComponent<ScrollRect>();
+        scroll.viewport = viewport.GetComponent<RectTransform>();
+        scroll.content = content.GetComponent<RectTransform>();
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.inertia = true;
+        scroll.scrollSensitivity = 25f;
+    }
+
+    private static void AddMarketBagCell(Transform parent, int index)
+    {
+        int col = (index - 1) % 6;
+        int row = (index - 1) / 6;
+        var cell = AddButton("Cell" + index, parent, "", col * 60, row * 60, 60, 60, new Color(0.14f, 0.18f, 0.22f, 1f), 14f);
+        var label = cell.transform.Find("Text");
+        if (label != null)
+        {
+            Object.DestroyImmediate(label.gameObject);
+        }
+        AddText("Label", cell.transform, "", 2, 4, 56, 52, 14, MutedColor, TextAlignmentOptions.Center);
     }
 
     private static GameObject BuildSettings()

@@ -1,6 +1,6 @@
 --[[
--- [INPUT]: 依赖 PangMen 配置/档案/剧情/引导/坊市/图鉴/挂机服务、PangMenStorage、UIManager/UIWindowNames/UIUtil/TimerManager
--- [OUTPUT]: P3/P4 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡/准备/挂机/师父/图鉴/设置界面、装配引导提示
+-- [INPUT]: 依赖 PangMen 配置/档案/剧情/引导/坊市/储物袋/图鉴/挂机服务、PangMenStorage、UIManager/UIWindowNames/UIUtil/TimerManager
+-- [OUTPUT]: P3/P4 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡/准备/挂机/师父/图鉴/设置/坊市/储物袋界面、装配引导提示
 -- [POS]: Unity 侧 PangMen 启动与窗口编排入口，对应 H5 src/main.js 的 boot/showStory/showLobby/showReady 骨架
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -8,6 +8,7 @@
 local PangMenConfig = require "Game.PangMen.Config.PangMenConfig"
 local PangMenProfile = require "Game.PangMen.DataCenter.PangMenProfile"
 local PangMenMarket = require "Game.PangMen.DataCenter.PangMenMarket"
+local PangMenStorageBag = require "Game.PangMen.DataCenter.PangMenStorageBag"
 local PangMenCodex = require "Game.PangMen.DataCenter.PangMenCodex"
 local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
 local PangMenGuide = require "Game.PangMen.Services.PangMenGuide"
@@ -23,6 +24,7 @@ function PangMenGame:__init()
     self.plot = PangMenPlot.New(self.cfg, self.profile)
     self.guide = PangMenGuide.New(self.cfg, self.profile, self.plot)
     self.market = PangMenMarket.New(self.cfg, self.profile)
+    self.bag = PangMenStorageBag.New(self.cfg, self.profile)
     self.codex = PangMenCodex.New(self.cfg, self.profile)
     self.idle = PangMenIdle.New(self.cfg, self.profile)
     self.guideHighlight = ''
@@ -36,6 +38,7 @@ function PangMenGame:__delete()
     self.plot = nil
     self.guide = nil
     self.market = nil
+    self.bag = nil
     self.codex = nil
     self.idle = nil
     self.guideHost = nil
@@ -157,6 +160,18 @@ end
 
 function PangMenGame:CloseSettings()
     UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenSettings)
+end
+
+function PangMenGame:OpenMarket(tab)
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenMarket, tab or '')
+end
+
+function PangMenGame:OpenBag()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenMarket, 'bag')
+end
+
+function PangMenGame:CloseMarket()
+    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenMarket)
 end
 
 function PangMenGame:CompleteStory(jobId)
