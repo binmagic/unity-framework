@@ -1,0 +1,202 @@
+--[[
+-- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机模型
+-- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息与窗口编排，失败时以非零退出
+-- [POS]: P4 挂机界面模型与 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
+-- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-- ]]
+
+local script = arg and arg[0] or 'test-p4.lua'
+local dir = script:match('^(.*)[/\\]') or '.'
+dir = dir:gsub('\\', '/')
+local root = dir .. '/../..'
+package.path = root .. '/Assets/Main/LuaScripts/?.lua;' .. root .. '/Assets/Main/DataTable/Lua/?.lua;' .. package.path
+
+require "Framework.Common.BaseClass"
+Singleton = require "Framework.Common.Singleton"
+Logger = { LogWarning = function(msg) print('WARN ' .. msg) end }
+
+TableName = {
+    PangMen_Item = "PangMen_item",
+    PangMen_Building = "PangMen_building",
+    PangMen_Monster = "PangMen_monster",
+    PangMen_Skill = "PangMen_skill",
+    PangMen_Player = "PangMen_player",
+    PangMen_Const = "PangMen_const",
+    PangMen_Level = "PangMen_level",
+    PangMen_Realm = "PangMen_realm",
+    PangMen_Job = "PangMen_job",
+    PangMen_Shop = "PangMen_shop",
+    PangMen_Merge = "PangMen_merge",
+    PangMen_Bag = "PangMen_bag",
+    PangMen_Plot = "PangMen_plot",
+    PangMen_Dungeon = "PangMen_dungeon",
+    PangMen_Resource = "PangMen_resource",
+}
+
+local stub = {}
+function stub:getTable(name) return require("LuaDatatable." .. name) end
+LocalController = {}
+function LocalController:instance() return stub end
+
+local PangMenConfig = require "Game.PangMen.Config.PangMenConfig"
+local PangMenProfile = require "Game.PangMen.DataCenter.PangMenProfile"
+local PangMenIdle = require "Game.PangMen.Services.PangMenIdle"
+local PangMenStorage = require "Game.PangMen.Services.PangMenStorage"
+local PangMenIdleModel = require "UI.PangMen.Idle.PangMenIdleModel"
+local cfg = PangMenConfig:GetInstance()
+
+local pass, fail = 0, 0
+local function check(cond, name)
+    if cond then
+        pass = pass + 1
+    else
+        fail = fail + 1
+        print('FAIL ' .. name)
+    end
+end
+
+local function deepEqual(a, b)
+    if a == b then return true end
+    if type(a) ~= type(b) or type(a) ~= 'table' then return false end
+    for k, v in pairs(a) do
+        if not deepEqual(v, b[k]) then return false end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
+local function show(v)
+    if type(v) == 'table' then
+        local parts = {}
+        for k, val in pairs(v) do
+            parts[#parts + 1] = tostring(k) .. '=' .. show(val)
+        end
+        return '{' .. table.concat(parts, ',') .. '}'
+    end
+    return tostring(v)
+end
+
+local function eq(actual, expected, name)
+    check(deepEqual(actual, expected), name .. ' (actual=' .. show(actual) .. ')')
+end
+
+local function contains(text, needle)
+    return type(text) == 'string' and text:find(needle, 1, true) ~= nil
+end
+
+-- ---- 挂机模型 ----
+local now = 1000000
+local profile = PangMenProfile.New(cfg, PangMenStorage.newMemory(), {
+    now = function() return now end,
+    todayStr = function() return '2026-12-24' end,
+})
+eq(profile:chooseFirstJob(100001).ok, true, 'idle profile choose first job')
+profile:addLingShi(100000)
+local idle = PangMenIdle.New(cfg, profile)
+
+local rates = idle:rates()
+check(rates.lingPer5m > 0 and rates.daoPer5m > 0, 'idle rates positive')
+
+local presets = PangMenIdleModel.presets()
+eq({ #presets, presets[1].minutes, presets[1].label, presets[4].label },
+    { 4, 15, '15 分钟', '2 小时' }, 'idle preset labels')
+
+local snap0 = PangMenIdleModel.snapshot(idle, 30)
+eq({ snap0.running, snap0.startEnabled, snap0.untilEnabled, snap0.claimEnabled },
+    { false, true, true, false }, 'idle snapshot before start')
+check(contains(snap0.rateText, '每 5 分钟'), 'idle rate text')
+check(contains(snap0.balanceText, '现有灵石'), 'idle balance text')
+check(contains(snap0.previewText, '预计消耗'), 'idle preview text')
+check(contains(snap0.warnText, '选择挂机时长'), 'idle idle hint')
+
+local startRes = idle:startFixed(30)
+eq({ startRes.ok, startRes.minutes, startRes.periods }, { true, 30, 6 }, 'idle start fixed 30')
+eq(PangMenIdleModel.startMessage(startRes), '开始挂机 30 分钟，记得回来领取', 'idle start message')
+
+local snap1 = PangMenIdleModel.snapshot(idle, 30)
+eq({ snap1.running, snap1.progress, snap1.claimEnabled, snap1.claimLabel },
+    { true, 0, false, '暂无可领' }, 'idle snapshot just started')
+eq(snap1.progressText, '已挂 0秒 / 30分0秒 · 0%', 'idle progress text at start')
+check(contains(snap1.warnText, '尚未满 5 分钟'), 'idle wait hint')
+
+now = now + 300000
+local snap2 = PangMenIdleModel.snapshot(idle, 30)
+eq({ snap2.claimEnabled, snap2.claimLabel }, { true, '领取 2 道行' }, 'idle snapshot after 5m')
+eq(snap2.progressText, '已挂 5分0秒 / 30分0秒 · 17%', 'idle progress text after 5m')
+
+now = now + 1500000
+local snap3 = PangMenIdleModel.snapshot(idle, 30)
+eq({ snap3.claimEnabled, snap3.claimLabel }, { true, '领取 12 道行' }, 'idle snapshot after 30m')
+
+local claimRes = idle:claim()
+eq({ claimRes.ok, claimRes.periods, claimRes.lingSpent, claimRes.daoGained },
+    { true, 6, 6, 12 }, 'idle claim 6 periods')
+eq(PangMenIdleModel.claimMessage(claimRes), '结算 6 轮：耗 6 灵石 · 得 12 道行', 'idle claim message')
+eq(PangMenIdleModel.claimMessage({
+    ok = true, periods = 1, lingSpent = 1, daoGained = 2,
+    stopped = true, reason = '道行已满，挂机已停止',
+}), '结算 1 轮：耗 1 灵石 · 得 2 道行（道行已满，挂机已停止）', 'idle claim stopped message')
+
+local snap4 = PangMenIdleModel.snapshot(idle, 30)
+eq({ snap4.running, snap4.startEnabled }, { false, true }, 'idle snapshot after claim')
+
+local start15 = idle:startFixed(15)
+eq(start15.ok, true, 'idle start fixed 15')
+local cancelRes = idle:cancel()
+eq(cancelRes.ok, true, 'idle cancel')
+check(not PangMenIdleModel.snapshot(idle, 30).running, 'idle cancelled snapshot')
+
+local untilRes = idle:startUntilEmpty()
+check(untilRes.ok, 'idle start until empty')
+eq(PangMenIdleModel.untilMessage(untilRes),
+    '开始挂机，预计 ' .. string.format('%.0f', untilRes.minutes) .. ' 分钟后灵石耗尽', 'idle until message')
+check(PangMenIdleModel.snapshot(idle, 30).running, 'idle until running')
+idle:cancel()
+
+local emptyProfile = PangMenProfile.New(cfg, PangMenStorage.newMemory(), {
+    now = function() return now end,
+    todayStr = function() return '2026-12-24' end,
+})
+emptyProfile:chooseFirstJob(100001)
+emptyProfile:addLingShi(-emptyProfile:lingShi())
+local idleEmpty = PangMenIdle.New(cfg, emptyProfile)
+local snapEmpty = PangMenIdleModel.snapshot(idleEmpty, 30)
+eq({ snapEmpty.startEnabled, snapEmpty.untilEnabled }, { false, false }, 'idle empty profile buttons')
+check(contains(snapEmpty.warnText, '灵石不足'), 'idle empty profile warning')
+
+-- ---- 窗口编排 ----
+local opened, closed = {}, {}
+UIWindowNames = {
+    PangMenStory = 'PangMenStory',
+    PangMenLobby = 'PangMenLobby',
+    PangMenLevels = 'PangMenLevels',
+    PangMenReady = 'PangMenReady',
+    PangMenBattle = 'PangMenBattle',
+    PangMenIdle = 'PangMenIdle',
+}
+UIUtil = { ShowTips = function() end }
+UIManager = {}
+function UIManager:GetInstance() return self end
+function UIManager:OpenWindow(name, userData)
+    opened[#opened + 1] = { name = name, userData = userData }
+end
+function UIManager:CloseWindow(name)
+    closed[#closed + 1] = name
+end
+TimerManager = {}
+function TimerManager:GetInstance() return self end
+function TimerManager:DelayInvoke(callback, seconds)
+    return { Stop = function() end }
+end
+
+local PangMenGame = require "Game.PangMen.Services.PangMenGame"
+local game = PangMenGame:GetInstance()
+game:OpenIdle()
+eq(opened[#opened].name, 'PangMenIdle', 'game open idle')
+game:CloseIdle()
+eq(closed[#closed], 'PangMenIdle', 'game close idle')
+
+print(string.format('PASS %d, FAIL %d', pass, fail))
+if fail > 0 then error('PangMen P4 tests failed') end

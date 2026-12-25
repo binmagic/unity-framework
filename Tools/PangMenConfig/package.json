@@ -7,7 +7,7 @@
     "check": "node build-config.mjs check",
     "build": "node build-config.mjs build",
     "verify": "node build-config.mjs verify",
-    "test": "node node_modules/fengari-node-cli/src/lua-cli.js test-config.lua && node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua && node node_modules/fengari-node-cli/src/lua-cli.js test-p3.lua"
+    "test": "node node_modules/fengari-node-cli/src/lua-cli.js test-config.lua && node node_modules/fengari-node-cli/src/lua-cli.js test-p2.lua && node node_modules/fengari-node-cli/src/lua-cli.js test-p3.lua && node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua"
   },
   "devDependencies": {
     "fengari-node-cli": "^0.1.0",

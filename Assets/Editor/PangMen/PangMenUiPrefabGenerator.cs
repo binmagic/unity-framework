@@ -40,10 +40,11 @@ public static class PangMenUiPrefabGenerator
         SavePrefab(BuildLevels(), "PangMenLevels");
         SavePrefab(BuildReady(), "PangMenReady");
         SavePrefab(BuildBattle(), "PangMenBattle");
+        SavePrefab(BuildIdle(), "PangMenIdle");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("PangMen UI: generated 5 prefabs at " + RootDir);
+        Debug.Log("PangMen UI: generated 6 prefabs at " + RootDir);
     }
 
     private static void EnsureFolder()
@@ -343,6 +344,51 @@ public static class PangMenUiPrefabGenerator
         BuildBuildPanel(root.transform);
         BuildUpgradePanel(root.transform);
         BuildResultPanel(root.transform);
+        return root;
+    }
+
+    private static GameObject BuildIdle()
+    {
+        var root = NewRoot("PangMenIdle");
+        AddText("TitleText", root.transform, "枯坐修行", 0, 80, 750, 90, 48, GoldColor, TextAlignmentOptions.Center);
+        AddText("RateText", root.transform, "", 40, 190, 670, 60, 22, MutedColor);
+        AddText("BalanceText", root.transform, "", 40, 255, 670, 50, 24, TextColor);
+
+        var panel = NewUI("Panel", root.transform);
+        Place(panel, root.transform, 40, 320, 670, 820);
+        AddImage(panel, new Color(0.07f, 0.10f, 0.13f, 0.98f));
+
+        var running = NewUI("RunningPanel", panel.transform);
+        Place(running, panel.transform, 20, 90, 630, 300);
+        var progressBg = NewUI("ProgressBg", running.transform);
+        Place(progressBg, running.transform, 0, 0, 630, 30);
+        AddImage(progressBg, PanelColor2, false);
+        var progressFill = NewUI("ProgressFill", progressBg.transform);
+        Place(progressFill, progressBg.transform, 0, 0, 630, 30);
+        var fillImg = AddImage(progressFill, ButtonColor, false);
+        fillImg.type = Image.Type.Filled;
+        fillImg.fillMethod = Image.FillMethod.Horizontal;
+        fillImg.fillAmount = 0f;
+        AddText("ProgressText", running.transform, "", 0, 40, 630, 40, 22, TextColor);
+        AddText("ClaimText", running.transform, "", 0, 85, 630, 70, 22, TextColor);
+        AddText("RunningWarnText", running.transform, "", 0, 155, 630, 50, 22, GoldColor);
+        AddButton("ClaimBtn", running.transform, "", 0, 210, 300, 80, ButtonColor, 26f);
+        AddButton("CancelBtn", running.transform, "取消挂机", 330, 210, 300, 80, ButtonAltColor, 26f);
+        running.SetActive(false);
+
+        var start = NewUI("StartPanel", panel.transform);
+        Place(start, panel.transform, 20, 90, 630, 500);
+        AddText("StartWarnText", start.transform, "", 0, 0, 630, 60, 22, MutedColor);
+        AddButton("Preset1Btn", start.transform, "15 分钟", 0, 80, 140, 70, ButtonAltColor, 24f);
+        AddButton("Preset2Btn", start.transform, "30 分钟", 158, 80, 140, 70, ButtonAltColor, 24f);
+        AddButton("Preset3Btn", start.transform, "1 小时", 316, 80, 140, 70, ButtonAltColor, 24f);
+        AddButton("Preset4Btn", start.transform, "2 小时", 474, 80, 140, 70, ButtonAltColor, 24f);
+        AddText("PreviewText", start.transform, "", 0, 170, 630, 110, 24, TextColor);
+        AddButton("StartBtn", start.transform, "开始挂机", 0, 290, 630, 90, ButtonColor, 30f);
+        AddButton("UntilBtn", start.transform, "直到灵石耗光", 0, 390, 630, 90, ButtonAltColor, 28f);
+
+        AddButton("CloseBtn", root.transform, "关闭", 275, 1180, 200, 80, ButtonAltColor, 28f);
+        AddText("ToastText", root.transform, "", 40, 1250, 670, 50, 22, GoldColor, TextAlignmentOptions.Center);
         return root;
     }
 
