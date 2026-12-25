@@ -1,0 +1,21 @@
+{
+  "xlsx": {
+    "head": 4,
+	"desc": 3,
+    "src": "./excel/**/[^~$]*.xlsx",
+    "dest": "./configs",
+    "destts": "./ts",
+    "destcs": "./cs",
+    "destjava": "./java",
+
+    "dest1": "./lua",
+    "restore": "./restore"
+  },
+  "ts": false,
+  "lua": true,
+  "cs": false,
+  "java": false,
+  "json": {
+    "uglify": true
+  }
+}

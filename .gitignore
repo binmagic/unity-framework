@@ -119,3 +119,16 @@ Assets/_Art_Tmp.meta
 # --- vibe coding ---
 .workbuddy
 .workbuddy/*
+
+# =============== #
+#    xlsx2json    #
+# =============== #
+
+# --- 从 Tools/xlsx2json/.gitignore 同步（限定到工具目录）---
+/Tools/xlsx2json/package-lock.json
+/Tools/xlsx2json/json/
+/Tools/xlsx2json/node_modules/
+/Tools/xlsx2json/lua/
+/Tools/xlsx2json/configs/
+/Tools/xlsx2json/.claude/
+/Tools/xlsx2json/restore/
