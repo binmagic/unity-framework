@@ -1,7 +1,7 @@
 --[[
--- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机/师父模型
--- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息、师父问答台词/问题筛选与窗口编排，失败时以非零退出
--- [POS]: P4 挂机与师父界面模型及 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
+-- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机/师父/图鉴模型
+-- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息、师父问答台词/问题筛选、图鉴页签/卡片/解锁图标与窗口编排，失败时以非零退出
+-- [POS]: P4 挂机/师父/图鉴界面模型及 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
 
@@ -45,6 +45,8 @@ local PangMenStorage = require "Game.PangMen.Services.PangMenStorage"
 local PangMenIdleModel = require "UI.PangMen.Idle.PangMenIdleModel"
 local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
 local PangMenMasterModel = require "UI.PangMen.Master.PangMenMasterModel"
+local PangMenCodex = require "Game.PangMen.DataCenter.PangMenCodex"
+local PangMenCodexModel = require "UI.PangMen.Codex.PangMenCodexModel"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -184,6 +186,58 @@ check(contains(PangMenMasterModel.answer(plot, masterSnap.questions[2].trigger),
 check(contains(PangMenMasterModel.answer(plot, masterSnap.questions[3].trigger), '你修几个职业'),
     'master idle answer')
 
+-- ---- 图鉴模型 ----
+local codexProfile = PangMenProfile.New(cfg, PangMenStorage.New())
+local codex = PangMenCodex.New(cfg, codexProfile)
+local codexMonster = PangMenCodexModel.snapshot(codex, 'monster')
+eq(#codexMonster.tabs, 3, 'codex tab count')
+eq(#codexMonster.cards, 11, 'codex monster count')
+eq(codexMonster.tab, 'monster', 'codex active tab')
+check(codexMonster.cards[1].iconText == '?', 'codex locked icon')
+check(contains(codexMonster.cards[1].cardText, '?'), 'codex locked card text')
+local codexJob = PangMenCodexModel.snapshot(codex, 'job')
+eq(#codexJob.cards, 20, 'codex job count')
+check(codexJob.cards[1].short ~= nil, 'codex job short label')
+check(codexJob.cards[1].jobName ~= nil, 'codex job name')
+check(contains(codexJob.cards[1].cardText, codexJob.cards[1].jobName), 'codex job card includes job name')
+check(codexJob.cards[1].cardText:sub(1, 1) == '?', 'codex locked job icon')
+local codexTreasure = PangMenCodexModel.snapshot(codex, 'treasure')
+eq(#codexTreasure.cards, 9, 'codex treasure count')
+local stubCodex = {
+    tabs = function() return { { key = 'monster', name = '怪物' } } end,
+    setTab = function(self, key) self.tab = key end,
+    entriesOf = function()
+        return {
+            { name = '青毛兽', short = '青毛', desc = '描述', meta = '等级 1~3 · 已收录', unlocked = true, question = false },
+            { name = '未遇', desc = '描述', meta = '尚未遇见', unlocked = false, question = true },
+        }
+    end,
+    jobGroups = function() return {} end,
+}
+local codexStub = PangMenCodexModel.snapshot(stubCodex, 'monster')
+eq(codexStub.cards[1].iconText, '青毛', 'codex unlocked icon')
+check(contains(codexStub.cards[1].cardText, '青毛'), 'codex unlocked card text')
+eq(codexStub.cards[2].iconText, '?', 'codex stub locked icon')
+eq(codexStub.cards[2].unlocked, false, 'codex stub locked flag')
+local stubJobCodex = {
+    tabs = function() return { { key = 'job', name = '职业' } } end,
+    setTab = function(self, key) self.tab = key end,
+    entriesOf = function() return {} end,
+    jobGroups = function()
+        return {
+            {
+                name = '石佛道',
+                entries = {
+                    { name = '石佛道 · 筑基', short = '筑基', desc = '描述', meta = '已显化', unlocked = true, question = false },
+                },
+            },
+        }
+    end,
+}
+local codexJobStub = PangMenCodexModel.snapshot(stubJobCodex, 'job')
+eq(codexJobStub.cards[1].iconText, '石佛', 'codex job icon uses job name')
+check(contains(codexJobStub.cards[1].cardText, '石佛道'), 'codex job card keeps group name')
+
 -- ---- 窗口编排 ----
 local opened, closed = {}, {}
 UIWindowNames = {
@@ -194,6 +248,7 @@ UIWindowNames = {
     PangMenBattle = 'PangMenBattle',
     PangMenIdle = 'PangMenIdle',
     PangMenMaster = 'PangMenMaster',
+    PangMenCodex = 'PangMenCodex',
 }
 UIUtil = { ShowTips = function() end }
 UIManager = {}
@@ -220,6 +275,10 @@ game:OpenMaster()
 eq(opened[#opened].name, 'PangMenMaster', 'game open master')
 game:CloseMaster()
 eq(closed[#closed], 'PangMenMaster', 'game close master')
+game:OpenCodex()
+eq(opened[#opened].name, 'PangMenCodex', 'game open codex')
+game:CloseCodex()
+eq(closed[#closed], 'PangMenCodex', 'game close codex')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P4 tests failed') end

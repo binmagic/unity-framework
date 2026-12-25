@@ -1,6 +1,6 @@
 // [[
 // [INPUT]: UnityEditor/UGUI/TextMeshPro API 与 Assets/Main/Fonts/NotoSansSC-Bold SDF.asset
-// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master 预制体
+// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master/Codex 预制体
 // [POS]: P3 阶段 PangMen UI 预制体生成器；批量模式入口 PangMenUiPrefabGenerator.GenerateAll
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 // ]]
@@ -42,10 +42,11 @@ public static class PangMenUiPrefabGenerator
         SavePrefab(BuildBattle(), "PangMenBattle");
         SavePrefab(BuildIdle(), "PangMenIdle");
         SavePrefab(BuildMaster(), "PangMenMaster");
+        SavePrefab(BuildCodex(), "PangMenCodex");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("PangMen UI: generated 7 prefabs at " + RootDir);
+        Debug.Log("PangMen UI: generated 8 prefabs at " + RootDir);
     }
 
     private static void EnsureFolder()
@@ -410,6 +411,47 @@ public static class PangMenUiPrefabGenerator
         AddButton("Question3Btn", root.transform, "", 75, 1230, 600, 80, PanelColor2, 24f);
         AddButton("Question4Btn", root.transform, "", 75, 1320, 600, 80, PanelColor2, 24f);
         AddButton("DoneBtn", root.transform, "没有了", 75, 1410, 600, 80, ButtonAltColor, 28f);
+        return root;
+    }
+
+    private static GameObject BuildCodex()
+    {
+        var root = NewRoot("PangMenCodex");
+        AddText("TitleText", root.transform, "图鉴", 0, 40, 750, 80, 44, GoldColor, TextAlignmentOptions.Center);
+        AddButton("BackBtn", root.transform, "返回", 610, 50, 120, 60, ButtonAltColor, 24f);
+
+        AddButton("Tab1Btn", root.transform, "", 40, 140, 210, 70, PanelColor2, 26f);
+        AddButton("Tab2Btn", root.transform, "", 270, 140, 210, 70, PanelColor2, 26f);
+        AddButton("Tab3Btn", root.transform, "", 500, 140, 210, 70, PanelColor2, 26f);
+
+        for (int i = 1; i <= 20; i++)
+        {
+            int row = (i - 1) / 4;
+            int col = (i - 1) % 4;
+            float x = 40f + col * 170f;
+            float y = 230f + row * 170f;
+            var card = AddButton("Card" + i + "Btn", root.transform, "", x, y, 160, 160, PanelColor2, 20f);
+            var cardLabel = card.transform.Find("Text").GetComponent<TextMeshProUGUI>();
+            cardLabel.enableWordWrapping = true;
+            cardLabel.fontSize = 18f;
+        }
+
+        AddText("EmptyText", root.transform, "", 40, 1110, 670, 60, 22, MutedColor, TextAlignmentOptions.Center);
+
+        var detailMask = NewUI("DetailMask", root.transform);
+        Stretch(detailMask);
+        var maskBtn = AddButton("DetailMaskBtn", detailMask.transform, "", 0, 0, 750, 1625,
+            new Color(0, 0, 0, 0.72f), 1f);
+        Stretch(maskBtn.gameObject);
+        var box = NewUI("DetailBox", detailMask.transform);
+        Place(box, detailMask.transform, 100, 460, 550, 620);
+        AddImage(box, PanelColor2);
+        AddText("DetailTitle", box.transform, "", 20, 20, 510, 70, 32, GoldColor, TextAlignmentOptions.Center);
+        AddText("DetailIcon", box.transform, "", 20, 110, 120, 120, 48, TextColor, TextAlignmentOptions.Center);
+        AddText("DetailDesc", box.transform, "", 150, 110, 380, 220, 22, TextColor, TextAlignmentOptions.TopLeft);
+        AddText("DetailMeta", box.transform, "", 20, 350, 510, 100, 20, MutedColor, TextAlignmentOptions.TopLeft);
+        AddButton("DetailCloseBtn", box.transform, "关闭", 140, 520, 270, 70, ButtonAltColor, 26f);
+        detailMask.SetActive(false);
         return root;
     }
 

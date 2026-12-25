@@ -1,7 +1,7 @@
 --[[
 -- [INPUT]: 依赖 PangMenGame 单例、UIManager、UIUtil
--- [OUTPUT]: 大厅按钮动作：开始/关卡、挂机/师父开窗、其余系统入口占位提示
--- [POS]: 大厅控制器，对应 H5 lobby.js 的按钮分派；P3 打通开始→选关，P4 接入挂机与师父问答
+-- [OUTPUT]: 大厅按钮动作：开始/关卡、挂机/师父/图鉴开窗、其余系统入口占位提示
+-- [POS]: 大厅控制器，对应 H5 lobby.js 的按钮分派；P3 打通开始→选关，P4 接入挂机/师父问答/图鉴
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
 
@@ -34,7 +34,7 @@ function PangMenLobbyCtrl:OpenBag()
 end
 
 function PangMenLobbyCtrl:OpenCodex()
-    UIUtil.ShowTips('图鉴将在 P4 阶段接入')
+    PangMenGame:GetInstance():OpenCodex()
 end
 
 function PangMenLobbyCtrl:OpenIdle()
