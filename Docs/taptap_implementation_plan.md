@@ -1,6 +1,6 @@
 # TapTap 小游戏平台实现 · 细化计划
 
-> 状态：🟢 T1/T2 完成 + T3.1 预演产出 game.zip（2026-12-25：平台层 T1、构建器/产物校验 T2 全部落地并编译 0 error；批处理实跑 `BuildAll` 第 3 次产出 `game.zip` 18.42MB / `game_wasm_split.zip` 21.31MB，见 [taptap_export_report.md](./taptap_export_report.md)；D2-b/D4-a 已拍板并落地（2026-12-25 下午：TAPTAP_* 命令串 + 维持直接 IPlatformNative） · 官方文档复核见 §1.1 · 制定日期：2026-12-25
+> 状态：🟢 T1/T2 完成 + T3.1 预演出包 + opt1 减包过红线（2026-12-25：平台层 T1、构建器/产物校验 T2 全部落地并编译 0 error；批处理实跑 `BuildAll` 产出真实产物，下午优化轮 1 关 `profilingFuncs` → `game.zip` 16.14MB / `game_wasm_split.zip` 19.02MB / `wasm.br` 8.05MB，校验 Errors:0，见 [taptap_export_report.md](./taptap_export_report.md) §6；D2-b/D4-a 已落地 · 官方文档复核见 §1.1 · 分包机制与代码组织审计见 §2.3） · 制定日期：2026-12-25
 > 依据：`com.taptap.minigame` 2.0.22（2026-12-09 发布，已随 `taptap` 集合真实安装并编译通过）+ 官方文档 `developer.taptap.cn/minigameapidoc`（2026-12-25 复核）
 > 上游：[minigame_plan.md](./minigame_plan.md) §1.4 / §4.3（14 小节）/ 附录 B.2；[minigame_technical_design.md](./minigame_technical_design.md) §4.4 / §12.4 / §15.4
 > 台账：[minigame_progress.md](./minigame_progress.md)
@@ -10,7 +10,7 @@
 
 ## 0. 现在到哪一步了
 
-**一句话**（2026-12-25 更新）：TapTap「方案文档 + Package 集合 + 插件安装编译 + 平台层（T1）+ 构建器 / 产物校验（T2）」全部落地，并且**批处理实跑产出了真实产物**——`game.zip` 18.42MB、`game_wasm_split.zip` 21.31MB（占位 AppID `taptap_minigame_test`，见 [taptap_export_report.md](./taptap_export_report.md)）；P0 的 20+ undefined symbol 被插件自带的 `-s ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过链接（**运行时地雷仍在**）。当前产物校验剩 1 个硬门槛：`wasm.br` 10.36MB > 10MB 必须走平台 Wasm 分包。决策点 D1/D3 已落；D2/D4 待定。真机、上传、提审未做（等 AppID + 登录授权 + 云存档/排行榜/成就接入选择）。
+**一句话**（2026-12-25 下午更新）：TapTap「方案文档 + Package 集合 + 插件安装编译 + 平台层（T1）+ 构建器 / 产物校验（T2）」全部落地，**批处理实跑产出真实产物并完成优化轮 1 减包**——`game.zip` 16.14MB、`game_wasm_split.zip` 19.02MB、`wasm.br` 8.05MB（占位 AppID `taptap_minigame_test`，见 [taptap_export_report.md](./taptap_export_report.md) §6）；**原唯一硬门槛 `wasm.br` 10.36MB > 10MB 已靠关 `profilingFuncs` 消除，校验 Errors:0**，平台 Wasm 分包降级为可选优化（>6MB 建议线）。P0 的 20+ undefined symbol 被插件自带的 `-s ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过链接（**运行时地雷仍在**）。决策点 D1–D4 全部落地。真机、上传、提审未做（等 AppID + 登录授权 + 云存档/排行榜/成就接入选择）。
 
 ### 0.1 已完成
 
@@ -29,7 +29,7 @@
 | `TapTapBuildInfo`（T2.1） | ✅ | `Assets/Editor/PlatformBuild/TapTapBuildInfo.cs`：`ScriptableObject`（`Create > MiniGame > TapTap Build Info`），字段与插件 `TJProjectConf`/`CompileOptions` 对齐（appId/appVersion/buildDescription/orientation/assetLoadType/cdn/compressDataPackage/memorySize/dst/developBuild/scriptDebugging），`Validate()` 含插件硬限制（memorySize < 1024、CDN 模式必填 cdn） |
 | `TapTapMiniGameBuilder`（T2.2） | ✅ | `Assets/Editor/PlatformBuild/TapTapMiniGameBuilder.cs`：菜单 `Build/TapTap/1.校验`·`2.构建并导出`·`3.校验产物...`；静态入口 `Validate()/ApplyBuildInfo()/BuildAll()/ValidateArtifact()`；**插件类型全部走反射**（`AppDomain` 找 `TapTapMiniGame.TapTapUtil/TapTapBuildWindowHelper/TapTapConvertCore`、`minihost.editor.UnityUtil`）→ 非 taptap 集合也能编译；自己校验 Profile（插件 `ValidateRequiredFields` 读 GUI 表单数据，无头下为空，故传 `validateFields=false`）；`BuildAll` 支持 `-tapTapDst/-tapTapAppId/-tapTapCdn` 内存覆盖（不落盘）；失败时 `EditorApplication.Exit(1)` |
 | 产物校验（T2.3） | ✅ | `Assets/Editor/PlatformBuild/TapTapArtifactValidator.cs`：定位 `converted/game|根|≤3 层子目录` 的 zip；zip 根三件套 `game.js/game.json/project.config.json` + 符号文件归属（`game.zip` 剔除、split 全量）；`deviceOrientation ∈ {portrait,landscape}` 且与 Profile 一致；`showStatusBar`/`networkTimeout` 缺失只记 NOTE、写了才校验；`wasm.br` > 6MB WARN / > 10MB ERROR；`game.zip` > 60MB ERROR / > 20MB WARN；文本扫描（localhost/ws:///http:///wx.）统一 WARN；`isWasmSplitSupport` 从 split zip 内 game.json 读真实值 |
-| 导出实跑（T3.1 预演） | 🟡 | 第 1 次卡 XLuaGen 过期（需 WebGL 目标下重生成 `CSObjectWrapEditor.Generator.GenAll`）；第 2/3 次 `Build Finished, Result: Success`，产出 `../TapTapBuild/{game.zip 18.42MB, game_wasm_split.zip 21.31MB}`；`isWasmSplitSupport=true`；校验 `Errors:1（wasm.br 10.36MB>10MB 需分包）/Warnings:4（全是引擎/兼容层自带文本）`。详见 [taptap_export_report.md](./taptap_export_report.md) |
+| 导出实跑（T3.1 预演 + opt1 减包） | 🟢 | 第 1 次卡 XLuaGen 过期（需 WebGL 目标下重生成 `CSObjectWrapEditor.Generator.GenAll`）；第 2/3 次 `Build Finished, Result: Success`；**opt1（2026-12-25 下午关 `profilingFuncs`）产出 `../TapTapBuild/{game.zip 16.14MB, game_wasm_split.zip 19.02MB}`，`wasm.br` 8.05MB，校验 `Errors:0 / Warnings:5`（8.05MB>6MB 仅建议分包；其余全是引擎/兼容层自带文本）**。详见 [taptap_export_report.md](./taptap_export_report.md) §6 |
 | D2-b 专属能力命令串（2026-12-25 下午） | ✅ | `PlatformTapTap` 落 `TAPTAP_*` 命令串（契约见 §2.1）：异步 `TAPTAP_CheckSession / TAPTAP_GetPrivacySetting / TAPTAP_RequirePrivacyAuthorize` → `onTapTap*` 事件 + 结果缓存；同步 `TAPTAP_SDK_AVAILABLE / TAPTAP_SESSION_VALID / TAPTAP_PRIVACY_NEED_AUTH / TAPTAP_SYSINFO[:key] / TAPTAP_DEVICEINFO / TAPTAP_ACCOUNTINFO / TAPTAP_LAUNCHOPTIONS`；`GetPermissionByType` 接隐私缓存；`SDKManager.HandleEvent` 加三个 `onTapTap*` 占位 case（不新增 EventId——`EventComponent.Fire` 无订阅者会抛异常） |
 | D4-a 架构形态（2026-12-25 下午） | ✅ | 维持 `PlatformTapTap : IPlatformNative` 直接实现（与 4399 一致），不引入 `PlatformServices/AuthService` 统一层；统一层四端一起做时再复核收编（T5） |
 
@@ -38,7 +38,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 正式 AppID 构建 | ❌ | 实跑用的是占位 `taptap_minigame_test`；`MiniGameConfig.asset` 里 Appid 已清空，等运营/发行给正式小游戏 AppID 后填上重跑 `BuildAll` |
-| `wasm.br` 10.36MB 超 10MB | ⛔ | 官方红线：必须开 Wasm 分包（平台侧扫码采集流程，Android/iOS 各 ≥ 2 台）；或后续减包（插件默认 `ProfilingFuncs=1` 带 `--profiling-funcs`） |
+| `wasm.br` 10.36MB 超 10MB | ✅ 已消除 | opt1 关 `profilingFuncs` 重构建 → 8.05MB（−22.3%），Errors:0；symbols 不受影响（`debugSymbolMode=External` 无条件生成），平台分包能力保留；>6MB 建议线仍在，分包降级为可选优化（§2.2/§2.3） |
 | 缺失符号运行时验证（R1） | ⛔ | 链接被 `ERROR_ON_UNDEFINED_SYMBOLS=0` 放行，但 `luaopen_pb/pbnode/rapidjson/lpeg/mpack/split/native`、`ZLibCompress*`、`xluaL_loadfile`、`Tap_ContactBattleCallback`/`Tap_ContactCloudSaveCallback` 等一被调用就会崩；需在模拟器/真机验启动链 |
 | T2.5 上传与自测入口（CLI） | 🟡 | `Tools/taptap_upload.sh` 已落（预检 + `--dry-run` 实跑通过：CLI 侧 archive_preflight 69 条目、entrypoint=game.json、0 violations/0 warnings）；`taptap-cli` 已装但**未登录**（`hasAccessToken=false`），真实上传等用户设备码授权 + 正式 AppID |
 | 真机 / 模拟器 / 调试 | ❌ | 产物有了，一条都没在 TapTap 客户端/Dev Tools 里跑过（T3.2–T3.4） |
@@ -123,6 +123,68 @@
 
 **边界**：插件 C# 封装没有 `GetFileSystemManager` / `env.USER_DATA_PATH`（只在 WX 兼容层有，业务不碰），文件系统能力本期不暴露，需要时另评估；一次性登录 `code` 仍只存 `_lastCode` 私有字段，不经命令串外泄。
 
+### 2.2 分包策略（2026-12-25 分析；下午全文吸收官方 Wasm 分包页 + opt1 减包落地）
+
+**现状体积**（opt1 后：zip 压缩 16.14MB；基线 T3.1 预演为未压缩 30.1MB / zip 18.42MB）：
+
+| 构成 | 体积 | 红线 |
+|---|---|---|
+| `data-package/*.webgl.data.unityweb.bin.txt`（首包资源） | 16.9MB | 整包 ≤60MB / 首包压缩 <60MB（优秀线 20MB）→ 当前 16.14MB，已低于优秀线 |
+| `wasmcode/*.wasm.br`（代码，原始 wasm 46.5MB） | **8.05MB**（opt1 后；基线 10.36MB） | >10MB 必须分包 → **已突破**；>6MB 建议 → 仍在（可选优化） |
+| 框架/SDK/背景图等 | ~2.3MB | — |
+
+**路线 A · 先减包（无需 AppID，优先试）**：`MiniGameConfig.asset` 原 `profilingFuncs: 1`（插件据此加 `--profiling-funcs`，保留函数名段、增大 wasm）→ **2026-12-25 下午已改 0 并重构建**（结果见 [taptap_export_report.md](./taptap_export_report.md) §6）。安全性已核实：symbols 文件由 `debugSymbolMode=External` 无条件生成，与 `--profiling-funcs` 无关，减包不破坏平台分包能力（§2.3）。`Il2CppOptimizeSize` 已 =1（无余地）；`fbslim: 0` 可试开（面板「首包瘦身」类选项，语义以面板为准）；再不够查 `managedStrippingLevel`（提高裁剪等级需 link.xml 保 XLua 反射，风险高放最后）。代价：关 profiling-funcs 后崩溃堆栈/性能分析少函数名（调试包可再开）。
+
+**路线 B · 平台侧 Wasm 分包（opt1 已解除强制项；现为 >6MB 建议线 / 启动 / 内存的可选优化）**：
+- **官方背景与机制**（2026-12-25 下午官方页全文吸收）：典型小游戏 wasm ≈30MB、Brotli 后 br ≈6MB；本工程 opt1 后 46.5MB / 8.05MB，代码量偏重（XLua C 运行时 + 完整 C# 框架），仍在「建议分包」区间。机制：把 wasm 拆成**主包（启动加载）+ 子包（延迟异步加载）**，先加载较小首包进主场景，再异步加载其余。收益三条：① 首包变小 → 下载/编译更快 → 启动优化；② iOS 内存下降、支持更多低端机（官方例：30MB 代码约省 150MB）；③ 编译时间减少 → **降低游戏前期发烫**。
+- **前提 0（隐藏依赖）**：采集要真机把游戏玩起来——R1 缺失符号（`luaopen_pb/lpeg/mpack` 等）会让 Lua 启动崩，**必须先解 P0/R1**，否则采集无从谈起。
+- **前提 1**：正式 AppID + 建游 + CLI 登录；在「小游戏包上传平台」上传 **`game_wasm_split.zip`**（含 `webgl.wasm.symbols.unityweb`，服务端对 Wasm 做函数预处理；普通自测上传才用 `game.zip`，`taptap_upload.sh --zip game_wasm_split.zip`）。
+- 流程：后台【开启分包】（只是采集准备，不是真分包）→ 扫采集码（**Android/iOS 各 ≥2 台**，尽量覆盖全场景、**必须覆盖新手教学 + 首关**——否则玩家启动过程就触发子包函数加载，产生负向效果）→ 关注【首包函数】**每轮采集新增 <10**（数字 1 分钟刷新，期间别离开分包界面）→【生成分包】等 3~5 分钟至【已分包】→**【提交】才真正生效**；可【编辑】再采集、【自测】扫开发版二维码验证，多次重复，观察【新增分包函数】**>100 就再【生成分包】**直到不涨。
+- 提审验收：**【首包函数】≥【包含的总函数】30%、【新增分包函数】≤10**，否则继续采集/扫码自测并生成新分包；用**未参与采集的设备（iOS 和 Android 都需要）**自测，流畅无明显卡顿。
+- 增量分包：适用于**无较大代码修改（大范围重构、更换引擎不适用）**；【开启分包】→【引用历史分包】选已分包历史版本→【确认使用】→**此时【首包函数】不会立即更新、仍显示 0，不必等，直接【生成分包】**→ 忽略提示点【继续分包】→【分包中】等完成 →**【提交】才正式完成**；提审前仍需自测验证新增内容，关注【新增分包函数】按需再生成。
+- 上线后监控：**【新增分包函数】>100 要及时重新【生成分包】**，避免影响线上用户体验。
+- **当前定位（opt1 后）**：8.05MB 落在 6~10MB 建议区间，分包不再是上线强制项；做不做取决于启动时长 / iOS 低端机覆盖要求。成本 = QA 采集窗口 + R1 前置；收益侧本工程代码量大于官方示例，iOS 内存/发烫收益预期更明显；且 Lua 热更不改 wasm（§2.3），增量分包维护成本低于一般 Unity 项目。
+
+**路线 C · 资源侧（与 A/B 并行，不冲突）**：`assetLoadType` 0=CDN / 1=包内（当前 1）→ 改 0 把 16.9MB 首包资源移出包（**需要 CDN 地址**，到位再动）；`compressDataPackage=1` 首包资源 Brotli 压缩（启动约 +200ms，官方建议配合分包加载用）；`texturesPath/needCacheTextures` 纹理缓存、`StreamCDN` 流式资源后续按需。
+
+**执行顺序**：A（2026-12-25 下午已执行，wasm.br 8.05MB 已过强制线，见 [taptap_export_report.md](./taptap_export_report.md) §6）→ B 为可选优化，等 AppID + R1 到位后评估（做则按 §2.3 采集覆盖清单走）→ CDN 到位后做 C。
+
+### 2.3 分包机制深读与代码组织（2026-12-25，依据「学所以然」《Unity转换微信小游戏优化(7)——小游戏分包逻辑》+ 本插件源码核对）
+
+> 原文：https://mp.weixin.qq.com/s/OSwJRoAnCDoJLdKyyRT2bA（2024-05-15）。讲的是微信分包插件，但函数级拆分 / 扫码采集 / 增量继承的机制与 TapTap 平台侧分包同构，以下逐条对照本工程核实。
+
+**机制对照（文章说法 → 本工程事实）**：
+
+| 文章要点 | 本工程核实 / 落地 |
+|---|---|
+| 拆分按函数粒度，与 Symbols 文件对应 | ✅ 且** symbols 与 `--profiling-funcs` 无关**：插件 `TJExtDef.cs:191` 无条件设 `PlayerSettings.WebGL.debugSymbolMode = External` 生成 `webgl.wasm.symbols.unityweb`；`profilingFuncs` 只控制 wasm 内函数名段（`TJExtDef.cs:336-338`）。**这是路线 A 减包不破坏路线 B 分包能力的安全依据** |
+| wasm 哈希变化 → 新版本；不变 → 沿用旧版本分包数据 | ✅ 产物文件名即哈希：`wasmcode/<md5后16位>.webgl.wasm.code.unityweb.wasm.br`。基线 wasm md5 `2ad27a29bc3d558c881aaee8f86d8033` → 前缀 `bc3d558c881aaee8`。**每次构建把 wasm md5 记进导出报告，作为【引用历史分包】的版本台账** |
+| 上传时填「版本描述」，后续继承分包靠它查找 | ✅ `MiniGameConfig.asset` 有 `buildDescription` 字段，已定命名约定：`<分支阶段>-<优化轮次>-<日期>`（当前 `step0-opt1-profiling-off-20261225`） |
+| 真机采集**不要求**连开发者工具，任何扫当前版本二维码运行的真机都算 | ✅ TapTap 对应「自测用户」扫码：QA 只需被加进自测用户名单，扫码玩即可，无需接调试器。**采集人力可以放宽到整个 QA 组** |
+| 从零采集的首轮真机运行可能卡顿，属正常 | ✅ 未收集函数按需从服务器以 JS 片段加载，首轮卡顿是机制使然；写进 QA 预期，别当 bug 报 |
+| 迭代采集：发布分包 → 真机跑 → 新增函数累积 → 重新生成 → 直到新增不涨 | ✅ 与 TapTap【生成分包】→【新增分包函数】>100 再生成的口径一致（§2.2 路线 B）；微信「收集到一定比例即可发布」对应 TapTap 提审线「首包函数 ≥30%」 |
+| 增量分包：按版本描述继承，工具自动对比 symbols 确定继承函数 | ✅ TapTap【引用历史分包】同构；**本工程 Lua 热更不改 wasm（见下），继承收益比一般 Unity 项目更大** |
+| Profile / Release 两档：Profile 多调试数据可继续迭代，Release 终发 | TapTap 对应自测包 / 正式包；采集行为一致，正式提审前用未参与采集的设备验流畅度 |
+| 分包收益根源：未收集函数不进首包实例化 → 初始化内存大降（iOS 强杀问题） | ✅ 与官方「30MB 代码约省 150MB iOS 内存」一致。**注意两平台机制差异**：微信把未收集函数编译成 JS 片段存服务器按需加载；TapTap 是拆主/子两个 wasm 包、子包异步加载（官方页口径）——都降低首包实例化内存。本工程 `MemorySize=496MB` 已贴近插件 500MB 告警线，iOS 启动失败时优先怀疑内存，分包是解法之一 |
+
+**代码组织三原则 · 本工程审计结论**：
+
+1. **函数复用 / 统一上报**（文章：同类功能写成带参数的单一函数，别一功能一函数）→ ✅ 已符合：C# 侧 `AnalyticsEvent` 集中定义事件名常量，统一走 `SDKManager.LogEvent` 入口（Firebase/AppsFlyer 语义层）。**后续新增 C# 打点/上报沿用此结构，禁止一事件一函数**。
+2. **数据驱动优于多态**（文章：玩法多样性用参数/数据控制，别一类一 class）→ ✅ **本工程天然符合，且比文章场景更优**：业务逻辑在 Lua（261 个文件），**Lua 函数不是 wasm 函数**——wasm 函数集 = IL2CPP 编译的 C# + XLua C 运行时 + 引擎。Lua 的 `BaseClass` 继承、一 UI 一类都不增加 wasm 函数数；玩法走配置表（`GetTableData`）数据驱动。
+3. **核心逻辑集中 + 采集覆盖**（文章：核心函数放同一命名空间，测试尽量覆盖核心逻辑）→ 本工程 wasm 函数大头是 **XLuaGen 350 个 Wrap**（每个暴露给 Lua 的 C# API 都是 wasm 函数）+ C# 框架（`UnityGameFramework.*` / `GameEntry`）。它们跨 Lua 内容更新**稳定不变** → **Lua 热更不改 wasm 哈希 → 分包数据可全量继承**，这是本工程对增量分包最大的架构红利。新增 C# API（新 Wrap）时才需要针对性补采集。
+
+**采集覆盖清单（T3.4 采集时 QA 按单走，确保核心 wasm 函数进首包）**：
+
+| 段 | 必覆盖路径 | 对应 wasm 函数群 |
+|---|---|---|
+| 启动链 | 冷启动 → `GameEntry`/`ApplicationLaunch` → XLua 初始化 → `GameMain.lua` → `Global.lua` 全量加载 → Loading | 框架初始化、XLua C 运行时、Wrap 注册 |
+| 登录 | TapTap 登录 → 服务端校验 → 进主城（含断线重连一次） | SDKManager/PlatformTapTap、SFS 网络、pb 协议（**R1 修复后**） |
+| 核心玩法 | 新手教学全程 + 首关/首场战斗 + 主城高频操作（建筑/升级/收菜类） | 高频 Wrap（UI/配置表/资源/音频） |
+| 通用系统 | 开闭 3~5 个典型 UI、切场景、音频开关、设置、一次打点上报 | UI 框架 Wrap、SceneManager、AnalyticsEvent |
+| 边界 | 后台切回（OnShow/OnHide）、弱网一次、低内存机型各 1 台 | 生命周期回调、网络超时路径 |
+
+> 采集设备：Android/iOS 各 ≥2 台（官方硬要求），其中至少 1 台低端机；首轮卡顿属正常（见上表）。每轮采集后盯【首包函数】新增 <10 再生成。
+
 ---
 
 ## 3. 任务分解
@@ -156,14 +218,14 @@
 
 ### T3 · 真机与产物（🟡 T3.1 预演已产出 zip；T3.2–T3.4 待正式 AppID + 登录授权）
 
-> **2026-12-25 实跑结论**：T3.1 ✅（占位 AppID 出包，`isWasmSplitSupport=true`，产物校验只剩 `wasm.br 10.36MB > 10MB` 需平台分包）；T3.2 ✅ 不需要真机就能做的前一半（CLI 已装、未登录）；T3.3/T3.4 ❌。**新增前置**：真机前必须先验证 R1（缺失符号运行时是否阻断启动链）。
+> **2026-12-25 实跑结论**：T3.1 ✅（占位 AppID 出包，`isWasmSplitSupport=true`；**opt1 减包后校验 Errors:0，`wasm.br` 8.05MB 已过 10MB 红线**）；T3.2 ✅ 不需要真机就能做的前一半（CLI 已装、未登录）；T3.3/T3.4 ❌。**新增前置**：真机前必须先验证 R1（缺失符号运行时是否阻断启动链）。
 
 | ID | 任务 | 验收 | 依赖 |
 |---|---|---|---|
 | T3.1 | 切 `taptap` 集合 → `Build/TapTap/2`（或先 `Build WebGL`）→ 出 `game.zip` / `game_wasm_split.zip` | 两个 zip 存在且过 T2.3 校验 | P0（XLua 自定义 C 扩展源码） |
 | T3.2 | `Build/TapTap/4`（`taptap-cli package upload` + `package status`）上传并用 TapTap 客户端扫码跑起主界面（Android ≥ 2.83.0 / iOS ≥ 4.55.0；测试账号在「商店→小游戏管理→包体管理→设置自测用户」加）；PC 端用 TapTap PC 客户端打开开发版 | 首屏 10s 内（按机型）；日志无 `wx is not defined` 之类错误；三端（Android/iOS/PC）各起一次 | T3.1 + T2.5 |
 | T3.3 | 真机（TapTap 客户端 Android / iOS，可选 PC）：`Tap.Login` 拿到 code、`Tap.CheckSession` 通过、`SignOut` 后重登正常；验证 `TapExtManagerHandler` 自建 GameObject 回调链路（R3）；调试用 VS Code 插件 `TapTap MiniGame Debugger`（同局域网 + 包根目录）或 Android Chrome `chrome://inspect`（`adb forward tcp:9229 tcp:9229`）/ iOS Safari 检查器 + vConsole；顺带核对失败回调的 `errno`（官方口径 `errno + errMsg`） | §4.3.14 登录/会话相关项全过；`TAPTAP_LOGIN_CANCEL` 判定按真机 errno 修正 | T3.2 |
-| T3.4 | 包体与分包：整包 ≤ 60MB、首包压缩 < 60MB；`*.wasm.br` > 6MB 建议 / > 10MB 必须开 Wasm 分包——**开启分包是平台侧流程**：上传 `game_wasm_split.zip` 后在平台「开启分包 → 扫码采集函数（Android/iOS 各 ≥ 2 台，覆盖新手与首关）→ 生成分包 → 提交」，验收看首包函数 ≥ 总函数 30%、新增分包函数 ≤ 10；属 QA/运营流程，排采集窗口 | 记录实际体积与分包采集结果；超限进风险表 | T3.1 |
+| T3.4 | 包体与分包（策略详见 §2.2，机制与采集清单见 §2.3）：整包 ≤ 60MB、首包压缩 < 60MB；`*.wasm.br` > 6MB 建议 / > 10MB 必须开 Wasm 分包。**路线 A 减包已执行**（2026-12-25 下午关 `profilingFuncs` 重构建，结果见导出报告 §6）；仍超限再走平台侧流程：上传 `game_wasm_split.zip` →「开启分包 → 扫码采集（Android/iOS 各 ≥ 2 台，**按 §2.3 采集覆盖清单走**，每轮首包函数新增 <10）→ 生成分包（3~5 分钟）→ 提交」，验收首包函数 ≥ 总函数 30%、新增分包函数 ≤ 10；**采集前提是真机能玩（R1 先解）**；QA 扫码即可采集（无需接调试器），首轮卡顿属正常；属 QA/运营流程，排采集窗口 | 记录实际体积与分包采集结果；超限进风险表 | T3.1 |
 
 ### T4 · 网络 / 资源 / 上传（延后，不排期）
 
@@ -188,10 +250,10 @@ T1.1 PlatformTapTap.cs                                          ✅ 2026-12-25�
   → T2.2 TapTapMiniGameBuilder（校验 + 构建 + CLI，反射调插件）    ✅ 2026-12-25
   → T2.3 产物校验（TapTapArtifactValidator）                       ✅ 2026-12-25
   → T2.4 入库策略                                                 ✅ 2026-12-25（MiniGameConfig.asset 入库、TJ-WASM-SDK-V2/ 忽略）
-  → T3.1 预演出包（重生成 XLuaGen → BuildAll）                    ✅ 2026-12-25（game.zip 18.42MB / split 21.31MB）
+  → T3.1 预演出包（重生成 XLuaGen → BuildAll）                    ✅ 2026-12-25（opt1 后 game.zip 16.14MB / split 19.02MB / wasm.br 8.05MB，Errors:0）
   → T2.5 上传与自测入口（Tools/taptap_upload.sh）                  🟡 2026-12-25（脚本+dry-run 通过，等登录授权实传）
   → 正式 AppID → 重新 BuildAll → 上传自测码 → 模拟器/真机跑主界面  ⬜
-  → R1 缺失符号运行时验证 / wasm.br 分包（>10MB 红线）             ⛔
+  → R1 缺失符号运行时验证                                          ⛔（wasm.br 10MB 红线已由 opt1 消除；平台分包为可选优化）
   → D2 / D4 决策复核                                               ✅ 2026-12-25（D2-b 命令串落地 + D4-a 维持直接实现，见 §2.1）
 ```
 
@@ -225,11 +287,11 @@ T1 + T2 + T3.1 预演 + D2/D4 已完成；剩 T2.5 实传（等登录授权）�
 | P1 | 2022.3.62f3c1 上 `TapTapMiniGameSettings/TapProjectConf` 不参与编译（`#if TUANJIE_1_5_OR_NEWER`） | 走旧 `MiniGameConfig.asset`；不要照 Unity 6 文档写 BuildProfile 代码 |
 | P1 | 无头调 `TapTapConvertCore.DoExport` 可能在末尾 `GUIUtility.ExitGUI()` 抛异常 | T2.2 里 try/catch 识别 `ExitGUIException` 视为成功，再以产物是否存在为准 |
 | P1 | `Tap.Login` 的 `code` 5 分钟、一次性；而 `SDKManager.HandleEvent` 会把回调 JSON 整体打日志 | D1 定字段口径；日志脱敏（不要把 code 直接塞进会打日志的字段而不处理） |
-| P1 | 包体：首包 < 60MB、`wasm.br` > 6MB 建议分包 / > 10MB 必须分包（需 IL2CPP + 双端各 2 台采集） | T3.4 记录实际体积；排期留采集窗口。**实测 `wasm.br`=10.36MB 超 10MB 红线**，需平台侧 Wasm 分包（扫码采集）或减包（插件默认 `ProfilingFuncs=1` → `--profiling-funcs`） |
+| P1 | 包体：首包 < 60MB、`wasm.br` > 6MB 建议分包 / > 10MB 必须分包（需 IL2CPP + 双端各 2 台采集） | ✅ **opt1 已解除强制项**：关 `profilingFuncs` 后 `wasm.br` 10.36→8.05MB（Errors:0）；>6MB 建议线仍在，平台分包为可选优化（启动/iOS 内存），采集流程与覆盖清单见 §2.2/§2.3 |
 | P1 | **XLuaGen 必须按 WebGL 目标重生成**（实跑新发现）：`Assets/Main/Scripts/XLuaGen/` 不入库，本机旧文件（2026-12-23 16:26 生成）包了 Editor-only API，玩家编译 CS1061 一片 | 每次干净构建/换机先跑 `-executeMethod CSObjectWrapEditor.Generator.GenAll`（激活目标必须 WebGL）；本次已重生成，备份在 `.workbuddy/backups/xlua_gen_20261225_before_webgl_regen` |
 | P1 | 插件导出会改写 `ProjectSettings.asset`（`webGLDataCaching/webGLDebugSymbols/webGLEmscriptenArgs/webGLTemplate/webGLCompressionFormat` + 宏回写 `MOREMOUNTAINS_NICEVIBRATIONS`）并在 `Assets/` 自建 `TJ-WASM-SDK-V2/`、刷新 TMP 字体/Sirenix meta | 构建后 `git checkout` 还原副作用（本次已还原）；`TJ-WASM-SDK-V2/` 已进 `.gitignore`；提交前查 `git status` |
 | P1 | `game.json` 的 `productName=MyUnity` / `companyName=DefaultCompany` / `productVersion=0.1` 来自 PlayerSettings | 正式包前改 `PlayerSettings.productName/companyName/bundleVersion`，否则商店/运行时显示 MyUnity |
-| P1 | `game_wasm_split.zip` 21.31MB > 发布手册 mini_app 上传上限 20MB（`game.zip` 18.42MB 在上限内） | 上传前用 CLI 预检确认限制；超限先减包 |
+| P1 | ~~`game_wasm_split.zip` 21.31MB > 发布手册 mini_app 上传上限 20MB~~ | ✅ opt1 后 split 19.02MB、game.zip 16.14MB，双双在上限内；上传前仍用 CLI 预检确认 |
 | P2 | TapTap 附带 `WeChatWASM.WX` 兼容层，容易被误用 | 规则里明确业务/平台层只用 `TapTapMiniGame.Tap.*` |
 
 ---
