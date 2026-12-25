@@ -17,7 +17,7 @@ unity-framework/
 │   ├── Main/                   # 游戏核心资源和代码
 │   │   ├── Scripts/            # C# 代码（Git 子模块: barrelscript.git）
 │   │   ├── LuaScripts/         # Lua 热更新脚本
-│   │   ├── DataTable/          # 数据表和本地化（Git 子模块: barreldata.git）
+│   │   ├── DataTable/          # 数据表
 │   │   ├── Prefabs/            # 预制体（UI、角色、建筑、怪物、特效等）
 │   │   ├── Scenes/             # 场景分区数据
 │   │   ├── Animation/          # 动画资源
@@ -35,7 +35,7 @@ unity-framework/
 ├── ProjectSettings/            # Unity 项目设置
 ├── Packages/                   # Unity Package Manager 配置
 ├── MapEditor/                  # 独立的 Unity 子项目 — 地图编辑器
-├── Tools/                      # 构建/辅助工具（Python27、LuaC、Xlsx2json、gradle、jenkins）
+├── Tools/                      # 构建/辅助工具（Python27、LuaC、xlsx2json、gradle、jenkins）
 ├── Docs/                       # 项目文档
 ├── proj_android/               # Android 导出工程（Gradle 构建）
 ├── proj_xcode/                 # iOS Xcode 导出工程
@@ -99,7 +99,7 @@ GameEntry.BuildAnimatorManager // 建筑动画
 | `DataCenter/` | 数据管理中枢 + 各业务 Manager |
 | `Net/` | 网络协议：消息定义、路由、消息类 |
 | `UI/` | UI 窗口（MVC） |
-| `Game/` | 玩法逻辑体系（当前只有 `STG/`：关卡配置、战斗 FSM、波次、门/机关、背景渲染），不依赖 `UI/`，由 `UI/` 反向消费 |
+| `Game/` | 玩法逻辑体系（关卡、战斗状态机、波次、机关、渲染等），不依赖 `UI/`，由 `UI/` 反向消费 |
 | `Loading/` | 启动加载流程、热更版本检测 |
 
 **OOP 系统**: 所有类用 `BaseClass(name, super)`；类名=文件名=变量名三者一致；生命周期 `__init`（初始化字段）/ `__delete`（字段置 nil，一一对应）；单例继承 `Singleton` 用 `GetInstance()`；只读常量用 `ConstClass` 包装
@@ -283,7 +283,6 @@ ai, androidjni, animation, assetbundle, audio, cloth, director, imageconversion,
 
 支持 **16 种语言**（`Assets/Main/DataTable/Localization/`）：
 Arabic、ChineseSimplified、ChineseTraditional、English、French、German、Italian、Japanese、Korean、PortuguesePortugal、Russian、Spanish、Thai、Turkish、Vietnamese
-[CLAUDE.md](CLAUDE.md)
 **注意**: 阿拉伯语需要 RTL 布局适配（`Assets/Main/Scripts/UI/Arabic/`）
 
 ---
@@ -304,12 +303,9 @@ Arabic、ChineseSimplified、ChineseTraditional、English、French、German、It
 [submodule "Assets/Main/Scripts"]
     path = Assets/Main/Scripts
     url = http://10.7.88.20/cc/barrelscript.git
-[submodule "Assets/Main/DataTable"]
-    path = Assets/Main/DataTable
-    url = http://10.7.88.20/cc/barreldata.git
 ```
 
-**注意**: Scripts 和 DataTable 是独立的 Git 子模块，修改时需要注意提交到对应的子模块仓库。
+**注意**: Scripts 是独立 Git 子模块，修改时需要注意提交到对应的子模块仓库。
 
 ---
 
@@ -335,3 +331,4 @@ Arabic、ChineseSimplified、ChineseTraditional、English、French、German、It
 - **UI 代码编写规范**: `Assets/.claude/ui-coding-conventions.md`
 - **UI 组件参考手册**: `Assets/.claude/ui-components-reference.md`
 - **DataCenter 编写规范**: `Assets/.claude/datacenter-conventions.md`
+- **数据表通用规范**: Assets/.claude/datatable-pipeline.md

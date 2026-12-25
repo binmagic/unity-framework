@@ -1,0 +1,8 @@
+# nodejs
+package-lock.json
+json/
+node_modules/
+lua/
+configs/
+.claude/
+restore/

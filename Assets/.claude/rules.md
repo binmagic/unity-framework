@@ -5,7 +5,7 @@
 ### 1. 文件组织
 - **C# 代码**: 位于 `Assets/Main/Scripts/`（Git 子模块）
 - **Lua 代码**: 位于 `Assets/Main/LuaScripts/`
-- **数据表**: 位于 `Assets/Main/DataTable/`（Git 子模块）
+- **数据表**: 位于 `Assets/Main/DataTable/`
 - **编辑器扩展**: 位于 `Assets/Editor/`
 - **第三方库**: 位于 `Assets/Main/Scripts/3rdParty/`
 
@@ -339,12 +339,13 @@ Logger.LogError("message")
 
 ## 注意事项
 
-1. **Git 子模块**: Scripts 和 DataTable 是独立的 Git 子模块，修改时需要提交到对应的子模块仓库
+1. **Git 子模块**: Scripts 是独立 Git 子模块，修改时需要提交到对应的子模块仓库
 2. **启动场景**: `Assets/Launch.unity` 是唯一的启动场景
 3. **本地化**: 支持 16 种语言，阿拉伯语需要 RTL 适配
 4. **横屏模式**: 游戏主要以横屏模式运行
 5. **Linear 色彩空间**: 项目使用 Linear 色彩空间
 6. **URP 管线**: 使用 Universal Render Pipeline，不要使用 Built-in 管线的 API
+7. **数据表通用规范**: 新增、读取、修改、改名、删除或导出数据表前，必须遵守 Assets/.claude/datatable-pipeline.md
 
 ---
 
