@@ -272,11 +272,21 @@ function EventManager:DispatchCSEvent(eventId, userData)
 
 ## 数据表参考
 
-### 数据表位置
+### 源表与导出
 
-**路径**: `Assets/Main/DataTable/`
+- **源表路径**: `Assets/Resources/DataTables/`
+- **导出工具**: `Tools/xlsx2json/`
+- **工具说明**: [xlsx2json README](../../Tools/xlsx2json/README.md)
+- **通用规范**: [数据表通用规范](datatable-pipeline.md)
 
-数据表使用 Excel 格式，通过 `Xlsx2json` 工具转换为 JSON 格式。
+Excel（`.xlsx`）是人工维护的唯一数据源；`xlsx2json` 根据固定工作表版式生成离线 JSON 中间产物和运行时 Lua 数据表。
+
+### 运行时读取
+
+- **Lua 数据表**: `Assets/Main/DataTable/Lua/LuaDatatable/`
+- **读取入口**: `Assets/Main/LuaScripts/Common/LocalController.lua`
+
+游戏逻辑通过 `LocalController` 读取 Lua 数据表；不要把离线 JSON 当作运行时读取入口，也不要在缺少导出产物时猜测表结构。
 
 ### 本地化文件
 
@@ -311,7 +321,7 @@ function EventManager:DispatchCSEvent(eventId, userData)
 |---|---|
 | `Python27/` | Python 2.7 运行环境 |
 | `LuaC/` | Lua 编译器 |
-| `Xlsx2json/` | Excel 转 JSON 工具 |
+| xlsx2json/ | Excel 转 JSON/Lua 工具，详见 [工具说明](../../Tools/xlsx2json/README.md) |
 | `gradle/` | Gradle 构建工具（多版本） |
 | `jenkins/` | Jenkins CI/CD 配置 |
 
@@ -398,7 +408,7 @@ function EventManager:DispatchCSEvent(eventId, userData)
 | `动更发布流程/` | 热更新发布流程 |
 | `美术规范文档/` | 美术资源规范 |
 | `Shader使用说明/` | Shader 使用说明 |
-| `Xlsx转Json文档/` | 数据表转换文档 |
+| [数据表通用规范](datatable-pipeline.md) | 数据表创建、导出与读取规范 |
 | `客户端指南.docx` | 客户端开发指南 |
 | `客户端打包文档.docx` | 打包流程文档 |
 
