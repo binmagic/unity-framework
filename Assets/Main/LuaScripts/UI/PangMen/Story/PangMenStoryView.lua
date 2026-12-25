@@ -8,8 +8,25 @@
 local PangMenGame = require "Game.PangMen.Services.PangMenGame"
 local PangMenStoryModel = require "UI.PangMen.Story.PangMenStoryModel"
 
+local ROW_COUNT = 12
+local PER_LINE = 22
+local LINE_HEIGHT = 48
+local ROW_GAP = 15.6
+local OLD_ALPHA = 0.42
+
+local function textLen(s)
+    if not s or s == '' then return 0 end
+    local _, cnt = s:gsub('[^\128-\193]', '')
+    return cnt
+end
+
 local PangMenStoryView = BaseClass("PangMenStoryView", UIBaseView)
 local base = UIBaseView
+
+local CARD_BG = CS.UnityEngine.Color(18 / 255, 21 / 255, 24 / 255, 0.9)
+local CARD_BG_PICKED = CS.UnityEngine.Color(38 / 255, 34 / 255, 26 / 255, 1)
+local LINE = CS.UnityEngine.Color(42 / 255, 49 / 255, 56 / 255, 1)
+local GOLD2 = CS.UnityEngine.Color(232 / 255, 207 / 255, 150 / 255, 1)
 
 function PangMenStoryView:OnCreate()
     base.OnCreate(self)
@@ -20,23 +37,35 @@ end
 function PangMenStoryView:ComponentDefine()
     self.rootBtn = self:AddComponent(UIButton, self.gameObject)
     self.stageText = self:AddComponent(UITextMeshProUGUI, "StageText")
-    self.lineText = self:AddComponent(UITextMeshProUGUI, "LineText")
+    self.rows = {}
+    for i = 1, ROW_COUNT do
+        local path = "LineArea/Row" .. i
+        self.rows[i] = {
+            root = self:AddComponent(UIBaseComponent, path),
+            who = self:AddComponent(UITextMeshProUGUI, path .. "/Who"),
+            txt = self:AddComponent(UITextMeshProUGUI, path .. "/Txt"),
+        }
+    end
     self.hintText = self:AddComponent(UITextMeshProUGUI, "HintText")
     self.nextBtn = self:AddComponent(UIButton, "NextBtn")
     self.nextLabel = self:AddComponent(UITextMeshProUGUI, "NextBtn/Text")
     self.skipBtn = self:AddComponent(UIButton, "SkipBtn")
 
     self.choosePanel = self:AddComponent(UIBaseComponent, "ChoosePanel")
-    self.chooseTitle = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/ChooseTitle")
-    self.chooseTip = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/ChooseTip")
-    self.job1Btn = self:AddComponent(UIButton, "ChoosePanel/Job1Btn")
-    self.job2Btn = self:AddComponent(UIButton, "ChoosePanel/Job2Btn")
-    self.job1Name = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job1Btn/Job1Name")
-    self.job1Desc = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job1Btn/Job1Desc")
-    self.job2Name = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job2Btn/Job2Name")
-    self.job2Desc = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job2Btn/Job2Desc")
-    self.confirmBtn = self:AddComponent(UIButton, "ChoosePanel/ConfirmBtn")
-    self.confirmLabel = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/ConfirmBtn/Text")
+    self.chooseTitle = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/ChooseTitle")
+    self.chooseTip = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/ChooseTip")
+    self.job1Btn = self:AddComponent(UIButton, "ChoosePanel/Box/Job1Btn")
+    self.job2Btn = self:AddComponent(UIButton, "ChoosePanel/Box/Job2Btn")
+    self.job1Fill = self:AddComponent(UIImage, "ChoosePanel/Box/Job1Btn")
+    self.job2Fill = self:AddComponent(UIImage, "ChoosePanel/Box/Job2Btn")
+    self.job1Border = self:AddComponent(UIImage, "ChoosePanel/Box/Job1Btn/Border")
+    self.job2Border = self:AddComponent(UIImage, "ChoosePanel/Box/Job2Btn/Border")
+    self.job1Name = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/Job1Btn/Job1Name")
+    self.job1Desc = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/Job1Btn/Job1Desc")
+    self.job2Name = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/Job2Btn/Job2Name")
+    self.job2Desc = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/Job2Btn/Job2Desc")
+    self.confirmBtn = self:AddComponent(UIButton, "ChoosePanel/Box/ConfirmBtn")
+    self.confirmLabel = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Box/ConfirmBtn/Text")
 
     self.rootBtn:SetOnClick(BindCallback(self, self.OnRootClick))
     self.nextBtn:SetOnClick(BindCallback(self, self.OnNextClick))
@@ -51,7 +80,7 @@ function PangMenStoryView:DataDefine()
     self.choosing = false
     self.lines = {}
     self.index = 0
-    self.log = ''
+    self.log = {}
     self.cards = {}
     self.pickedIndex = nil
     self.picked = nil
@@ -84,12 +113,39 @@ function PangMenStoryView:NextLine()
         self:ShowChoose()
         return
     end
-    self.log = self.log .. (row.speaker or '') .. '：' .. (row.text or '') .. '\n'
-    self.lineText:SetText(self.log)
+    self.log[#self.log + 1] = { speaker = row.speaker or '', text = row.text or '' }
+    self:RenderLog()
     self.stageText:SetText(row.stage or '序章')
     local last = self.index >= #self.lines
     self.nextLabel:SetText(last and '选职业' or '继续')
     self.hintText:SetText(last and '轻点画面任意处，选择传承' or '轻点画面任意处继续')
+end
+
+function PangMenStoryView:RenderLog()
+    local total = #self.log
+    local first = math.max(1, total - ROW_COUNT + 1)
+    local y = 0
+    for i = 1, ROW_COUNT do
+        local view = self.rows[i]
+        local data = self.log[first + i - 1]
+        if not data then
+            view.root:SetActive(false)
+        else
+            view.root:SetActive(true)
+            view.who:SetText(data.speaker)
+            view.txt:SetText(data.text)
+            local lines = math.max(1, math.ceil(textLen(data.text) / PER_LINE))
+            local h = lines * LINE_HEIGHT
+            view.root.rectTransform.sizeDelta = CS.UnityEngine.Vector2(700, h)
+            view.txt.rectTransform.sizeDelta = CS.UnityEngine.Vector2(624.4, h)
+            view.root.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(0, -y)
+            local isLast = (first + i - 1) == total
+            local alpha = isLast and 1 or OLD_ALPHA
+            view.who:SetColor(CS.UnityEngine.Color(GOLD2.r, GOLD2.g, GOLD2.b, alpha))
+            view.txt:SetColor(CS.UnityEngine.Color(228 / 255, 223 / 255, 210 / 255, alpha))
+            y = y + h + ROW_GAP
+        end
+    end
 end
 
 function PangMenStoryView:ShowChoose()
@@ -98,6 +154,11 @@ function PangMenStoryView:ShowChoose()
     self.nextBtn:SetActive(false)
     self.skipBtn:SetActive(false)
     self.hintText:SetActive(false)
+    for i = 1, ROW_COUNT do
+        local view = self.rows[i]
+        view.who:SetColor(CS.UnityEngine.Color(GOLD2.r, GOLD2.g, GOLD2.b, OLD_ALPHA))
+        view.txt:SetColor(CS.UnityEngine.Color(228 / 255, 223 / 255, 210 / 255, OLD_ALPHA))
+    end
 
     local game = PangMenGame:GetInstance()
     local speaker, text = PangMenStoryModel.choiceTip(game.plot)
@@ -133,7 +194,16 @@ function PangMenStoryView:RenderJob(index, card)
         return
     end
     if nameText then nameText:SetText(card.name) end
-    if descText then descText:SetText(card.desc .. '\n' .. card.note) end
+    if descText then
+        descText:SetText(table.concat({ card.desc or '', card.meta or '', card.note or '' }, '\n'))
+    end
+end
+
+function PangMenStoryView:StyleCard(index, picked)
+    local fill = index == 1 and self.job1Fill or self.job2Fill
+    local border = index == 1 and self.job1Border or self.job2Border
+    if fill then fill:SetColor(picked and CARD_BG_PICKED or CARD_BG) end
+    if border then border:SetColor(picked and GOLD2 or LINE) end
 end
 
 function PangMenStoryView:Pick(index)
@@ -143,8 +213,8 @@ function PangMenStoryView:Pick(index)
     self.picked = card
     self:RenderJob(1, self.cards[1])
     self:RenderJob(2, self.cards[2])
-    if index == 1 and self.job1Name then self.job1Name:SetText('★ ' .. (card.name or '')) end
-    if index == 2 and self.job2Name then self.job2Name:SetText('★ ' .. (card.name or '')) end
+    self:StyleCard(1, index == 1)
+    self:StyleCard(2, index == 2)
     self.confirmBtn:SetInteractable(true)
     self.confirmLabel:SetText('就选「' .. (card.name or '') .. '」')
 end

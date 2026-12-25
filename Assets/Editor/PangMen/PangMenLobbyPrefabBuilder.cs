@@ -14,9 +14,9 @@ public static class PangMenLobbyPrefabBuilder
     private const string PrefabPath = "Assets/Main/Prefabs/UI/PangMen/PangMenLobby.prefab";
 
     private const float HeaderHeight = 110f;
-    private const float MainBottom = 203.75f;
-    private const float StartBottom = 121.6f;
-    private const float StartHeight = 69f;
+    private const float MainBottom = 219.35f;
+    private const float StartBottom = 121.9f;
+    private const float StartHeight = 85f;
     private const float JobsBottom = 21.9f;
     private const float JobsHeight = 84f;
 
@@ -226,7 +226,7 @@ public static class PangMenLobbyPrefabBuilder
     {
         var start = PangMenUiKit.Button(root, "StartBtn", "开始游戏",
             PangMenUiKit.BC, PangMenUiKit.BC, new Vector2(0f, StartBottom),
-            new Vector2(PangMenUiKit.Px(240f), StartHeight),
+            new Vector2(PangMenUiKit.Px(440f), StartHeight),
             "ui_grad_gold", Color.white, PangMenUiKit.Gold,
             PangMenUiKit.Px(22f), PangMenUiKit.Gold2, TextAlignmentOptions.Center, 36f, 3f, "ui_round10_line");
         start.Button.navigation = new Navigation { mode = Navigation.Mode.None };

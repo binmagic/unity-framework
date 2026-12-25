@@ -37,7 +37,7 @@ public static class PangMenUiPrefabGenerator
         EnsureFolder();
         PangMenArtSetup.SetupAll();
         PangMenLobbyPrefabBuilder.Save();
-        SavePrefab(BuildStory(), "PangMenStory");
+        PangMenStoryPrefabBuilder.Save();
         SavePrefab(BuildLevels(), "PangMenLevels");
         SavePrefab(BuildReady(), "PangMenReady");
         SavePrefab(BuildBattle(), "PangMenBattle");

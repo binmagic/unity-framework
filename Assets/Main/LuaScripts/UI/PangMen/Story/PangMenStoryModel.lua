@@ -29,10 +29,21 @@ function PangMenStoryModel.jobCards(cfg)
         else
             note = '首个职业免费'
         end
+        local realmCount = #(cfg.tables.realm or {})
+        local part1 = cfg:partOf(job.id, 1)
+        local partN = realmCount > 0 and cfg:partOf(job.id, realmCount) or nil
+        local meta = ''
+        if part1 then
+            meta = string.format('入门后：%s——%s', part1.partName or '', part1.desc or '')
+        end
+        if partN then
+            meta = meta .. (meta ~= '' and '\n' or '') .. string.format('终相：%s', partN.partName or '')
+        end
         cards[#cards + 1] = {
             id = job.id,
             name = job.name or '',
             desc = job.desc or '',
+            meta = meta,
             note = note,
             isDefault = job.isDefault and true or false,
         }

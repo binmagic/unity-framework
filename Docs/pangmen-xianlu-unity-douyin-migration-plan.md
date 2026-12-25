@@ -332,4 +332,14 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 
 ---
 
-**本方案已进入实施**。每个阶段以可验证的产物收口；实现记录与验证命令写在各阶段产物和对应 README 中。
+## 11. UI 一致性（P3 追加）
+
+1. 目标：Unity 端 UI 与 H5 `src/styles/main.css` 保持一致，不另做视觉风格。设计宽固定 750（H5 480 × 1.5625），`LayoutHelper.SetDesignSize` 设 `ScaleWithScreenSize` + `MatchWidthOrHeight` + `match=0`，1080×1920 下画布为 750×1333.3。
+2. 工具链：`Assets/Editor/PangMen/PangMenUiKit.cs` 提供主题色、`Px(css)` 换算、九宫格圆角/渐变/胶囊贴图与 `Node/Img/Round/Txt/Button/Border/Separator` 工厂；`PangMenArtSetup.cs` 生成 `Assets/_Art_PangMen/UIKit/*` 与程序化头像；`PangMenLobbyPrefabBuilder.cs` 逐窗生成 `Assets/Main/Prefabs/UI/PangMen/*.prefab`，`PangMenUiPrefabGenerator` 菜单 `PangMen/Generate UI Prefabs` 统一重建。
+3. 大厅已按 H5 重做（`PangMenLobby.prefab` + `PangMenLobbyView/Model/Ctrl`）：顶栏 12/10 padding 的头像 50、名字 17/境界 12/道行 11、右上胶囊灵石（padding 5 12，13/15 字号）；主区左竖排职业标（19 号、min-height 96、`rgba(18,21,24,.72)`）、居中立绘 300×380、右侧 76 宽 6 个导航按钮（36.8 高、gap 8）；底部「开始游戏」`min(240px,70%)`、22 号字距 8、金边渐变；职业栏 5 槽 54 高、gap 6，锁定/未开放 0.6 透明。
+4. 弹窗按 H5 分两类：`center-box`（开始游戏/黄粱/头像/设置/GM）宽 `min(320px,100%-40px)` 居中 12 圆角；`sheet`（坊市/图鉴/师父/挂机/职业）全宽底部抽屉、上圆角 14。开始游戏弹窗高度随「境界突破」或道行提示的出现/缺失动态收缩，黄粱按行数自适应，均在 Lua 侧改 `RectTransform.sizeDelta`。
+5. 提示条统一用大厅内 `Toast` 节点（底部 96px、1.6s 淡出），不复用 `UICommonMessageBar`（其 prefab 与旧代码 `doTween/Text` 节点不一致，会刷错误）。
+6. 其余窗口（序章/选关/准备/战斗/挂机/师父/图鉴/设置/坊市）沿用旧扁平坐标，需按同一套 `Px` 换算与 H5 类名逐个重排，优先级：序章 → 选关/准备 → 战斗 HUD → 挂机/师父/图鉴/设置/坊市。
+
+---
+
