@@ -25,6 +25,19 @@ function PangMenLobbyCtrl:OpenLevels()
     PangMenGame:GetInstance():OpenLevels()
 end
 
+function PangMenLobbyCtrl:StartLevel(levelId)
+    if not levelId then return end
+    PangMenGame:GetInstance():OpenReady(levelId)
+end
+
+function PangMenLobbyCtrl:SetCurrentJob(jobId)
+    return self:GetProfile():setCurrentJob(jobId)
+end
+
+function PangMenLobbyCtrl:SetAvatarKey(key)
+    self:GetProfile():setAvatarKey(key)
+end
+
 function PangMenLobbyCtrl:OpenMarket()
     PangMenGame:GetInstance():OpenMarket()
 end

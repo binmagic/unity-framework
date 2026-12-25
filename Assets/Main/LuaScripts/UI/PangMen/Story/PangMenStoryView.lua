@@ -50,7 +50,7 @@ function PangMenStoryView:DataDefine()
     self.started = false
     self.choosing = false
     self.lines = {}
-    self.index = -1
+    self.index = 0
     self.log = ''
     self.cards = {}
     self.pickedIndex = nil

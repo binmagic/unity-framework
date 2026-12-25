@@ -35,7 +35,8 @@ public static class PangMenUiPrefabGenerator
         }
 
         EnsureFolder();
-        SavePrefab(BuildLobby(), "PangMenLobby");
+        PangMenArtSetup.SetupAll();
+        PangMenLobbyPrefabBuilder.Save();
         SavePrefab(BuildStory(), "PangMenStory");
         SavePrefab(BuildLevels(), "PangMenLevels");
         SavePrefab(BuildReady(), "PangMenReady");
@@ -272,39 +273,6 @@ public static class PangMenUiPrefabGenerator
         root.layer = 5;
         Stretch(root);
         AddImage(root, BgColor);
-        return root;
-    }
-
-    private static GameObject BuildLobby()
-    {
-        var root = NewRoot("PangMenLobby");
-        AddText("TitleText", root.transform, "旁门仙路", 0, 300, 750, 110, 78, TextColor, TextAlignmentOptions.Center);
-        AddText("SubTitleText", root.transform, "大道三千，旁门亦可登仙", 0, 410, 750, 50, 26, MutedColor, TextAlignmentOptions.Center);
-
-        var header = NewUI("Header", root.transform);
-        Place(header, root.transform, 30, 30, 690, 250);
-        AddImage(header, new Color(0.08f, 0.11f, 0.14f, 0.92f));
-        AddText("NameText", header.transform, "道友", 24, 18, 420, 56, 40, TextColor);
-        AddText("RealmText", header.transform, "尚未选择职业", 24, 76, 640, 40, 28, GoldColor);
-        AddText("DaoText", header.transform, "道行：0/60", 24, 120, 640, 40, 26, TextColor);
-        AddText("LingShiText", header.transform, "灵石：0", 24, 162, 640, 40, 26, TextColor);
-        AddText("JobText", header.transform, "职业：—", 24, 204, 640, 36, 24, MutedColor);
-
-        var avatar = NewUI("Avatar", root.transform);
-        Place(avatar, root.transform, 275, 500, 200, 200);
-        AddImage(avatar, new Color(0.16f, 0.25f, 0.32f, 1f));
-        AddText("AvatarText", avatar.transform, "道", 0, 36, 200, 120, 96, new Color(0.75f, 0.82f, 0.88f, 1f), TextAlignmentOptions.Center);
-
-        AddButton("StartBtn", root.transform, "开始游戏", 125, 760, 500, 112, ButtonColor, 40f);
-        AddButton("MarketBtn", root.transform, "坊市", 125, 900, 240, 88, ButtonAltColor);
-        AddButton("BagBtn", root.transform, "储物袋", 385, 900, 240, 88, ButtonAltColor);
-        AddButton("CodexBtn", root.transform, "图鉴", 125, 1008, 240, 88, ButtonAltColor);
-        AddButton("IdleBtn", root.transform, "挂机", 385, 1008, 240, 88, ButtonAltColor);
-        AddButton("MasterBtn", root.transform, "师父", 125, 1116, 240, 88, ButtonAltColor);
-        AddButton("SettingsBtn", root.transform, "设置", 385, 1116, 240, 88, ButtonAltColor);
-
-        AddText("IdleStatusText", root.transform, "挂机：未开始", 30, 1240, 690, 90, 24, MutedColor);
-        AddText("TipText", root.transform, "点击开始游戏，进入黄粱一梦", 30, 1480, 690, 80, 22, MutedColor, TextAlignmentOptions.Center);
         return root;
     }
 

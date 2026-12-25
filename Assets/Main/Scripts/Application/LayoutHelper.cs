@@ -161,6 +161,10 @@ public static class LayoutHelper
         var _canvasScale = _uiContainer.GetComponent<CanvasScaler>();
         if (_canvasScale != null)
         {
+            // 以设计宽为基准等比缩放：竖屏 750×1625 铺满屏宽，超高屏按宽度对齐、多出的高度交给锚点布局
+            _canvasScale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            _canvasScale.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            _canvasScale.matchWidthOrHeight = 0f;
             _canvasScale.referenceResolution = size;
         }
     }
