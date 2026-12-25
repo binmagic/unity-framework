@@ -1,5 +1,5 @@
 --[[
--- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUIEx、PangMenLevelsModel、PangMenGame
+-- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUI、PangMenLevelsModel、PangMenGame
 -- [OUTPUT]: 展示破境/黄粱关卡行，点击进入准备界面
 -- [POS]: 选关视图层，对应 H5 lobby.js 开始游戏与黄粱幻境列表
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -18,16 +18,16 @@ function PangMenLevelsView:OnCreate()
 end
 
 function PangMenLevelsView:ComponentDefine()
-    self.titleText = self:AddComponent(UITextMeshProUGUIEx, "TitleText")
+    self.titleText = self:AddComponent(UITextMeshProUGUI, "TitleText")
     self.row1Btn = self:AddComponent(UIButton, "Row1Btn")
     self.row2Btn = self:AddComponent(UIButton, "Row2Btn")
     self.row3Btn = self:AddComponent(UIButton, "Row3Btn")
-    self.row1Name = self:AddComponent(UITextMeshProUGUIEx, "Row1Btn/Row1Name")
-    self.row1Sub = self:AddComponent(UITextMeshProUGUIEx, "Row1Btn/Row1Sub")
-    self.row2Name = self:AddComponent(UITextMeshProUGUIEx, "Row2Btn/Row2Name")
-    self.row2Sub = self:AddComponent(UITextMeshProUGUIEx, "Row2Btn/Row2Sub")
-    self.row3Name = self:AddComponent(UITextMeshProUGUIEx, "Row3Btn/Row3Name")
-    self.row3Sub = self:AddComponent(UITextMeshProUGUIEx, "Row3Btn/Row3Sub")
+    self.row1Name = self:AddComponent(UITextMeshProUGUI, "Row1Btn/Row1Name")
+    self.row1Sub = self:AddComponent(UITextMeshProUGUI, "Row1Btn/Row1Sub")
+    self.row2Name = self:AddComponent(UITextMeshProUGUI, "Row2Btn/Row2Name")
+    self.row2Sub = self:AddComponent(UITextMeshProUGUI, "Row2Btn/Row2Sub")
+    self.row3Name = self:AddComponent(UITextMeshProUGUI, "Row3Btn/Row3Name")
+    self.row3Sub = self:AddComponent(UITextMeshProUGUI, "Row3Btn/Row3Sub")
     self.backBtn = self:AddComponent(UIButton, "BackBtn")
 
     self.row1Btn:SetOnClick(BindCallback(self, self.OnRow1Click))

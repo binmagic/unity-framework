@@ -1,5 +1,5 @@
 --[[
--- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUIEx、PangMenStoryModel、PangMenGame
+-- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUI、PangMenStoryModel、PangMenGame
 -- [OUTPUT]: 序章台词逐句展示、任意点击推进、跳过、职业卡片选择与确认
 -- [POS]: 序章视图层，对应 H5 ui/story.js 的台词日志/职业选择弹窗
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -19,24 +19,24 @@ end
 
 function PangMenStoryView:ComponentDefine()
     self.rootBtn = self:AddComponent(UIButton, self.gameObject)
-    self.stageText = self:AddComponent(UITextMeshProUGUIEx, "StageText")
-    self.lineText = self:AddComponent(UITextMeshProUGUIEx, "LineText")
-    self.hintText = self:AddComponent(UITextMeshProUGUIEx, "HintText")
+    self.stageText = self:AddComponent(UITextMeshProUGUI, "StageText")
+    self.lineText = self:AddComponent(UITextMeshProUGUI, "LineText")
+    self.hintText = self:AddComponent(UITextMeshProUGUI, "HintText")
     self.nextBtn = self:AddComponent(UIButton, "NextBtn")
-    self.nextLabel = self:AddComponent(UITextMeshProUGUIEx, "NextBtn/Text")
+    self.nextLabel = self:AddComponent(UITextMeshProUGUI, "NextBtn/Text")
     self.skipBtn = self:AddComponent(UIButton, "SkipBtn")
 
     self.choosePanel = self:AddComponent(UIBaseComponent, "ChoosePanel")
-    self.chooseTitle = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/ChooseTitle")
-    self.chooseTip = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/ChooseTip")
+    self.chooseTitle = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/ChooseTitle")
+    self.chooseTip = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/ChooseTip")
     self.job1Btn = self:AddComponent(UIButton, "ChoosePanel/Job1Btn")
     self.job2Btn = self:AddComponent(UIButton, "ChoosePanel/Job2Btn")
-    self.job1Name = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/Job1Btn/Job1Name")
-    self.job1Desc = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/Job1Btn/Job1Desc")
-    self.job2Name = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/Job2Btn/Job2Name")
-    self.job2Desc = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/Job2Btn/Job2Desc")
+    self.job1Name = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job1Btn/Job1Name")
+    self.job1Desc = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job1Btn/Job1Desc")
+    self.job2Name = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job2Btn/Job2Name")
+    self.job2Desc = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/Job2Btn/Job2Desc")
     self.confirmBtn = self:AddComponent(UIButton, "ChoosePanel/ConfirmBtn")
-    self.confirmLabel = self:AddComponent(UITextMeshProUGUIEx, "ChoosePanel/ConfirmBtn/Text")
+    self.confirmLabel = self:AddComponent(UITextMeshProUGUI, "ChoosePanel/ConfirmBtn/Text")
 
     self.rootBtn:SetOnClick(BindCallback(self, self.OnRootClick))
     self.nextBtn:SetOnClick(BindCallback(self, self.OnNextClick))

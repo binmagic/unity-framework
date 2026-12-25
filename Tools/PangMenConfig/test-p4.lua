@@ -1,7 +1,7 @@
 --[[
--- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机模型
--- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息与窗口编排，失败时以非零退出
--- [POS]: P4 挂机界面模型与 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
+-- [INPUT]: 依赖 fengari (Lua 5.3) 运行环境、生成后的 PangMen_* 表、框架 BaseClass/Singleton，以及 PangMen P4 挂机/师父模型
+-- [OUTPUT]: 无产物；断言挂机速率/余额/预览/进度/领取/取消/消息、师父问答台词/问题筛选与窗口编排，失败时以非零退出
+-- [POS]: P4 挂机与师父界面模型及 PangMenGame 窗口编排回归测试，不依赖 Unity Editor；运行：node node_modules/fengari-node-cli/src/lua-cli.js test-p4.lua
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
 
@@ -43,6 +43,8 @@ local PangMenProfile = require "Game.PangMen.DataCenter.PangMenProfile"
 local PangMenIdle = require "Game.PangMen.Services.PangMenIdle"
 local PangMenStorage = require "Game.PangMen.Services.PangMenStorage"
 local PangMenIdleModel = require "UI.PangMen.Idle.PangMenIdleModel"
+local PangMenPlot = require "Game.PangMen.Services.PangMenPlot"
+local PangMenMasterModel = require "UI.PangMen.Master.PangMenMasterModel"
 local cfg = PangMenConfig:GetInstance()
 
 local pass, fail = 0, 0
@@ -166,6 +168,22 @@ local snapEmpty = PangMenIdleModel.snapshot(idleEmpty, 30)
 eq({ snapEmpty.startEnabled, snapEmpty.untilEnabled }, { false, false }, 'idle empty profile buttons')
 check(contains(snapEmpty.warnText, '灵石不足'), 'idle empty profile warning')
 
+-- ---- 师父问答模型 ----
+local plot = PangMenPlot.New(cfg, profile)
+local masterSnap = PangMenMasterModel.snapshot(plot)
+check(contains(masterSnap.initialText, '怎么了徒儿有什么问题吗？'), 'master initial line')
+eq(#masterSnap.questions, 3, 'master question count')
+eq({ masterSnap.questions[1].text, masterSnap.questions[2].text, masterSnap.questions[3].text },
+    { '灵石和道行怎么获得', '怎么提升境界', '挂机奖励怎么获得' }, 'master question texts')
+local masterAnswer = PangMenMasterModel.answer(plot, masterSnap.questions[1].trigger)
+check(contains(masterAnswer, '灵石和道行怎么获得'), 'master answer echoes question')
+check(contains(masterAnswer, '每场幻境醒来都有灵石和道行'), 'master answer body')
+check(contains(masterAnswer, '还有问题吗？'), 'master answer ends with follow-up')
+check(contains(PangMenMasterModel.answer(plot, masterSnap.questions[2].trigger), '道行攒满后'),
+    'master realm answer')
+check(contains(PangMenMasterModel.answer(plot, masterSnap.questions[3].trigger), '你修几个职业'),
+    'master idle answer')
+
 -- ---- 窗口编排 ----
 local opened, closed = {}, {}
 UIWindowNames = {
@@ -175,6 +193,7 @@ UIWindowNames = {
     PangMenReady = 'PangMenReady',
     PangMenBattle = 'PangMenBattle',
     PangMenIdle = 'PangMenIdle',
+    PangMenMaster = 'PangMenMaster',
 }
 UIUtil = { ShowTips = function() end }
 UIManager = {}
@@ -197,6 +216,10 @@ game:OpenIdle()
 eq(opened[#opened].name, 'PangMenIdle', 'game open idle')
 game:CloseIdle()
 eq(closed[#closed], 'PangMenIdle', 'game close idle')
+game:OpenMaster()
+eq(opened[#opened].name, 'PangMenMaster', 'game open master')
+game:CloseMaster()
+eq(closed[#closed], 'PangMenMaster', 'game close master')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))
 if fail > 0 then error('PangMen P4 tests failed') end

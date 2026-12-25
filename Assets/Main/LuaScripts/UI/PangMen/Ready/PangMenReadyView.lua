@@ -1,5 +1,5 @@
 --[[
--- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUIEx、PangMenReadyModel、PangMenGame
+-- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUI、PangMenReadyModel、PangMenGame
 -- [OUTPUT]: 展示关卡/六个座位/准备状态，驱动 ReadyRoom 更新并在全员就绪后进入战斗
 -- [POS]: 准备视图层，对应 H5 ui/ready.js 的座位渲染、准备按钮与自动开局
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -18,22 +18,22 @@ function PangMenReadyView:OnCreate()
 end
 
 function PangMenReadyView:ComponentDefine()
-    self.titleText = self:AddComponent(UITextMeshProUGUIEx, "TitleText")
-    self.levelText = self:AddComponent(UITextMeshProUGUIEx, "LevelText")
-    self.modeText = self:AddComponent(UITextMeshProUGUIEx, "ModeText")
-    self.monsterText = self:AddComponent(UITextMeshProUGUIEx, "MonsterText")
-    self.rewardText = self:AddComponent(UITextMeshProUGUIEx, "RewardText")
-    self.tipText = self:AddComponent(UITextMeshProUGUIEx, "TipText")
+    self.titleText = self:AddComponent(UITextMeshProUGUI, "TitleText")
+    self.levelText = self:AddComponent(UITextMeshProUGUI, "LevelText")
+    self.modeText = self:AddComponent(UITextMeshProUGUI, "ModeText")
+    self.monsterText = self:AddComponent(UITextMeshProUGUI, "MonsterText")
+    self.rewardText = self:AddComponent(UITextMeshProUGUI, "RewardText")
+    self.tipText = self:AddComponent(UITextMeshProUGUI, "TipText")
     self.startBtn = self:AddComponent(UIButton, "StartBtn")
-    self.startLabel = self:AddComponent(UITextMeshProUGUIEx, "StartBtn/Text")
+    self.startLabel = self:AddComponent(UITextMeshProUGUI, "StartBtn/Text")
     self.backBtn = self:AddComponent(UIButton, "BackBtn")
 
     self.seatNames = {}
     self.seatStates = {}
     for i = 1, 6 do
-        self.seatNames[i] = self:AddComponent(UITextMeshProUGUIEx,
+        self.seatNames[i] = self:AddComponent(UITextMeshProUGUI,
             string.format("Seat%d/Seat%dName", i, i))
-        self.seatStates[i] = self:AddComponent(UITextMeshProUGUIEx,
+        self.seatStates[i] = self:AddComponent(UITextMeshProUGUI,
             string.format("Seat%d/Seat%dState", i, i))
     end
 

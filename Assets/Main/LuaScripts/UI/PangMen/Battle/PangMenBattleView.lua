@@ -1,5 +1,5 @@
 --[[
--- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUIEx/UIEventTrigger/UIBaseComponent、PangMenBattleModel、PangMenGame
+-- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUI/UIEventTrigger/UIBaseComponent、PangMenBattleModel、PangMenGame
 -- [OUTPUT]: 驱动 PangMenBattle 固定步长更新，渲染地图/实体/HUD，处理摇杆、建造升级、修门、倍速、镜头与结算
 -- [POS]: P3 战斗视图层，对应 H5 ui/battleView.js 的 Canvas 表现、输入与弹窗
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -38,19 +38,19 @@ function PangMenBattleView:ComponentDefine()
     self.joyTrigger = self:AddComponent(UIEventTrigger, "JoystickArea")
     self.joyHandle = self:AddComponent(UIBaseComponent, "JoystickArea/JoystickHandle")
 
-    self.timerText = self:AddComponent(UITextMeshProUGUIEx, "Hud/TimerText")
-    self.phaseText = self:AddComponent(UITextMeshProUGUIEx, "Hud/PhaseText")
-    self.lingText = self:AddComponent(UITextMeshProUGUIEx, "Hud/LingText")
-    self.shenText = self:AddComponent(UITextMeshProUGUIEx, "Hud/ShenText")
-    self.roomText = self:AddComponent(UITextMeshProUGUIEx, "Hud/RoomText")
-    self.detailText = self:AddComponent(UITextMeshProUGUIEx, "Hud/DetailText")
-    self.toastText = self:AddComponent(UITextMeshProUGUIEx, "Hud/ToastText")
+    self.timerText = self:AddComponent(UITextMeshProUGUI, "Hud/TimerText")
+    self.phaseText = self:AddComponent(UITextMeshProUGUI, "Hud/PhaseText")
+    self.lingText = self:AddComponent(UITextMeshProUGUI, "Hud/LingText")
+    self.shenText = self:AddComponent(UITextMeshProUGUI, "Hud/ShenText")
+    self.roomText = self:AddComponent(UITextMeshProUGUI, "Hud/RoomText")
+    self.detailText = self:AddComponent(UITextMeshProUGUI, "Hud/DetailText")
+    self.toastText = self:AddComponent(UITextMeshProUGUI, "Hud/ToastText")
 
     self.quitBtn = self:AddComponent(UIButton, "Hud/QuitBtn")
     self.speedBtn = self:AddComponent(UIButton, "Hud/SpeedBtn")
-    self.speedLabel = self:AddComponent(UITextMeshProUGUIEx, "Hud/SpeedBtn/Text")
+    self.speedLabel = self:AddComponent(UITextMeshProUGUI, "Hud/SpeedBtn/Text")
     self.repairBtn = self:AddComponent(UIButton, "RepairBtn")
-    self.repairLabel = self:AddComponent(UITextMeshProUGUIEx, "RepairBtn/Text")
+    self.repairLabel = self:AddComponent(UITextMeshProUGUI, "RepairBtn/Text")
     self.zoomInBtn = self:AddComponent(UIButton, "ZoomInBtn")
     self.zoomOutBtn = self:AddComponent(UIButton, "ZoomOutBtn")
     self.centerBtn = self:AddComponent(UIButton, "CenterBtn")
@@ -63,26 +63,26 @@ function PangMenBattleView:ComponentDefine()
     for i = 1, 3 do
         local prefix = string.format("BuildPanel/Build%dBtn", i)
         self.buildBtns[i] = self:AddComponent(UIButton, prefix)
-        self.buildNames[i] = self:AddComponent(UITextMeshProUGUIEx,
+        self.buildNames[i] = self:AddComponent(UITextMeshProUGUI,
             string.format("%s/Build%dName", prefix, i))
-        self.buildCosts[i] = self:AddComponent(UITextMeshProUGUIEx,
+        self.buildCosts[i] = self:AddComponent(UITextMeshProUGUI,
             string.format("%s/Build%dCost", prefix, i))
     end
 
     self.upgradePanel = self:AddComponent(UIBaseComponent, "UpgradePanel")
-    self.upgradeName = self:AddComponent(UITextMeshProUGUIEx, "UpgradePanel/UpgradeName")
-    self.upgradeCurrent = self:AddComponent(UITextMeshProUGUIEx, "UpgradePanel/UpgradeCurrent")
-    self.upgradeNext = self:AddComponent(UITextMeshProUGUIEx, "UpgradePanel/UpgradeNext")
-    self.upgradeCost = self:AddComponent(UITextMeshProUGUIEx, "UpgradePanel/UpgradeCost")
-    self.upgradeReason = self:AddComponent(UITextMeshProUGUIEx, "UpgradePanel/UpgradeReason")
+    self.upgradeName = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeName")
+    self.upgradeCurrent = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeCurrent")
+    self.upgradeNext = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeNext")
+    self.upgradeCost = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeCost")
+    self.upgradeReason = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeReason")
     self.upgradeBtn = self:AddComponent(UIButton, "UpgradePanel/UpgradeBtn")
-    self.upgradeLabel = self:AddComponent(UITextMeshProUGUIEx, "UpgradePanel/UpgradeBtn/Text")
+    self.upgradeLabel = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeBtn/Text")
     self.upgradeCloseBtn = self:AddComponent(UIButton, "UpgradePanel/UpgradeCloseBtn")
 
     self.resultPanel = self:AddComponent(UIBaseComponent, "ResultPanel")
-    self.resultTitle = self:AddComponent(UITextMeshProUGUIEx, "ResultPanel/ResultTitle")
-    self.resultText = self:AddComponent(UITextMeshProUGUIEx, "ResultPanel/ResultText")
-    self.resultReward = self:AddComponent(UITextMeshProUGUIEx, "ResultPanel/ResultReward")
+    self.resultTitle = self:AddComponent(UITextMeshProUGUI, "ResultPanel/ResultTitle")
+    self.resultText = self:AddComponent(UITextMeshProUGUI, "ResultPanel/ResultText")
+    self.resultReward = self:AddComponent(UITextMeshProUGUI, "ResultPanel/ResultReward")
     self.againBtn = self:AddComponent(UIButton, "ResultPanel/AgainBtn")
     self.lobbyBtn = self:AddComponent(UIButton, "ResultPanel/LobbyBtn")
 

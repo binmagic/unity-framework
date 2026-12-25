@@ -1,5 +1,5 @@
 --[[
--- [INPUT]: 依赖 PangMenGame、PangMenIdleModel、UIBaseView/UIButton/UIImage/UITextMeshProUGUIEx
+-- [INPUT]: 依赖 PangMenGame、PangMenIdleModel、UIBaseView/UIButton/UIImage/UITextMeshProUGUI
 -- [OUTPUT]: 绑定 PangMenIdle 预制体，刷新挂机状态与预览，处理开始/领取/取消/关闭
 -- [POS]: P4 挂机窗口视图层，对应 H5 ui/lobby.js openIdle 的 DOM 状态切换
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -21,22 +21,22 @@ function PangMenIdleView:OnCreate()
 end
 
 function PangMenIdleView:ComponentDefine()
-    self.titleText = self:AddComponent(UITextMeshProUGUIEx, "TitleText")
-    self.rateText = self:AddComponent(UITextMeshProUGUIEx, "RateText")
-    self.balanceText = self:AddComponent(UITextMeshProUGUIEx, "BalanceText")
+    self.titleText = self:AddComponent(UITextMeshProUGUI, "TitleText")
+    self.rateText = self:AddComponent(UITextMeshProUGUI, "RateText")
+    self.balanceText = self:AddComponent(UITextMeshProUGUI, "BalanceText")
 
     self.runningPanel = self:AddComponent(UIBaseComponent, "Panel/RunningPanel")
     self.startPanel = self:AddComponent(UIBaseComponent, "Panel/StartPanel")
     self.progressFill = self:AddComponent(UIImage, "Panel/RunningPanel/ProgressBg/ProgressFill")
-    self.progressText = self:AddComponent(UITextMeshProUGUIEx, "Panel/RunningPanel/ProgressText")
-    self.claimText = self:AddComponent(UITextMeshProUGUIEx, "Panel/RunningPanel/ClaimText")
-    self.runningWarnText = self:AddComponent(UITextMeshProUGUIEx, "Panel/RunningPanel/RunningWarnText")
+    self.progressText = self:AddComponent(UITextMeshProUGUI, "Panel/RunningPanel/ProgressText")
+    self.claimText = self:AddComponent(UITextMeshProUGUI, "Panel/RunningPanel/ClaimText")
+    self.runningWarnText = self:AddComponent(UITextMeshProUGUI, "Panel/RunningPanel/RunningWarnText")
     self.claimBtn = self:AddComponent(UIButton, "Panel/RunningPanel/ClaimBtn")
-    self.claimLabel = self:AddComponent(UITextMeshProUGUIEx, "Panel/RunningPanel/ClaimBtn/Text")
+    self.claimLabel = self:AddComponent(UITextMeshProUGUI, "Panel/RunningPanel/ClaimBtn/Text")
     self.cancelBtn = self:AddComponent(UIButton, "Panel/RunningPanel/CancelBtn")
 
-    self.startWarnText = self:AddComponent(UITextMeshProUGUIEx, "Panel/StartPanel/StartWarnText")
-    self.previewText = self:AddComponent(UITextMeshProUGUIEx, "Panel/StartPanel/PreviewText")
+    self.startWarnText = self:AddComponent(UITextMeshProUGUI, "Panel/StartPanel/StartWarnText")
+    self.previewText = self:AddComponent(UITextMeshProUGUI, "Panel/StartPanel/PreviewText")
     self.startBtn = self:AddComponent(UIButton, "Panel/StartPanel/StartBtn")
     self.untilBtn = self:AddComponent(UIButton, "Panel/StartPanel/UntilBtn")
     self.presetBtns = {}
@@ -45,12 +45,12 @@ function PangMenIdleView:ComponentDefine()
         local idx = i
         local btn = self:AddComponent(UIButton, "Panel/StartPanel/Preset" .. i .. "Btn")
         self.presetBtns[i] = btn
-        self.presetLabels[i] = self:AddComponent(UITextMeshProUGUIEx, "Panel/StartPanel/Preset" .. i .. "Btn/Text")
+        self.presetLabels[i] = self:AddComponent(UITextMeshProUGUI, "Panel/StartPanel/Preset" .. i .. "Btn/Text")
         btn:SetOnClick(BindCallback(self, function() self:OnPresetClick(idx) end))
     end
 
     self.closeBtn = self:AddComponent(UIButton, "CloseBtn")
-    self.toastText = self:AddComponent(UITextMeshProUGUIEx, "ToastText")
+    self.toastText = self:AddComponent(UITextMeshProUGUI, "ToastText")
 
     self.claimBtn:SetOnClick(BindCallback(self, self.OnClaimClick))
     self.cancelBtn:SetOnClick(BindCallback(self, self.OnCancelClick))

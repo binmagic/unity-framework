@@ -1,6 +1,6 @@
 // [[
 // [INPUT]: UnityEditor/UGUI/TextMeshPro API 与 Assets/Main/Fonts/NotoSansSC-Bold SDF.asset
-// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 PangMenLobby/Story/Levels/Ready 预制体
+// [OUTPUT]: 生成 Assets/Main/Prefabs/UI/PangMen 下的 Story/Lobby/Levels/Ready/Battle/Idle/Master 预制体
 // [POS]: P3 阶段 PangMen UI 预制体生成器；批量模式入口 PangMenUiPrefabGenerator.GenerateAll
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 // ]]
@@ -41,10 +41,11 @@ public static class PangMenUiPrefabGenerator
         SavePrefab(BuildReady(), "PangMenReady");
         SavePrefab(BuildBattle(), "PangMenBattle");
         SavePrefab(BuildIdle(), "PangMenIdle");
+        SavePrefab(BuildMaster(), "PangMenMaster");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("PangMen UI: generated 6 prefabs at " + RootDir);
+        Debug.Log("PangMen UI: generated 7 prefabs at " + RootDir);
     }
 
     private static void EnsureFolder()
@@ -389,6 +390,26 @@ public static class PangMenUiPrefabGenerator
 
         AddButton("CloseBtn", root.transform, "关闭", 275, 1180, 200, 80, ButtonAltColor, 28f);
         AddText("ToastText", root.transform, "", 40, 1250, 670, 50, 22, GoldColor, TextAlignmentOptions.Center);
+        return root;
+    }
+
+    private static GameObject BuildMaster()
+    {
+        var root = NewRoot("PangMenMaster");
+        AddText("TitleText", root.transform, "师父", 0, 40, 750, 80, 44, GoldColor, TextAlignmentOptions.Center);
+        AddButton("CloseBtn", root.transform, "关闭", 610, 50, 120, 60, ButtonAltColor, 24f);
+
+        var logArea = NewUI("LogArea", root.transform);
+        Place(logArea, root.transform, 25, 140, 700, 880);
+        AddImage(logArea, PanelColor);
+        logArea.AddComponent<RectMask2D>();
+        AddText("LogText", logArea.transform, "", 15, 15, 670, 850, 24, TextColor, TextAlignmentOptions.TopLeft);
+
+        AddButton("Question1Btn", root.transform, "", 75, 1050, 600, 80, PanelColor2, 24f);
+        AddButton("Question2Btn", root.transform, "", 75, 1140, 600, 80, PanelColor2, 24f);
+        AddButton("Question3Btn", root.transform, "", 75, 1230, 600, 80, PanelColor2, 24f);
+        AddButton("Question4Btn", root.transform, "", 75, 1320, 600, 80, PanelColor2, 24f);
+        AddButton("DoneBtn", root.transform, "没有了", 75, 1410, 600, 80, ButtonAltColor, 28f);
         return root;
     }
 

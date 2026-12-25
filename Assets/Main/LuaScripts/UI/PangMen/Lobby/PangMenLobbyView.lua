@@ -1,5 +1,5 @@
 --[[
--- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUIEx、PangMenLobbyModel、PangMenGame
+-- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUI、PangMenLobbyModel、PangMenGame
 -- [OUTPUT]: 绑定 PangMenLobby 预制体节点并刷新大厅文本/按钮状态
 -- [POS]: 大厅视图层，对应 H5 lobby.js 的 refresh 展示部分
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -18,16 +18,16 @@ function PangMenLobbyView:OnCreate()
 end
 
 function PangMenLobbyView:ComponentDefine()
-    self.nameText = self:AddComponent(UITextMeshProUGUIEx, "Header/NameText")
-    self.realmText = self:AddComponent(UITextMeshProUGUIEx, "Header/RealmText")
-    self.daoText = self:AddComponent(UITextMeshProUGUIEx, "Header/DaoText")
-    self.lingShiText = self:AddComponent(UITextMeshProUGUIEx, "Header/LingShiText")
-    self.jobText = self:AddComponent(UITextMeshProUGUIEx, "Header/JobText")
-    self.titleText = self:AddComponent(UITextMeshProUGUIEx, "TitleText")
-    self.subTitleText = self:AddComponent(UITextMeshProUGUIEx, "SubTitleText")
-    self.avatarText = self:AddComponent(UITextMeshProUGUIEx, "Avatar/AvatarText")
-    self.idleStatusText = self:AddComponent(UITextMeshProUGUIEx, "IdleStatusText")
-    self.tipText = self:AddComponent(UITextMeshProUGUIEx, "TipText")
+    self.nameText = self:AddComponent(UITextMeshProUGUI, "Header/NameText")
+    self.realmText = self:AddComponent(UITextMeshProUGUI, "Header/RealmText")
+    self.daoText = self:AddComponent(UITextMeshProUGUI, "Header/DaoText")
+    self.lingShiText = self:AddComponent(UITextMeshProUGUI, "Header/LingShiText")
+    self.jobText = self:AddComponent(UITextMeshProUGUI, "Header/JobText")
+    self.titleText = self:AddComponent(UITextMeshProUGUI, "TitleText")
+    self.subTitleText = self:AddComponent(UITextMeshProUGUI, "SubTitleText")
+    self.avatarText = self:AddComponent(UITextMeshProUGUI, "Avatar/AvatarText")
+    self.idleStatusText = self:AddComponent(UITextMeshProUGUI, "IdleStatusText")
+    self.tipText = self:AddComponent(UITextMeshProUGUI, "TipText")
 
     self.startBtn = self:AddComponent(UIButton, "StartBtn")
     self.marketBtn = self:AddComponent(UIButton, "MarketBtn")
