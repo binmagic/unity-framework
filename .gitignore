@@ -123,3 +123,6 @@ Assets/_Art_Tmp.meta
 # --- TapTap MiniGame（D3：配置资产入库，仅忽略插件首次 Init 自动拷贝的默认背景图） ---
 Assets/TapTapMiniGame/Runtime/minigame-default/images/
 Assets/TapTapMiniGame/Runtime/minigame-default/images.meta
+# 插件导出时自动生成的 IL2CPP link.xml + 背景图（每次构建重建，不入库）
+Assets/TJ-WASM-SDK-V2/
+Assets/TJ-WASM-SDK-V2.meta

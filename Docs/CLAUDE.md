@@ -32,9 +32,11 @@ minigame_technical_design.md: 上者的客户端技术实现（无服务器版�
 
 minigame_progress_report.md: 小游戏四端进度汇报（2026-12-24 快照，给团队同步用）。总体结论、本期完成、关键决策、阻塞风险、下阶段计划、需要团队配合事项。详细台账仍以 minigame_progress.md 为准。
 
-minigame_progress.md: 小游戏四端进度台账。已完成/未完成/阻塞/决策记录/下一步，含验证记录与提交号。当前口径：只做架构，不做 4399 实际对接。
+minigame_progress.md: 小游戏四端进度台账。已完成/未完成/阻塞/决策记录/下一步，含 TapTap 构建器 T2 与导出实跑验证记录。当前口径：只做架构，不做 4399 实际对接。
 
-taptap_implementation_plan.md: TapTap 平台实现细化计划（2026-12-25）。现状盘点（文档+集合+插件 2.0.22 已通，平台层代码 0 行）、插件包实测事实（Tap.* C# 封装/内置 jslib 与 TapExtManagerHandler/可批处理入口 BuildTapTapMiniGame/配置落 Assets/TapTapMiniGame）、任务分解 T1 平台层/T2 构建器与产物校验/T3 真机（阻塞 P0）/T4-T5 延后、风险与决策点 D1-D4。
+taptap_implementation_plan.md: TapTap 平台实现细化计划（2026-12-25）。官方文档对齐 §1.1（13 条实测事实）、插件包实测事实、任务分解 T1 平台层/T2 构建器与产物校验/T3 真机/T4-T5 延后、T2 完成记录、实跑 F1–F8 与风险 R1、决策点 D1-D4。
+
+taptap_export_report.md: TapTap 小游戏导出实跑报告（2026-12-25）。批处理 `TapTapMiniGameBuilder.BuildAll` 三跑记录：XLuaGen 需 WebGL 重生成、插件 `ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过 P0 链接但成运行时地雷、产物结构/体积（game.zip 18.42MB、split 21.31MB、wasm.br 10.36MB 超 10MB 红线）、校验口径与副作用清单。
 
 minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。
 
