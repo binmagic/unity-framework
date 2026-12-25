@@ -3,6 +3,7 @@
 > 对应设计：[game-agent-mcp-design.md](./game-agent-mcp-design.md)
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
+> **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -63,7 +64,9 @@
 - **夹具缺口**：四个 Demo 视图只用了 `UIImage / UITextMeshProUGUIEx / UIButton`（`DemoMainView.lua:16-19`、`DemoQuickView.lua:16-20`、`DemoSecondView.lua:16-19`）——**没有** input / toggle / slider / dropdown / scroll / 长列表 / 同名兄弟节点。M5 的动词验收必须先补夹具（见 T5.0）。
 - 菜单惯例为 `Tools/...`（`Tools/UI/识图生成 UI`、`Tools/Create New Scene In Root`）→ 桥菜单用 `Tools/Game Agent/...`；开关走 `EditorPrefs`（先例 `UIRecognize.HttpLog`）。
 - 网关环境：本机 Node **v22.23.4** / npm 10.9.9（要求 ≥ 18）。仓库**无 `Tools/` 目录**；`.gitignore` 已忽略 `/Temp/`、`/Logs/`（`session.json` 与审计日志不入库），未忽略 `Tools/`——建网关时需补 `Tools/game-mcp/node_modules`、`dist`。
-- **仓库根没有 `CLAUDE.md` / `AGENTS.md`**（只有 `Assets/CLAUDE.md`、`Docs/CLAUDE.md`、`.claude/settings.local.json`）→ 网关 `init` 的短桩落点需拍板（见 §7 待确认）。
+- **仓库根没有 `CLAUDE.md` / `AGENTS.md`**（只有 `Assets/CLAUDE.md`、`Docs/CLAUDE.md`、`.claude/settings.local.json`）。**已定（Q1）**：新建**根 `CLAUDE.md`** 作为唯一短桩落点，由 `game-mcp init` 幂等写入带标记块；**不建、不写 `AGENTS.md`**（使用者在外部自行解决），网关对其他客户端只写 MCP 配置 + 输出可复制片段。
+- **网关放本仓库 `Tools/game-mcp/`（已定，Q3）**：与协议同仓同步，暂不拆独立仓库；`.gitignore` 需补 `Tools/game-mcp/node_modules`、`dist`。
+- **Lua provider 落 `Assets/Main/LuaScripts/Util/GameAgent/`（已定，Q6）**，不改 `Global/Global.lua`、不新建 Lua 顶层目录。
 
 ## 1. 总体节奏
 
@@ -164,7 +167,7 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 
 | # | 任务 | 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| T5.0 | **补测试夹具窗口** | 新增 `Assets/Main/LuaScripts/UI/Demo/DemoAgentFixture/`（`Config.lua` + `View.lua`）+ `Assets/Main/Prefabs/UI/Demo/DemoAgentFixture.prefab`，并登记 `UIWindowNames.lua` / `UIConfig.lua`；覆盖：输入框、Toggle、Slider、Dropdown、ScrollRect、长列表（含虚拟列表）、同名兄弟节点、置灰按钮、长按按钮 | M2 | 夹具只在开发态入口打开，不影响现有 Demo 流程；`observe(window)` 能完整列出各类控件 |
+| T5.0 | **补测试夹具窗口（已获批，Q2）** | 新增 `Assets/Main/LuaScripts/UI/Demo/DemoAgentFixture/`（`Config.lua` + `View.lua`）+ `Assets/Main/Prefabs/UI/Demo/DemoAgentFixture.prefab`，并登记 `UIWindowNames.lua` / `UIConfig.lua`；覆盖：输入框、Toggle、Slider、Dropdown、ScrollRect、长列表（含虚拟列表）、同名兄弟节点、置灰按钮、长按按钮 | M2 | 夹具只在开发态入口打开，不影响现有 Demo 流程；`observe(window)` 能完整列出各类控件 |
 | T5.1 | `input` | 目标须为 `UIInput / UITMPInput`；`ActivateInputField` → 写 `text`（触发 `onValueChanged`）→ 可选 `submit` 触发 `EndEdit`；`characterLimit` 截断并在 `hint` 说明；密码框一律 `POLICY_DENIED`；**写入后回读校验**，不一致回 `GAME_ERROR`（附实际值）；旧输入栈下 `text` 只接受已合成字符串（IME 不可控） | T3.1 | 夹具输入框写入 / 提交 / 超长截断 / 密码框拒绝各自通过 |
 | T5.2 | `set` | `toggle`（`isOn` + `onValueChanged`，值未变也派发一次并标 `noop: true`）、`slider`（`value` + `onValueChanged`，越界 `INVALID_ARGS`）、`select`（Dropdown / 页签 / `UIScrollPage`，按 `value` 或 `index`，选项不可见先滚动，失败 `NODE_NOT_VISIBLE`）；统一「写入后回读」进 `valueAfter` | T3.1 | 四类赋值各自通过；回读值与期望一致 |
 | T5.3 | `drag` | `from / to` 支持 nodeId、`@alias`、归一化点；`pointerDown` → 按 `durationMs`（默认 300 / 上限 3000）**逐帧插值** `OnDrag`（由 `EditorApplication.update` 驱动）→ `pointerUp` / `IEndDragHandler`；滚动列表走 `ScrollRect` 语义（`normalizedPosition` + `onValueChanged`），手势型走真实拖拽，回执标 `mode: "scroll" \| "gesture"`；中途目标销毁 / 失活 / Editor 暂停即中止并回 `GAME_ERROR` / `GAME_PAUSED`（附完成比例） | T3.2 | 列表滚动与手势拖拽各一例；中止路径可复核 |
@@ -186,16 +189,16 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 
 | # | 任务 | 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| T7.1 | 工程骨架 | `Tools/game-mcp/`：Node ≥ 18（实测 v22）、TypeScript、`@modelcontextprotocol/sdk`、打包单文件 `dist/game-mcp.js`；`.gitignore` 补 `node_modules` / `dist` | M0 冻结协议 | `node dist/game-mcp.js` 可启动 |
+| T7.1 | 工程骨架（**已定放本仓库，Q3**） | `Tools/game-mcp/`：Node ≥ 18（实测 v22）、TypeScript、`@modelcontextprotocol/sdk`、打包单文件 `dist/game-mcp.js`；`.gitignore` 补 `node_modules` / `dist` | M0 冻结协议 | `node dist/game-mcp.js` 可启动 |
 | T7.2 | 桥客户端 | `src/bridge/*`：读 `session.json`、按 `projectPath` 匹配、`GAME_AGENT_SESSION=<pid>` 覆盖、多候选报 `BRIDGE_BUSY` 列 pid；WS 连接、`hello` 握手、重连、5s `ping`、请求超时 | T7.1 | 桥未起时回 `BRIDGE_UNREACHABLE` 且不挂起 |
 | T7.3 | 13 工具 | `src/tools/*`：`game_help / manifest / describe / observe / query / events / screenshot / wait / click / input / set / drag / invoke`；参数 schema 固定；`expectSeq` / `dryRun` 透传 | T7.2 | 工具面恒定 13 个，与设计草案 §5.1 一致 |
 | T7.4 | 渲染器 | `src/render/*`：紧凑文本（头部 `flow/state + seq + flags(含 paused)`、窗口列表、控件行 ≤ 120 字符、`hints` 段、`gameplay` 单行 JSON）+ `structuredContent` 双通道；按 token 预算（`screen` ≈ 800）分级丢弃（label 细节 → 次要控件 → 非 primary gameplay），必须保留 `truncated` 与 `more`；错误结果 `isError: true`，首行 `✗ <code> <message>`、次行 `hint` | T7.3 | 纯文本客户端仅靠 text 即可完成任务 |
 | T7.5 | 策略与审计 | `src/policy/*`：`policy.json` + 桥侧 `GameAgent.Policy()` 双侧校验（桥为准）；`denyActions / denyRisk / denyNodes / allowGm / requireConfirmRisk / maxStepsPerMinute`；命中 `requireConfirmRisk` 时**不自动拒绝**而是回 `POLICY_DENIED` + hint「需用户确认后带 `confirm: true` 重试」（`confirm` 不进桥协议）；审计写 `Logs/game-agent/<日期>.jsonl` | T7.3 | `external` / `irreversible` 未确认被拒；审计可还原一次完整操作链 |
-| T7.6 | `init` / `doctor` | `bin/game-mcp`：`init [--agent claude-code\|codex\|workbuddy\|antigravity\|generic\|all]` 幂等写 MCP 配置 + 带标记短桩块（`<!-- game-agent:begin/end -->`，可 `--remove`）；`doctor` 检查 Play 状态、`session.json`、端口 / token、`hello`、`gapVersion`、策略文件、各客户端配置路径，输出可执行修复建议 | T7.2 | 重复 `init` 幂等；`doctor` 在「没进 Play」时明确提示先进入 Play |
-| T7.7 | 守则文本 | 12 条守则 + 反模式，单一真源，三层送达（server instructions / `game_help` / 仓库短桩） | T7.3 | 守则文本只存一份，三处同源 |
+| T7.6 | `init` / `doctor`（**短桩落点已定，Q1**） | `bin/game-mcp`：`init [--agent claude-code\|codex\|workbuddy\|antigravity\|generic\|all]` 幂等写 MCP 配置；**短桩只写仓库根 `CLAUDE.md`** 的带标记块（`<!-- game-agent:begin/end -->`，可重复运行、可 `--remove`），**不创建也不写 `AGENTS.md`**——其他客户端只写 MCP 配置并输出可人工粘贴的短桩片段；`doctor` 检查 Play 状态、`session.json`、端口 / token、`hello`、`gapVersion`、策略文件、根 `CLAUDE.md` 标记块是否存在、各客户端配置路径，输出可执行修复建议 | T7.2 | 重复 `init` 幂等且不产生重复块；`doctor` 在「没进 Play」时明确提示先进入 Play；`init --agent codex` 不触碰 `AGENTS.md` |
+| T7.7 | 守则文本 | 12 条守则 + 反模式，单一真源，三层送达（server instructions / `game_help` / 根 `CLAUDE.md` 短桩） | T7.3 | 守则文本只存一份，三处同源 |
 | T7.8 | mock 桥（并行用） | 一个 Node 侧 mock 桥，按冻结协议回假快照 / 回执 | M0 冻结协议 | 网关在桥未完成时也能跑协议回归 |
 
-**M7 验收（整体）**：Claude Code 端到端跑通设计草案 P0 的四条验收；同一任务在第二个 Agent 上行为一致（回执结构、错误码、守则生效）。
+**M7 验收（整体）**：**Claude Code 端到端**跑通设计草案 P0 的四条验收（首个 Agent 已定，Q4）；同一任务在第二个 Agent 上行为一致（回执结构、错误码、守则生效）。
 
 ## 10. M8 安全与工程化（2–3 人日）
 
@@ -219,8 +222,9 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 - **关键路径**：M0 → M1 → M2 → M3 → M4 → M5 → M6 → M8。M7 靠协议冻结 + mock 桥并行，不占关键路径。
 - **可提前并行**：M0 的 S1–S4 可分给不同人同时验；T5.0（夹具窗口）可与 M2 并行；T2.6（映射表回填）随手做。
 - **协议冻结是分水岭**：M0 出口必须产出 `gap-v1` 契约文件，之后桥与网关各自按契约推进，接口变更走「只增不改」。
-- **提交策略**：继续在 `feature/mcp` 上按里程碑提交，一个里程碑一个可验收 commit（消息前缀 `feat(game-agent):`）；每完成一个里程碑回填技术实现文档对应章节（尤其 §4.2 映射表、§12 风险结论）；网关单独目录 `Tools/game-mcp/`。
-- **不要做的事**：不改 `Global/Global.lua`、不改 `GenConfig` / 不重新生成 XLua wrap、不改 `UIWindowNames / UIConfig`（除 T5.0 夹具登记）、不包装 `UIUtil / UIManager` 业务函数、不新建 Lua 顶层目录、不为桥加编译宏或构建门禁（Editor 程序集结构性保证）。
+- **提交策略**：继续在 `feature/mcp` 上按里程碑提交，一个里程碑一个可验收 commit（消息前缀 `feat(game-agent):`）；每完成一个里程碑回填技术实现文档对应章节（尤其 §4.2 映射表、§12 风险结论）；网关单独目录 `Tools/game-mcp/`（本仓库内，Q3）。
+- **根 `CLAUDE.md` 由 `game-mcp init` 维护**（Q1）：M0–M6 期间**不手写**短桩（此时 `game_help` 尚不存在，写了会指向不存在的工具）；M7 的 T7.6 首次 `init` 时创建该文件并写入带标记块，之后只做幂等替换 / `--remove`。
+- **不要做的事**：不改 `Global/Global.lua`、不改 `GenConfig` / 不重新生成 XLua wrap、不改 `UIWindowNames / UIConfig`（除 T5.0 夹具登记）、不包装 `UIUtil / UIManager` 业务函数、不新建 Lua 顶层目录、不为桥加编译宏或构建门禁（Editor 程序集结构性保证）、**不创建 / 不写 `AGENTS.md`**（Q1）。
 
 ## 13. 粗估工作量（单人、熟悉本工程）
 
@@ -239,15 +243,23 @@ M0 探针 ──► 冻结协议 ──┬─► M1 桥骨架 ─► M3 动作 �
 | M9 增强 | 2–4 | P1 / P2 |
 | **全量** | **约 21–30** | 估算，非承诺；实际受夹具与真实玩法接入影响 |
 
-## 14. 待确认事项
+## 14. 已决策事项（Q1–Q6 定稿）
 
-| # | 事项 | 建议 |
-|---|---|---|
-| Q1 | 仓库根没有 `CLAUDE.md` / `AGENTS.md`，网关 `init` 的短桩写到哪里 | 建议新建根 `AGENTS.md`（Codex / 通用）与根 `CLAUDE.md`（Claude Code），各写 3–5 行带标记短桩；或首版只写 MCP 配置、短桩手工贴 |
-| Q2 | 是否允许新增 `DemoAgentFixture` 测试窗口（会动 `UIWindowNames` / `UIConfig` 并新增 prefab） | 建议允许——没有它，M5 的 input / set / drag 无法验收 |
-| Q3 | 网关放仓库内 `Tools/game-mcp/` 还是独立仓库 | 建议先放仓库内（版本与协议同步），稳定后再拆 |
-| Q4 | 首个端到端 Agent 选哪个 | 建议 Claude Code（本仓库已有 `.claude/` 与 `Assets/CLAUDE.md` 体系），第二个再接 Codex / WorkBuddy / Antigravity |
-| Q5 | M0 之后是否先冻结协议再并行，还是等桥跑通再定 | 建议 M0 出口即冻结（只增不改），否则网关无法并行 |
-| Q6 | 是否接受 Lua provider 落 `Util/GameAgent/`（`Util` = 业务工具类，可热更） | 技术实现已如此定；确认后不需改 |
+六项已全部拍板，计划按此执行；后续如需推翻，改本文并在两份文档同步。
+
+| # | 事项 | 决策 | 落地影响 |
+|---|---|---|---|
+| Q1 | 网关 `init` 的短桩写到哪里 | **新建仓库根 `CLAUDE.md` 作为唯一短桩落点；不建、不写 `AGENTS.md`**（使用者在外部自行解决） | T7.6 只对根 `CLAUDE.md` 写带标记块；其他客户端只写 MCP 配置 + 输出可粘贴片段；`doctor` 检查根 `CLAUDE.md` 标记块；M0–M6 不手写短桩（见 §12） |
+| Q2 | 是否允许新增 `DemoAgentFixture` 测试窗口 | **允许** | T5.0 照原计划执行：新增 `UI/Demo/DemoAgentFixture/` + prefab，并登记 `UIWindowNames.lua` / `UIConfig.lua`；这是 `UIWindowNames / UIConfig` 的**唯一**允许改动点（§12） |
+| Q3 | 网关放仓库内还是独立仓库 | **放本仓库 `Tools/game-mcp/`**（版本与协议同步，稳定后再议拆分） | T7.1；`.gitignore` 补 `Tools/game-mcp/node_modules`、`dist`；协议契约文件落 `Tools/game-mcp/protocol/gap-v1.json` |
+| Q4 | 首个端到端 Agent | **Claude Code**（本仓库已有 `.claude/` 与 `Assets/CLAUDE.md` 体系），第二个再接 Codex / WorkBuddy / Antigravity | M7 验收以 Claude Code 为准；其余客户端在 M9 / P1 补齐一致性验证 |
+| Q5 | 协议冻结时机 | **M0 出口即冻结**（只增不改） | M7 可与 M2–M6 并行；T7.8 mock 桥按冻结契约实现；接口变更走「只增不改」并回填两份文档 |
+| Q6 | Lua provider 落点 | **接受 `Assets/Main/LuaScripts/Util/GameAgent/`** | 不新建 Lua 顶层目录、不改 `Global/Global.lua`、懒加载；技术实现无需改动 |
+
+### 14.1 决策引出的后续动作（已并入任务表）
+
+- **根 `CLAUDE.md` 的创建时机**：由 T7.6 的首次 `game-mcp init` 创建（幂等、可 `--remove`）。在此之前不手写——否则短桩会指向尚不存在的 `game_help`。
+- **`AGENTS.md` 边界**：网关任何子命令都**不创建、不修改** `AGENTS.md`；`doctor` 若发现其他客户端缺规则文件，只输出建议文本，不代写。
+- **夹具窗口的隔离**：`DemoAgentFixture` 只从开发态入口打开（不进正式流程的窗口路由），避免污染现有 Demo 流程与自动化冒烟路径。
 
 [PROTOCOL]: 变更时更新此头部，然后检查 Docs/CLAUDE.md 成员清单；范围变更（尤其是否扩展到 Player 构建 / 设备）需同步设计草案 §1.3、§9 决策表。

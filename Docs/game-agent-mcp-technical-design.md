@@ -155,17 +155,19 @@ Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（�
   Schema.lua              参数校验（类型/必填/范围/枚举）与 describe 输出
   Pack/（可选）            本游戏 Pack：LianLianPack.lua 等
 
-Tools/game-mcp/                             网关（独立 Node 工程，仓库内但非 Unity 资产）
+Tools/game-mcp/                             网关（独立 Node 工程，同仓但非 Unity 资产；已定不拆独立仓库）
   src/bridge/*            会话发现、WS 客户端、重连、协议映射
   src/tools/*             13 个 MCP 工具定义与参数 schema
   src/render/*            紧凑文本渲染器、截断/分页、双通道组装
   src/policy/*            风险闸、deny 规则、审计落盘
   src/clients/*           客户端适配表（配置写入方式）
+  protocol/gap-v1.json    M0 冻结的协议契约（method / 错误码 / Snapshot / Receipt 字段）
   bin/game-mcp            init / doctor 子命令
 ```
 
 - C# 落 `Assets/Editor/GameAgent/`：与既有 `Assets/Editor/UIRecognize/`、`Assets/Editor/VEngine/` 同级，不触碰运行时目录，也就不存在「C# 目录是否合规则」的争议。
-- 网关放 `Tools/game-mcp/`（母工程曾有 `Tools/`，本工程未包含），Node ≥ 18 + 官方 `@modelcontextprotocol/sdk`，构建产物单文件可分发；不引入运行时重依赖。
+- 网关放**本仓库** `Tools/game-mcp/`（母工程曾有 `Tools/`，本工程未包含；已定同仓，协议与桥同步演进），Node ≥ 18 + 官方 `@modelcontextprotocol/sdk`，构建产物单文件可分发；不引入运行时重依赖。`.gitignore` 需补 `Tools/game-mcp/node_modules`、`dist`。
+- 守则短桩**只写仓库根 `CLAUDE.md`**（带标记块，幂等 / 可 `--remove`）；**不创建也不修改 `AGENTS.md`**。
 - 桥开关：`Tools/Game Agent/Enabled`（EditorPrefs，默认关），端口与 `allowGm` 也走 EditorPrefs；不需要命令行参数（Editor-only）。
 
 ## 2. 运行时架构与线程模型
@@ -450,8 +452,8 @@ Pack 注册 API（`Util/GameAgent/Registry`）：
 ### 8.5 会话发现、init 与 doctor
 
 - 发现：读 `<cwd 或 --project>/Temp/game-agent/session.json`；按 `projectPath` 匹配；多候选报 `BRIDGE_BUSY` 并列 pid；`GAME_AGENT_SESSION=<pid>` 覆盖。
-- `game-mcp init [--agent claude-code|codex|workbuddy|antigravity|generic|all]`：按内置客户端适配表写 MCP 配置（幂等替换同名 server），并在对应规则文件（`CLAUDE.md` / `AGENTS.md` 等）写入带标记的短桩块；`--remove` 清除。适配表路径与键名以各客户端官方文档为准，作为可更新数据文件维护。
-- `game-mcp doctor`：检查 Editor 是否在 Play 模式（`session.json` 存在且 `pid` 存活）、端口 / token 是否通、`hello` 握手、`gapVersion` 兼容、策略文件、各客户端配置是否指向本工程；输出可执行的修复建议（如「请先进入 Play 模式」）。
+- `game-mcp init [--agent claude-code|codex|workbuddy|antigravity|generic|all]`：按内置客户端适配表写 MCP 配置（幂等替换同名 server）；**带标记的短桩块只写仓库根 `CLAUDE.md`**（`<!-- game-agent:begin/end -->`，可重复运行、`--remove` 清除）——**不创建也不修改 `AGENTS.md`**（使用者在外部自行处理），其他客户端仅输出可人工粘贴的短桩片段。适配表路径与键名以各客户端官方文档为准，作为可更新数据文件维护。
+- `game-mcp doctor`：检查 Editor 是否在 Play 模式（`session.json` 存在且 `pid` 存活）、端口 / token 是否通、`hello` 握手、`gapVersion` 兼容、策略文件、各客户端配置是否指向本工程、根 `CLAUDE.md` 标记块是否存在；输出可执行的修复建议（如「请先进入 Play 模式」），对缺失的其他客户端规则文件只给建议、不代写。
 
 ## 9. 性能与稳定性预算（Editor 放宽）
 
@@ -472,7 +474,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 
 ### 10.1 桥侧（Editor 内，Unity Test Framework 1.1.33）
 
-- 夹具：现有 Demo 四窗口（`DemoLoading / DemoMain / DemoQuick / DemoSecond`）+ `UICommonMessageBar` 足够覆盖：普通窗口、模态弹窗（遮罩）、返回、toast。
+- 夹具：现有 Demo 四窗口（`DemoLoading / DemoMain / DemoQuick / DemoSecond`）+ `UICommonMessageBar` 覆盖普通窗口、模态弹窗（遮罩）、返回、toast；**另新增 `DemoAgentFixture`（已获批）** 覆盖 input / Toggle / Slider / Dropdown / ScrollRect / 长列表（含虚拟列表）/ 同名兄弟节点 / 置灰按钮 / 长按按钮——落 `Assets/Main/LuaScripts/UI/Demo/DemoAgentFixture/`（`Config.lua` + `View.lua`）+ `Assets/Main/Prefabs/UI/Demo/DemoAgentFixture.prefab`，登记 `UIWindowNames.lua` / `UIConfig.lua`（这是这两个文件唯一允许的桥相关改动），只在开发态入口打开。
 - 用例：nodeId 稳定性（重开窗口后不变）、同名兄弟消歧、遮挡（`DemoQuick` 打开时点 `DemoMain` 按钮 → `NODE_OCCLUDED`）、`expectSeq` 过期（观察后先开弹窗再点）、`stopClicking`、输入框写入回读、拖拽滚动、`dryRun`、macro 失败即停、事件不漏（`since` 游标）、`wait` 四种条件、超时、暂停（`GAME_PAUSED`）、退出播放态后 `BRIDGE_UNREACHABLE`。
 - 单元层：nodeId 生成、digest、裁剪、schema 校验、policy 匹配、RFC6455 帧编解码（若走备选方案）用纯函数测。
 - 生命周期专项：**默认域重载**与**关闭域重载（Enter Play Mode Options）**两种配置都要跑一遍进入 / 退出播放态。
@@ -496,10 +498,10 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 | T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单 |
 | T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码 |
 | T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |
-| T5 | `input / set / drag` + 写入回读 | 输入框 / 开关 / 滑条 / 滚动各自通过用例 |
+| T5 | `input / set / drag` + 写入回读（**前置：补 `DemoAgentFixture` 夹具窗口**，已获批） | 输入框 / 开关 / 滑条 / 滚动各自通过用例 |
 | T6 | Pack 注册 API + `query` + `invoke`（`Plan` + 桥逐步执行 + `Evaluate`）+ alias + describe / manifest | 新增一条 query 与一条 macro 只改 Pack 文件 |
 | T7 | 风险分级、policy 双侧校验、`gm` 开关（EditorPrefs）、审计、限流、幂等 | `external` / `gm` 默认不可用；审计可还原操作链 |
-| T8 | 网关 13 工具 + 渲染器 + stdio + init / doctor + 客户端适配表 | Claude Code / Codex / WorkBuddy / Antigravity 同一任务行为一致 |
+| T8 | 网关 13 工具 + 渲染器 + stdio + init / doctor + 客户端适配表（短桩只写根 `CLAUDE.md`） | **首个 Agent（Claude Code）端到端通过**；Codex / WorkBuddy / Antigravity 在 P1 补齐同一任务行为一致 |
 | T9 | 截图（帧末抓取、降采样、标注） | 多模态客户端可核对布局；纯文本路径不受影响 |
 | T10 | 测试套件（UTF PlayMode）+ 结构门禁 | §10 全部用例通过；运行时程序集无桥引用 |
 
@@ -507,7 +509,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 
 | # | 项 | 说明 | 处置 |
 |---|---|---|---|
-| R1 | `HttpListener` 在 Unity Editor（Mono）下是否可用 | 未实测；不可用则退回 TcpListener + 手写 RFC6455 | T1 首日 spike，两条路都留好接口 |
+| R1 | `HttpListener` + WebSocket 在 Unity Editor（Mono）下是否**运行期**可用 | 编译期已确认：Editor 编译引用 `unity-4.8-api/System.dll` 含 `AcceptWebSocketAsync` / `HttpListenerWebSocketContext`；运行期未实测 | M0 的 S1 spike 验一次；不可用则退回 TcpListener + 手写 RFC6455，两条路都留好接口 |
 | R2 | 组件 `transform` 回溯取路径的正确性 | 组件表按 InstanceID 存，`AddComponent` 路径经驻留 id（§0.2） | 已用回溯方案规避；T2 首日验证「组件 transform 一定是窗口根的后代」 |
 | R3 | 未绑定 Lua 组件的 UGUI 交互节点 | 补扫可能漏自定义交互脚本 | T2 输出「补扫命中但无 Lua 组件」的清单，人工确认是否需要 Pack 适配 |
 | R4 | 虚拟化列表（`UILoopListView2` 等）cell 键提取 | 无统一业务键 | Pack 提供 cellKey 提取器；缺省用 `[#index]`，稳定性随滚动变化，回执标注 |

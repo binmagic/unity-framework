@@ -323,7 +323,7 @@ alias @nav.stage → Main#Panel/BtnStage「进入关卡选择」
 
 1. MCP `initialize` 的 **server instructions**（支持该字段的客户端自动获得）；
 2. `game_help` 工具的返回值（所有客户端兜底）；
-3. 仓库短桩（`AGENTS.md` / `CLAUDE.md` 等被各 Agent 自动读入的 3–5 行）：只写「操作游戏前先调 game_help 并遵守」。
+3. 仓库短桩（被 Agent 自动读入的 3–5 行）：本仓库**只维护根 `CLAUDE.md`** 一个落点，只写「操作游戏前先调 game_help 并遵守」；`AGENTS.md` 等其他客户端的规则文件由使用者在外部自行处理，网关不创建也不改写。
 
 守则正文（12 条）：
 
@@ -376,8 +376,8 @@ alias @nav.stage → Main#Panel/BtnStage「进入关卡选择」
 ### 7.3 接入与配置注入（`game-mcp init` / `doctor`）
 
 - 一份真源：网关自己的「客户端适配表」（claude-code / codex / workbuddy / antigravity / 通用 JSON），记录：MCP 配置方式（文件位置或 CLI 命令）、配置文件格式、本客户端的全局规则文件名（如 `CLAUDE.md`、`AGENTS.md`）——路径与键名由各客户端官方文档确定，适配表按客户端版本可更新，不写死在文档里。
-- `game-mcp init [--agent <名字>|all]`：① 写入/合并该客户端的 MCP 配置条目（同一 server 名幂等替换）；② 在对应规则文件写入带标记的短桩块（`<!-- game-agent:begin --> … <!-- game-agent:end -->`，可重复运行、可 `--remove` 清除）；③ 输出人工可复制的 JSON 片段，供未知客户端手贴。
-- `game-mcp doctor`：检查 Editor 是否处于 Play 模式、`session.json` 是否可读、端口/token 是否通、协议版本是否兼容、策略文件、各客户端配置是否指对路径。
+- `game-mcp init [--agent <名字>|all]`：① 写入/合并该客户端的 MCP 配置条目（同一 server 名幂等替换）；② **短桩只写仓库根 `CLAUDE.md`** 的带标记块（`<!-- game-agent:begin --> … <!-- game-agent:end -->`，可重复运行、可 `--remove` 清除）——**不创建也不修改 `AGENTS.md`**（使用者在外部自行解决），其他客户端仅输出可人工粘贴的短桩片段；③ 输出人工可复制的 JSON 片段，供未知客户端手贴。
+- `game-mcp doctor`：检查 Editor 是否处于 Play 模式、`session.json` 是否可读、端口/token 是否通、协议版本是否兼容、策略文件、各客户端配置是否指对路径、根 `CLAUDE.md` 标记块是否存在；对缺失的其他客户端规则文件只给建议，不代写。
 
 ## 8. 安全、权限与边界
 
@@ -405,12 +405,15 @@ alias @nav.stage → Main#Panel/BtnStage「进入关卡选择」
 | D8 | 契约与实现分文档 | 本文锁契约与范围，落点与代码约束在技术实现文档；两者冲突时范围以本文为准、实现以技术实现为准 |
 | D9 | **仅支持 Unity Editor（Play 模式）** | 放弃真机/小游戏/独立包，换来：桥落 Editor 程序集、运行时零改动、无编译宏与构建门禁、无 IL2CPP 与平台 socket 风险；代价是只能在开发机用 |
 | D10 | 桥对 Lua **单向调用** + 事件**拉取** | 桥在 Editor 程序集，不能被运行时程序集引用，所以 Lua 不依赖任何桥类型；Lua 侧自己维护事件缓冲，由桥拉取合并。代价是事件不是推送式（延迟 ≤ 一帧） |
+| D11 | 守则短桩**单一落点：仓库根 `CLAUDE.md`**；不创建也不写 `AGENTS.md` | 短桩同源、只维护一份、幂等可清除；代价是其他客户端的规则文件由使用者在外部自行处理（网关只输出可粘贴片段） |
+| D12 | 网关放**本仓库 `Tools/game-mcp/`**，不拆独立仓库 | 协议契约与桥同仓同步演进、一次提交即可对齐；代价是仓库多一个 Node 工程（`node_modules` / `dist` 需 ignore） |
+| D13 | 允许新增 `DemoAgentFixture` 测试夹具窗口 | 没有它 input / set / drag 等动词无验收载体；代价是动了 `UIWindowNames` / `UIConfig`（这是唯一允许的改动点），夹具只在开发态入口打开、不进正式流程 |
 
 ## 10. 分期落地与验收
 
 ### P0 骨架（Unity Editor Play，单游戏，单 Agent 端到端）
 
-范围：桥（Editor 程序集 + `EditorApplication.update` 泵）+ 自动扫描 + 核心动词（click/input/set/drag/wait）+ `core.*` 查询 + 事件环 + 网关 stdio + `game_help/manifest/describe/observe/click/input/wait/events/query/invoke` + 守则 + Claude Code 接入 + `init/doctor`。
+范围：桥（Editor 程序集 + `EditorApplication.update` 泵）+ 自动扫描 + 核心动词（click/input/set/drag/wait）+ `core.*` 查询 + 事件环 + 网关 stdio + `game_help/manifest/describe/observe/click/input/wait/events/query/invoke` + 守则 + 首个 Agent（Claude Code）接入 + `init/doctor`（短桩写根 `CLAUDE.md`）+ 测试夹具窗口 `DemoAgentFixture`。
 
 验收：
 1. 新会话不读代码，仅凭 MCP 回答「你现在在哪个界面、有哪些按钮能做什么」。
