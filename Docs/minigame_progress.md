@@ -100,6 +100,7 @@
 | `taptap-cli` 安装（2026-12-25） | ✅ `npm i -g @taptap/cli` → `taptap-cli version 2026.12.25`；`auth status`：`hasAccessToken=false`（未登录） |
 | `Tools/taptap_upload.sh`（T2.5，2026-12-25） | ✅ 新增：`--preflight`（zip 根级 game.json+game.js，69 条目 19MB）与 `--dry-run` 均跑通；CLI 侧 `archive_preflight`：entrypoint=game.json、violations=[]、warnings=[]；真实上传待登录+正式 AppID |
 | D2-b/D4-a（TAPTAP_* 命令串）批处理编译（2026-12-25 下午，WebGL 宏含 `TAPTAP_MINIGAME;MINIGAME`） | ✅ `exit=0`，日志 0 条 `error CS`（约 4 分钟）；`Assembly-CSharp.dll` 内确认含 `CheckSessionAsync`/`GetSystemInfoField` 等新方法（`CheckSessionOption/GetPrivacySettingOption/RequirePrivacyAuthorizeOption` 的 success/fail/complete 与 `needAuthorization/privacyContractName/errMsg` 字段名编译通过）；Unity 回写的 `MOREMOUNTAINS_NICEVIBRATIONS` 已 `git checkout` 还原 |
+| 统一服务层 S1（广告）批处理编译 + Mock 冒烟（2026-12-25 傍晚） | ✅ 编译 `exit=0`、0 条 `error CS`（`TapTapAdService` typed 实现按反射 dump 签名一次编过）；`MiniGameServicesSmokeTest.Run` **PASS=25 / FAIL=0**（caps/prepare/show ended/cancel/no-fill/banner 生命周期/插屏/预留命令 UNSUPPORTED/reqId 容错/缓存键）；事件回传段（Fire→Lua）批处理下 GameEntry 未初始化仅验证到缓存，运行时链路留 S2 Editor  playmode / T3 真机 |
 
 ### 1.7 TapTap 构建器 / 产物校验 / 导出实跑（T2 + T3.1 预演，✅ 2026-12-25）
 
@@ -113,6 +114,22 @@
 | 配置资产（T2.4 / D3-a） | `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` | 插件首次 `Init()` 已生成；入库前把占位 Appid 清空（DST 是本机绝对路径）；`.gitignore` 追加忽略插件导出自建的 `Assets/TJ-WASM-SDK-V2/` |
 | 实跑产物（T3.1 预演 + opt1） | `../TapTapBuild/`（仓库外） | **opt1 后**：`game.zip` 16.14MB（剔符号）、`game_wasm_split.zip` 19.02MB（全量、`isWasmSplitSupport=true`）、最大 `wasm.br` 8.05MB；`game.json`：`deviceOrientation=portrait`、`productName=MyUnity`、`productVersion=0.1`、`convertToolVersion=2.0.22`（基线 18.42/21.31/10.36MB 见导出报告 §2） |
 | 实跑修掉的问题 | 见报告 §3 F1–F8 | XLuaGen 需 WebGL 重生成（F1）；P0 链接被插件 `ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过但成运行时地雷（F2/R1）；`BuildTargetGroup.WebGL` 显式判后端（F3）；`showStatusBar/networkTimeout` 缺失改 NOTE（F4）；文本扫描降 WARN（F5）；split zip 读真实分包标志（F6）；构建副作用还原 + `TJ-WASM-SDK-V2/` 忽略（F7/F8） |
+
+### 1.8 统一服务层 S1（广告，✅ 2026-12-25 傍晚，D11 收窄后首切片）
+
+> 设计：[minigame_services_design.md](./minigame_services_design.md) §9.1 排期与实现期核实事实。
+
+| 项 | 落点 | 说明 |
+|---|---|---|
+| 契约层（S1.1） | `Assets/Main/Scripts/Framework/MiniGameServices/IAdService.cs` | `IAdService`（RewardPrepare/RewardShow/Banner*/InterstitialShow/Tick/Shutdown）+ `AdCaps` + `AdResult` + `MiniGameServiceError`（0~9） |
+| 路由器（S1.2） | `MiniGameServices.cs` | 按宏装配（Editor→Mock、WebGL+TAPTAP_MINIGAME→TapTapAdService，其余 null→UNSUPPORTED 不 mock 生产）；MG_CAPS/reqId/MG_LAST_RESULT/MG_AD_REWARD_READY 缓存；SHOW 前就绪守卫（契约级，各适配器统一）；Complete→`SendDataToGame("onMiniGameService")`；预留命令 MG_CLOUD_*/MG_RANK_*/MG_ACHV_* 回 UNSUPPORTED |
+| SDKManager 接线（S1.3） | `SDKManager.cs`、`EventId.cs`、`EventId.lua` | Initialize/Shutdown/OnUpdate(Tick) + SendDataToNative/GetDataFromNative 的 MG_ 路由 + HandleEvent `onMiniGameService`→`Fire(EventId.SDK_MiniGameService=6135)`（6061~6134 被 Lua 侧占用，取双侧空闲号） |
+| Mock（S1.4） | `MockAdProvider.cs` | 全能力 mock，Tick 帧驱动延迟队列；旋钮 MockEnded/MockPrepareErr/MockShowErr/MockDelaySec |
+| TapTap 适配器（S1.5） | `TapTapAdService.cs`、`Assets/Editor/PlatformBuild/TapTapAdApiDump.cs` | 反射 dump 核实 dll 签名（广告方法在 TapBase；`TapCreateRewardedVideoAdParam{adUnitId,multiton}` 无 adIntervals；`Style{left,top,width,height:int}`；OnClose.isEnded）→ typed 实现一次编过；激励视频按 unitId 缓存实例、PC caps 关 Banner/插屏 |
+| Lua 骨架（S1.6） | `DataCenter/MiniGame/MiniGameManager.lua`、`DataCenter.lua`、`GameMain.lua` | Init 订阅 SDK_MiniGameService→Broadcast "MiniGameServiceHandle"；reqId 自增+pending 回调；广告薄封装 7 个；GetCaps/IsAdRewardReady/GetLastResult；DataCenter 两步注册 + GameMain.Start/Exit 点火；luac -p 语法全过 |
+| 验收（S1.7） | `Assets/Editor/PlatformBuild/MiniGameServicesSmokeTest.cs` | 批处理编译 0 error + 冒烟 **PASS=25/FAIL=0**；事件回传运行时链路留 S2/T3 |
+
+**未完成（S2 起）**：Lua 广告 UI + `MiniGameAdConfig` 配置表（S2）；微信/抖音/4399 广告适配器（S3~S5）；真实广告位验证（等 AppID + R1）；服务端发奖风控 `/mg/ad/grant`（T5）。
 
 ---
 
@@ -134,7 +151,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | `PlatformWebGL`（微信） | 🟡 | 半成品：`InitPlatform` 只打日志；`SignIn` 调 `wx_Login("SDKManager","OnWxLoginCallback")`，而 `SDKManager` 里**没有** `OnWxLoginCallback` 方法（回调断链）；`SendMessage("SDKManager",...)` 依赖场景同名 GameObject，当前不存在 |
-| `PlatformServices` / `AuthService` / `IAuthProvider` / `IAuthBackend` / `MiniGameBridge` 统一层 | 🟡 | **能力层设计已定稿并收窄**（2026-12-25，[minigame_services_design.md](./minigame_services_design.md)，D11）：**本期只接广告**——`MiniGameServices` 路由器 + `IAdService` + MG_AD_* 命令串 + 四平台广告适配器 + Mock，S1 契约+TapTap 广告适配器可立即开工；**云存档/排行榜/成就暂不接**，事实核查与契约草案保留在设计 §10（命令前缀预留，调用回 UNSUPPORTED），将来接入零架构改动；**身份层（AuthService 等）代码仍 0 行**，随 T5；4399/TapTap 登录维持直接 `IPlatformNative`（D4-a/D5） |
+| `PlatformServices` / `AuthService` / `IAuthProvider` / `IAuthBackend` / `MiniGameBridge` 统一层 | 🟡 | **能力层 S1 已落地**（2026-12-25 傍晚，[minigame_services_design.md](./minigame_services_design.md)，D11 只接广告，见 §1.8）：`MiniGameServices` 路由器 + `IAdService` + Mock + TapTap 广告适配器（typed，dll 签名反射核实）+ Lua `MiniGameManager` 骨架，编译 0 error、冒烟 25/25；**S2 起**：Lua 广告 UI + MiniGameAdConfig、微信/抖音/4399 适配器；**云存档/排行榜/成就暂不接**（预留设计 §10，命令前缀预留回 UNSUPPORTED）；**身份层（AuthService 等）代码仍 0 行**，随 T5；4399/TapTap 登录维持直接 `IPlatformNative`（D4-a/D5） |
 | 抖音平台实现 | ❌ | 未开始 |
 | TapTap 平台实现 | ✅ T1+T2+D2/D4+opt1 | **T1 平台层 + T2 构建器/产物校验已完成**（2026-12-25，见 §1.5/§1.7）：`PlatformTapTap.cs` + `SDKManager` 分支 + `PlatformWebGL` 守卫收窄 + 日志脱敏 + `TapTapBuildInfo`/`TapTapMiniGameBuilder`/`TapTapArtifactValidator` + `MiniGameConfig.asset` 入库 + `BuildAll` 实跑出包。**D2-b/D4-a 已落**（2026-12-25 下午）：`TAPTAP_*` 命令串（CheckSession/隐私/系统信息）+ 维持直接 `IPlatformNative`。**opt1 减包已落**（2026-12-25 下午）：关 `profilingFuncs` → wasm.br 8.05MB 过 10MB 红线、split 19.02MB 过 20MB 上限，Errors:0，symbols 保留。**未完成**：正式 AppID 出包、T2.5 上传/自测码（`taptap-cli` 已装未登录）、可选 Wasm 分包优化（>6MB 建议线）、R1 缺失符号运行时验证、真机（T3.2–T3.4）。细化计划见 [taptap_implementation_plan.md](./taptap_implementation_plan.md)，实跑报告 [taptap_export_report.md](./taptap_export_report.md) |
 | 4399 激励视频 / 分享 | ❌ | 接口留白，未实现（`createRewardedVideoAd` 全局单例、`share` 无参数） |
@@ -185,6 +202,6 @@
 1. **TapTap 发布链路（最近一步）**：用户 `taptap-cli auth login --no-wait --json` → 点 `verification_url` 授权 → `taptap-cli overview --json` 拿 `developerId` → 建游（`package_type: "mini_app"`，需游戏名/分类/正式 AppID）→ ~~首次打包上传前必须问「云存档 / 排行榜 / 成就」接不接~~ **已拍板（D11）：三能力先不接，只接广告（设计见 [minigame_services_design.md](./minigame_services_design.md)）** → `Tools/taptap_upload.sh --app-id <id> --dev-id <id> --version 0.1.0 --yes`（内部即 `upload-mini-app-package` + `package-management +create-mini-app-version --qr-output`） → 模拟器/真机跑主界面（同时验 R1 缺失符号是否阻断启动链）。
 2. **解 P0**：补齐自定义 XLua C 扩展源码到 `WebGLPlugins/` 并加入 `xlua_webgl.cpp` include，重跑 base WebGL 构建，把 `minigame_step0_build.md` 跑成 `Succeeded`。TapTap 的 `ERROR_ON_UNDEFINED_SYMBOLS=0` 只是链接豁免，不能当解法；微信/抖音/4399 也依赖这条。
 3. **TapTap 减包 / Wasm 分包**：✅ opt1 已减包（关 `profilingFuncs`，wasm.br 10.36→8.05MB，过 10MB 红线，Errors:0）；平台 Wasm 分包降级为可选优化（>6MB 建议线，启动速度/iOS 内存），等 AppID + R1 后随 T3 评估，采集覆盖清单见计划 §2.3。
-4. **统一服务层 S1（可立即开工，不依赖 AppID/P0；D11 收窄为只接广告）**：按 [minigame_services_design.md](./minigame_services_design.md) 落契约 + 路由器 + MockAdProvider + TapTap 广告适配器 + Lua `MiniGameManager` 骨架（S1→S2 广告 UI + `MiniGameAdConfig`）；云存档/排行榜/成就暂不接（预留设计 §10，口径解除后按 §8 SOP 接入）；身份层 `PlatformServices/AuthService` 仍随 T5 四端一起做，把 4399 的 `PlatformMiniGame4399` 收编为 `MiniGame4399Runtime`（现落点保留即可）；TapTap 登录按 D4-a/D5 维持直接实现（D2-b 命令串已落，见计划 §2.1）。
+4. **统一服务层 S2（S1 已落，见 §1.8）**：按 [minigame_services_design.md](./minigame_services_design.md) 落 Lua 广告 UI（入口/发奖流程/降级提示）+ `MiniGameAdConfig` 配置表 + Editor playmode 验事件回传全链路；随后 S3 微信 / S4 抖音 / S5 4399 广告适配器；云存档/排行榜/成就暂不接（预留设计 §10，口径解除后按 §8 SOP 接入）；身份层 `PlatformServices/AuthService` 仍随 T5 四端一起做，把 4399 的 `PlatformMiniGame4399` 收编为 `MiniGame4399Runtime`（现落点保留即可）；TapTap 登录按 D4-a/D5 维持直接实现（D2-b 命令串已落，见计划 §2.1）。
 5. 微信纵切（纵切通了，4399 的登录/上报调用点照同一套接上）。
 6. 等 4399 侧给 SDK 文件与转换工具/包体规则，再启动 Phase 4b 真机联调。

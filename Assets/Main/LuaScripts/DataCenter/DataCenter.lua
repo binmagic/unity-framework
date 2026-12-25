@@ -12,11 +12,13 @@ local Managers =
 
 	GuideManager = "DataCenter.GuideManager.GuideManager",
 
+	MiniGameManager = "DataCenter.MiniGame.MiniGameManager",
 
 }
 
 -- 已经加载的manager
 ---@class DataCenter
+---@field MiniGameManager MiniGameManager
 ---@field ThroneActManager ThroneActManager
 ---@field SearchLodManager SearchLodManager
 ---@field ActSeasonWeekCardData ActSeasonWeekCardData

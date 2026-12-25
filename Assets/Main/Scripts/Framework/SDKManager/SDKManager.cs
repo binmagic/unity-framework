@@ -44,6 +44,9 @@ public class SDKManager : IGameController
 #endif
         Platform.InitPlatform("");
 
+        // 小游戏统一服务层（D11：本期只接广告）；按宏装配适配器，Editor 恒 Mock
+        MiniGameServices.Initialize();
+
         Version = Application.version;
 
 #if UNITY_EDITOR
@@ -75,6 +78,7 @@ public class SDKManager : IGameController
     public void Shutdown()
     {
         payCallback_ = null;
+        MiniGameServices.Shutdown();
     }
 
     // 设置PayManager回调
@@ -464,6 +468,8 @@ public class SDKManager : IGameController
         // 4399 的 JS→C# 响应走队列轮询（不依赖场景 GameObject）
         (Platform as PlatformMiniGame4399)?.Tick();
 #endif
+        // 统一服务层帧驱动（mock 延迟队列 / 未来 4399 广告 jslib 轮询）
+        MiniGameServices.Tick();
         lock (m_Events)
         {
             Dictionary<string, List<string>>.Enumerator enumerator = m_Events.GetEnumerator();
@@ -536,6 +542,13 @@ public class SDKManager : IGameController
                 case "onTapTapCheckSession":
                 case "onTapTapPrivacySetting":
                 case "onTapTapPrivacyAuthorize":
+                    break;
+                case "onMiniGameService":
+                    {
+                        // 统一服务层回传 → Lua MiniGameManager（启动即订阅；GameEntry.Event 为
+                        // AllowNoHandler|AllowMultiHandler，无 C# handler 不抛异常，无条件 DispatchCSEvent 到 Lua）
+                        GameEntry.Event.Fire(EventId.SDK_MiniGameService, data);
+                    }
                     break;
                 case "PermissionRecv":
                     {
@@ -741,11 +754,21 @@ public class SDKManager : IGameController
 
     public void SendDataToNative(string funcName, string data)
     {
+        // MG_ 前缀 → 统一服务层路由器（services_design §3），其余走平台层
+        if (MiniGameServices.IsServiceCommand(funcName))
+        {
+            MiniGameServices.SendCommand(funcName, data);
+            return;
+        }
         Platform.SendDataToNative(funcName, data);
     }
 
     public string GetDataFromNative(string funcName, string data)
     {
+        if (MiniGameServices.IsServiceCommand(funcName))
+        {
+            return MiniGameServices.GetData(funcName);
+        }
         return Platform.GetDataFromNative(funcName, data);
     }
 

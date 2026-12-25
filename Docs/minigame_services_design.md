@@ -1,6 +1,6 @@
 # 小游戏统一服务层设计：广告（云存档 / 排行榜 / 成就预留）
 
-> 状态：设计定稿（待评审） · 日期：2026-12-25 · **同日范围收窄：本期只接广告，云存档/排行榜/成就暂不接（用户拍板，D11）**
+> 状态：设计定稿（待评审）· **S1 已落地（2026-12-25 傍晚，编译 0 error + Mock 冒烟 25/25，见 §9.1）** · 日期：2026-12-25 · **同日范围收窄：本期只接广告，云存档/排行榜/成就暂不接（用户拍板，D11）**
 > 范围：四平台（微信 / 抖音 / TapTap / 4399）× **广告**；云存档/排行榜/成就的事实核查与设计要点保留在 §10「预留设计」，后续接入时按 §8 扩展 SOP 走，架构零改动
 > 上游：[minigame_plan.md](./minigame_plan.md) §1.3 能力矩阵 / §4 平台明细；[minigame_technical_design.md](./minigame_technical_design.md) §3 PlatformServices 构想
 > 关联：[taptap_implementation_plan.md](./taptap_implementation_plan.md) T4/T5、D4 决策；台账 [minigame_progress.md](./minigame_progress.md)
@@ -34,15 +34,18 @@ Lua 业务只认一套 `MG_*` 命令；接新平台 = 写一个适配器文件 +
 2. **4399 激励视频是全局单例**：重复创建会出问题，低版本返回 `undefined` 必须判空——适配器内做单例管理 + 判空，caps 用 `rewardSingleton` 声明。
 3. **能力面不齐**：4399 只有激励视频；TapTap PC 无 Banner/插屏——caps 如实声明，Lua 按 caps 决定入口显隐，**绝不按平台名分支**。
 
-### 1.2 TapTap 已核实的广告 API（2.0.22 包内）
+### 1.2 TapTap 已核实的广告 API（2.0.22 包内，S1.5 反射 dump 全量核实）
 
 | 项 | 事实 |
 |---|---|
-| 入口 | `Tap.CreateRewardedVideoAd/CreateBannerAd/CreateInterstitialAd/CreateCustomAd/CreateFixedBottomMiddleBannerAd`（**dll 封装**，方法名已在 `minihost-plugin.taptap.runtime.dll` 核实存在） |
-| 关键类型 | `TapCreateRewardedVideoAdParam`（含 `adUnitId/adIntervals/multiton`）、`TapRewardedVideoAdOnCloseResponse{isEnded}`、`ITapAdResizable/ITapAdVideoCloseable` |
-| 回调链路 | JS 侧 `ad.js → tj.create*Ad → ADOnLoad/ADOnError/ADOnVideoCloseCallback`（callbackId 机制）→ `TapExtManagerHandler` |
-| 待核实 | **参数字段全貌无源码，S1 实现时按 T1 方式编译验证**；兜底 jslib 直调运行时 `tap.createRewardedVideoAd`（ad.js 已证实运行时能力存在） |
-| 前置 | 需 IAA 广告位 ID（后台申请）；PC 端 Banner/插屏不支持 |
+| 入口 | 广告方法在 **`TapBase`（dll 封装）**，`Tap : TapBase` 继承静态访问：`Tap.CreateRewardedVideoAd/CreateBannerAd/CreateInterstitialAd/CreateCustomAd/CreateFixedBottomMiddleBannerAd`。Editor 下类型来自 `minihost-plugin.taptap.editor.dll`，构建时来自 runtime dll（方法名已 strings 核实一致） |
+| 激励视频 | `CreateRewardedVideoAd(TapCreateRewardedVideoAdParam{adUnitId:string, multiton:bool})` → `TapRewardedVideoAd`。**无 adIntervals 字段**（此前 strings 猜测有误）。`Load(Action<TapTextResponse> success, Action<TapADErrorResponse> failed)`；`Show(Action<TapTextResponse>, Action<TapTextResponse>)`（继承 TapBaseAd）；`OnClose(Action<TapRewardedVideoAdOnCloseResponse{isEnded:bool, callbackId, errMsg}>)`；`OnLoad(Action<TapADLoadResponse{rewardValue, shareValue, callbackId, errMsg}>)`；`OnError(Action<TapADErrorResponse{errCode:int, callbackId, errMsg}>)`；`Destroy()` |
+| Banner | `CreateBannerAd(TapCreateBannerAdParam{adUnitId, adIntervals:int, style:Style, styleRaw})` → `TapBannerAd`；**`Style{left,top,width,height:int}` 是顶层类型**；`Show(success,failed)` 继承；`Hide()` 同步无回调；`OnResize/OnError/OnLoad`；`Destroy()` |
+| 插屏 | `CreateInterstitialAd(TapCreateInterstitialAdParam{adUnitId})` → `TapInterstitialAd`；`Load(Action<TapTextResponse>, Action<TapADErrorResponse>)`；`OnClose(Action)`（无参）；`Show` 继承 |
+| 回调链路 | JS 侧 `ad.js → tj.create*Ad → ADOnLoad/ADOnError/ADOnVideoCloseCallback`（callbackId 机制）→ `TapExtManagerHandler`（主线程），**无需 Tick 轮询** |
+| PC 判定 | `Tap.GetSystemInfoSync().platform`（string）；`pc/windows/mac` 时 caps 关 Banner/插屏 |
+| 前置 | 需 IAA 广告位 ID（后台申请）；广告位 id 走 `MiniGameAdConfig` 配置表（S2），禁止硬编码 |
+| 勘察工具 | `Assets/Editor/PlatformBuild/TapTapAdApiDump.cs`（菜单 Build/TapTap/Dump Ad API，跨程序集反射 dump 方法/字段/泛型回调/嵌套类型，只读） |
 
 ### 1.3 微信 / 抖音 / 4399 关键事实
 
@@ -283,7 +286,7 @@ POST /mg/ad/grant   {uid, unitId, sceneTag, ended} → {ok}   # 风控：限频/
 
 | 阶段 | 内容 | 依赖 | 验收 |
 |---|---|---|---|
-| **S1 契约+骨架+TapTap 广告适配器**（可立即开工，无外部依赖） | `IAdService`/模型/路由器/caps/错误码/EventId/MockAdProvider/TapTapAdService（dll 字段编译验证）/Lua MiniGameManager 骨架 | 无（taptap 集合已在位） | 批处理编译 0 error；Editor Mock 模式广告全链路跑通（Lua 发命令→事件回传→缓存可读→ended 发奖） |
+| **S1 契约+骨架+TapTap 广告适配器** ✅ 2026-12-25 完成 | `IAdService`/模型/路由器/caps/错误码/EventId/MockAdProvider/TapTapAdService（dll 字段反射 dump 后 typed 编译验证）/Lua MiniGameManager 骨架 | 无（taptap 集合已在位） | ✅ 批处理编译 0 error；Mock 冒烟 25/25（命令→适配器→缓存全链路）；事件回传运行时链路留 S2 playmode/T3 |
 | **S2 Lua 广告 UI 与配置表** | 广告入口/发奖流程/降级提示 + `MiniGameAdConfig` | S1 | Mock 下广告 UI 全流程可玩；caps 驱动显隐与提示正确 |
 | **S3 微信广告适配器** | `WX.*Ad` 激励视频/Banner/插屏；UV 门槛 caps 处理 | 切 wechat 集合 + P0 解 | 微信开发者工具跑通激励视频发奖 |
 | **S4 抖音广告适配器** | TTSDK 覆盖面核实 → C# 或 jslib | douyin 集合 + TTSDK 装包 + P0 解 | 抖音开发者工具跑通激励视频发奖 |
@@ -293,6 +296,25 @@ POST /mg/ad/grant   {uid, unitId, sceneTag, ended} → {ok}   # 风控：限频/
 
 - 真机验证（含广告真实库存）仍被 **R1 缺失符号 + 正式 AppID** 阻塞，与 T3 同门槛；S1/S2 不受影响。
 - 估时：S1 约 1~1.5 人日，S2 约 1 人日，S3/S4 各约 1 人日（不含 P0），S5 架构 0.5 人日。（较四能力版本明显缩减）
+
+### 9.1 S1 执行排期（2026-12-25 开工，合计 7.5~10h ≈ 1~1.5 人日）
+
+| 子任务 | 内容 | 产出 | 估时 | 状态 |
+|---|---|---|---|---|
+| S1.1 | 契约层：`IAdService` 接口 + `AdCaps`/`AdResult` + `MiniGameServiceError`（0~9） | `Assets/Main/Scripts/Framework/MiniGameServices/IAdService.cs` | 0.5h | ✅ 2026-12-25 |
+| S1.2 | 路由器：Initialize 按宏装配（Editor→Mock、WebGL+TAPTAP_MINIGAME→TapTapAdService，其余 null→UNSUPPORTED 不 mock 生产）、caps/reqId/缓存/错误归一化/Complete 回传/EmitAdEvent/Tick | `MiniGameServices.cs` | 1.5h | ✅ 2026-12-25 |
+| S1.3 | SDKManager 接线（Initialize/SendDataToNative/GetDataFromNative 的 MG_ 路由、HandleEvent `onMiniGameService` case、OnUpdate Tick、Shutdown）+ EventId 双侧 `SDK_MiniGameService = 6135`（6061~6134 已被 Lua 侧占用，cs/lua 编号不同步，取双侧空闲号） | `SDKManager.cs`、`EventId.cs`、`EventId.lua` | 0.5h | ✅ 2026-12-25 |
+| S1.4 | MockAdProvider：全能力 mock，Tick 帧驱动延迟队列（WebGL 无线程）；旋钮 `MockEnded/MockPrepareErr/MockShowErr/MockDelaySec` | `MockAdProvider.cs` | 0.5h | ✅ 2026-12-25 |
+| S1.5 | TapTapAdService：先反射 dump dll 广告签名（`TapTapAdApiDump.Dump`，菜单 Build/TapTap/Dump Ad API）→ 按签名填 typed 实现 → 编译验证；兜底 jslib | `TapTapAdService.cs`、`Assets/Editor/PlatformBuild/TapTapAdApiDump.cs` | 2~3h（含 2 轮编译） | ✅ 2026-12-25：dump 核实广告方法在 TapBase（dll）、`TapCreateRewardedVideoAdParam{adUnitId,multiton}`（无 adIntervals）、`Style{left,top,width,height:int}`、`OnClose.isEnded`；typed 实现一次编过（§1.2） |
+| S1.6 | Lua 骨架：`MiniGameManager.lua`（Init 订阅→Broadcast "MiniGameServiceHandle"、reqId 自增+pending、广告薄封装、GetCaps/IsAdRewardReady/GetLastResult）+ DataCenter 两步注册 + GameMain.Start/Exit 点火 | `DataCenter/MiniGame/MiniGameManager.lua`、`DataCenter.lua`、`GameMain.lua` | 1h | ✅ 2026-12-25 |
+| S1.7 | 批处理编译 0 error + Mock 全链路验证 + 还原 Unity 副作用 + 文档回写 | 编译日志、台账/计划回写 | 1~1.5h | ✅ 2026-12-25：编译 0 error；`MiniGameServicesSmokeTest.Run` **PASS=25/FAIL=0**（caps/prepare/show ended/cancel/no-fill/banner 生命周期/插屏/预留 UNSUPPORTED/reqId 容错/缓存键）；事件回传运行时链路（Fire→Lua）留 S2 playmode/T3 真机；ProjectSettings 宏噪声已还原 |
+
+**S1 实现期核实的事实（修正/细化设计）：**
+- **事件桥全链路已核实**：C# `GameEntry.Event.Fire(EventId, string)` → `EventComponent.HandleEvent` → **无条件** `GameEntry.Lua.DispatchCSEvent(id, userData)` → Lua `GameMain.DispatchCSEvent` → `EventManager:DispatchCSEvent` → messenger 广播。且 `GameEntry.Event = new EventComponent(AllowNoHandler | AllowMultiHandler)`（GameEntry.cs:78）——**无 C# handler 不抛异常**。D2-b 时「Fire 无订阅者抛异常」的担忧对 GameEntry.Event 不成立（当时看的是 GameFramework EventPool 的默认模式）；D9「Lua 启动即订阅」仍保留为防御性纪律。
+- **MOCK_BACKEND 宏当前未定义**：Mock 装配改为 `UNITY_EDITOR` 恒 Mock（Editor 即开发环境）；生产 WebGL 未装配平台适配器时回 UNSUPPORTED，**不 mock 生产**。
+- **DataCenter 懒加载即单例**：`__index` 元表 require+New+缓存（GuideManager 同款 `BaseClass("XxxManager")` 不带 Singleton），MiniGameManager 沿用；方法风格①（local function + 末尾导出）。
+- **Lua JSON 用 rapidjson**（DataConfig/NetworkManager 同款）；Lua 调 SDK 用 `CS.GameEntry.Sdk:SendDataToNative/GetDataFromNative(key, "")`。
+- **广告不做登录前置拦截**（四端广告皆不强制登录）；`NotLogin` 错误码预留，§2 架构图该职责标注延后。
 
 ---
 
@@ -404,7 +426,7 @@ POST /mg/rank/load         {boardId, period, page}  → {entries:[RankEntry]}
 
 | # | 风险/待确认 | 应对 |
 |---|---|---|
-| R-A | TapTap 广告参数类型在 dll 中无源码，字段全貌未知 | S1 按 T1 方式编译验证；兜底 jslib 直调运行时 `tap.createRewardedVideoAd`（ad.js 已证实运行时能力存在） |
+| R-A | ~~TapTap 广告参数类型在 dll 中无源码，字段全貌未知~~ **已解除（S1.5）**：反射 dump 全量核实签名（§1.2），typed 实现编译 0 error；注意 Editor 用 editor dll、构建用 runtime dll，BuildAll 时再验一次 | 兜底 jslib 直调运行时 `tap.createRewardedVideoAd` 保留（ad.js 已证实运行时能力存在） |
 | R-C | 抖音 TTSDK C# 覆盖面未知（集合未安装） | S4 装包后核实，缺则 jslib；契约不变 |
 | R-F | 客户端判 ended 发奖有作弊面 | 一期埋点+限频，T5 服务端权威发奖（契约已预留 `/mg/ad/grant`） |
 | R-G | 4399「只做架构」口径 | S5 只落接口+mock，不实接；口径解除再排 |

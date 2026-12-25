@@ -2288,6 +2288,7 @@ local EventId = {
 	UnloadPreloadRes = 8002, -- 卸载预加载资源
 	CarUpgradeFinish = 6133, --改成车升级经验
 	CarRefitFinish = 6134, --改装车升级技能
+	SDK_MiniGameService = 6135, -- 小游戏统一服务层回传 CS那边是6135，这边也用这个（MiniGameManager 订阅）
 
 	Zendesk_ReCheck = 9000, -- 检测是否要显示客服红点
 	HideZendeskWindow = 9001, --关闭UI

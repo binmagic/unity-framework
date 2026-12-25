@@ -235,7 +235,7 @@
 
 ### T5 · 统一层与后端（延后，四端一起）
 
-- **能力层已先行设计并收窄（2026-12-25，D11）**：**本期只接广告**，云存档/排行榜/成就暂不接（事实核查与契约草案保留为预留设计）。统一服务层 `MiniGameServices` 设计见 [minigame_services_design.md](./minigame_services_design.md)（D5：能力层先统一，身份层维持现状；S1 契约+TapTap 广告适配器可立即开工，不依赖 AppID/P0）。
+- **能力层 S1 已落地（2026-12-25 傍晚，D11 只接广告）**：`MiniGameServices` 路由器 + `IAdService` + Mock + `TapTapAdService`（dll 广告签名反射核实后 typed 实现）+ Lua `MiniGameManager` 骨架，编译 0 error、冒烟 25/25；云存档/排行榜/成就暂不接（预留设计）。详见 [minigame_services_design.md](./minigame_services_design.md) §9.1 与台账 §1.8；S2 起 Lua 广告 UI + 配置表。
 - `PlatformServices / AuthService / IAuthProvider / IAuthBackend / MiniGameBridge`（设计文档 §3 有，代码 0 行）——身份层仍随本阶段。
 - 服务端：`GET https://cloud-miniapp.tapapis.cn/auth/v1/jscode2session`（`appid/secret/js_code/grant_type`）→ `openid/unionid` → `platform_identity` → account；`session_key` 不进客户端。
 - 服务端契约：本期只有广告发奖风控 `/mg/ad/grant`（services_design §7.2）；云存档/成就/全局榜降级 API 为预留草案（services_design §10.6，D11 暂不接），随本阶段或口径解除后实现。

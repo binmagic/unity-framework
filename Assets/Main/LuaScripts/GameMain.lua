@@ -29,6 +29,9 @@ local function Start()
     -- 初始化 LuaEntry（全局数据入口）
     LuaEntry:Init()
 
+    -- 小游戏统一服务层（D11：本期只接广告）：启动即订阅服务回传，先于任何服务调用
+    DataCenter.MiniGameManager:Init()
+
     -- 启动加载状态机（最终状态会启动游戏）
     AppStartupLoading:GetInstance():Startup()
 end
@@ -50,6 +53,11 @@ local function Exit()
     -- 销毁加载状态机和 LuaEntry
     AppStartupLoading:GetInstance():Delete()
     LuaEntry:Uninit()
+
+    -- 销毁小游戏统一服务层管理器（未加载则不触发懒加载）
+    if DataCenter:IsValid("MiniGameManager") then
+        DataCenter.MiniGameManager:Delete()
+    end
 end
 
 local function ShowTips(msg)
