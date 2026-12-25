@@ -1,0 +1,522 @@
+# 游戏智能体协议（GAP v1）与 game-mcp 技术实现文档
+
+> 对应设计：[game-agent-mcp-design.md](./game-agent-mcp-design.md)
+> 状态：**只写实现约束，不写代码**。范围与词汇以设计草案为准，实现方式与落点以本文为准。
+> **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落在 `Assets/Editor/`，运行时程序集零改动，不进任何 Player 构建。
+
+## 0. 已探明的现有代码约束
+
+本节每条都经代码核实并附位置，开工前逐条读完；与设计草案冲突时以本文的落点为准。
+
+### 0.1 UI 状态全在 Lua 侧，窗口身份不能读 GameObject 名
+
+`UIManager`（`Assets/Main/LuaScripts/Framework/UI/UIManager.lua`）持有全部运行时窗口状态：`self.windows`（存活窗口表，`:42`）、`self.windowsConfig`、`self.layers`（`:45`）、`self.windowStack` / `self.otherWindowStack`（`:63`）。窗口数据结构是 `UIWindow`（`Framework/UI/UIWindow.lua:17-32`）：`Name / Layer / Ctrl / View / PrefabPath / State / OpenOptions / CloseTimer / InstanceRequest`；状态枚举 `WindowState = { Create, Loading, Open, Close, Destroying }`（`UIManager.lua:32`）。
+
+**关键坑**：窗口 prefab 实例化后根节点被改名——`trans:SetName(_ToID(window.Name))`（`UIManager.lua:540`，`InnerCreateWindow`（`:522`）内），而 `_ToID` 是字符串驻留表（`Global/Global.lua:32` → `StringLookupTable.Get` → `Common/Opti/LuaStringLookupTable.cs:29` 的 `Add` 返回自增 **int**，`Get(int)` 在 `:36`）。
+
+**影响**：nodeId 的窗口段必须取 `UIWindow.Name`（Lua 数据），**不能**用 GameObject 名（那是数字串）。定位窗口根节点要经 Lua 侧返回 `window.View.gameObject`，不能靠 `GameObject.Find(窗口名)`。
+
+### 0.2 组件表以 InstanceID 为键，路径经驻留 id 解析
+
+视图通过 `self:AddComponent(UIButton, "Content/QuickBtn")` 绑定组件（示例 `UI/Demo/DemoMain/DemoMainView.lua:16-19`）。实现（`Framework/UI/Base/UIBaseContainer.lua:181-215`）：字符串路径先 `self.transform:Find(_ToID(var_arg))`，命中后以 `gameObject:GetInstanceID()` 为键登记到 `self.components[id][component_class]`（`:32` 建表、`:145` `RecordComponent`、`:138` `AddNewRecordIfNeeded`）。`Find(int)` 是扩展重载（`Assets/Main/Scripts/Common/Opti/UnityExtension.cs:756`），把驻留 id 换回字符串再查；另有 `FindChildEx`（`:639`）/ `FindChildIdEx`（`:652`）。容器提供 `Walk(callback, component_class)`（`:121`）、`GetComponent`（`:230`）、`GetComponents`（`:264`）、`GetComponentsCount`（`:281`）。
+
+组件实例字段（`Framework/UI/Base/UIBaseComponent.lua:35-55`，`__init` 起）：`view / holder / transform / gameObject / rectTransform / __name / instanceId / activeSelf`。
+
+**影响**：
+- 「已注册控件」的一等来源是遍历 `window.View.components`，无需猜 prefab 结构；未绑定 Lua 组件但挂了 UGUI 交互组件的节点，由 C# 侧 `GetComponentsInChildren` 补扫。
+- nodeId 的路径段**不要**复用 `AddComponent` 的入参（已被驻留成 id，且组件表按 InstanceID 存），改为**从组件 `transform` 回溯到窗口根**拼接名称，同名兄弟加 `[n]` 消歧。
+
+### 0.3 窗口生命周期有现成事件可挂
+
+- 打开完成：`UIManager:OnCreateWindow`（`:703`）置 `State = Open` 并广播 `EventId.OpenUI`（`:707`）。
+- 关闭：`EventId.CloseUI`（`:700`），另有 `BeforeCloseUI`（`Framework/UI/Message/EventId.lua:1720`）、`PlayCloseUIAnim`（`:1428`）；`OpenUI = 767`（`:763`）、`CloseUI = 821`（`:816`）；`OpenUIFormSuccess / CloseUIForm` 在 `:12` / `:14`。
+- 事件总线：`Framework/UI/Message/EventManager.lua`（`AddListener / RemoveListener / Broadcast`，全局单例，`Global.lua:41` 注入）。
+
+**影响**：`window.opened / window.closed` 事件由 Lua provider 订阅 `EventId.OpenUI / CloseUI` 写入自己的事件缓冲，桥拉取（§4.5）。不改 UIManager。
+
+### 0.4 层级与排序是确定的，遮挡可判定
+
+`UILayer.lua:20-79` 定义 10 层（World / Scene / Background / UIResource / Normal / Info / Dialog / Guide / TopMost / TopCanvas），每层有容器节点名、`PlaneDistance`、`OrderInLayer`（相邻层差 5000）；`UIManager` 按 `LayerOrder`（`UIManager.lua:26`）建层并 `overrideSorting`（`:68-95`），窗口挂在对应层容器下。
+
+**影响**：`Control.layer` 直接取 `window.Layer:GetName()`；遮挡判定用「Canvas sortingOrder + EventSystem 射线命中」双重确认，不靠层名硬编码顺序。
+
+### 0.5 输入走旧 Input Manager，指针注入只能走 EventSystem
+
+`ProjectSettings/ProjectSettings.asset:773` `activeInputHandler: 0`（旧输入），即 `StandaloneInputModule`；`Input.mousePosition` 不可写，无法「伪造输入设备」。
+
+**影响**：点击实现为——`EventSystem.RaycastAll(PointerEventData)` 校验最上层命中 → `ExecuteEvents` 依次派发 `pointerEnter / pointerDown / pointerUp / pointerClick`（必要时 `pointerExit`）。这是「与玩家同通路」的可实现上限：**走同一套事件与射线，但不是同一套硬件输入**。这些 API 都在 `UnityEngine.UI` / `UnityEngine.EventSystems`，Editor 程序集可直接调用。
+
+### 0.6 UIButton 有虚拟点击与防连点语义
+
+`Framework/UI/Component/UIButton.lua`：容器类（`:18`），根节点取原生 `Button`（`GetComponent_Button`，`UnityExtension.cs:1115/1120`）；提供 `Click()` 虚拟点击（`:61`，直接调 Lua 回调）、`SetOnClick`（`:68`）、`SetInteractable/SetEnabled`、`safeClickMode` 与 `stopClicking`（`:56-57`，连点保护，触发时 `UIUtil.ShowTipsId` 并 return）。另有 `ComponentExt/UIButton_LongPress.lua`。
+
+**影响**：`strict` 注入（射线 + ExecuteEvents）为主路径；`direct` 兜底（`unity_uibutton.onClick.Invoke()` 或 `UIButton:Click()`）必须在回执里标 `bypassUi: true`（表示未过射线）。**必须尊重 `stopClicking`**：命中连点保护时回执 `ok=false`、错误码 `NODE_DISABLED`（附 hint「连点保护中」），不能当成功。
+
+### 0.7 C#→Lua 有强类型代理先例，但桥**不能**用它
+
+`Assets/Main/Scripts/XLua/LuaScriptInterface.cs:12-18` 定义 `LuaScriptInterface.UIManager { OpenWindow / DestroyWindow / IsWindowOpen }`，`XLuaManager.UIManager`（`XLua/XLuaManager.cs:110`）返回该代理；`XLuaManager.Env`（`:104`）暴露 `LuaEnv`。
+
+**影响**：桥在 Editor 程序集（§0.18），而接口代理需要在运行时程序集里生成 wrap（`Assets/Main/Scripts/XLuaGen/`，见 §0.15）——**运行时程序集不能引用 Editor 类型**，所以桥**不新增** `LuaScriptInterface.IGameAgent`、不改 `GenConfig`、不重新生成 wrap。改为直接用 `Env.Global.Get<LuaTable>("GameAgent")` 取全局表，再 `LuaFunction.Call<string>(args...)` 调函数（参数与返回值都是字符串，跨语言成本可接受）。Lua 侧因此**不依赖任何桥类型**。
+
+### 0.8 JSON 两端都有现成库
+
+- Lua：`rapidjson` 是 XLua 内建模块（`XLuaManager.cs:149` `AddBuildin("rapidjson", ...)`），工程已在用（`DataCenter/Global/DataConfig.lua:6`）。
+- C#：`Assets/Main/Scripts/3rdParty/LitJson/JsonMapper.cs`。
+
+**影响**：桥内部消息统一 JSON 文本；Lua provider 负责把 Lua 表编码为 JSON 字符串返回，C# 侧不再解析 Lua 表。
+
+### 0.9 日志、提示、错误有现成出口
+
+- Lua 日志：`Framework/Logger/Logger.lua`（`Debug:58 / Log:87 / LogError:111 / LogWarning:139 / GetLogLevel:155`）。
+- C# 日志：`GameFramework.Log`（`Framework/GameEntry.cs` 体系），可挂 `Application.logMessageReceived` 统一收集。
+- Toast：`UIUtil.ShowTipsWithOffset`（`Util/UIUtil.lua:258`）、`ShowTipsIdParams:304`、`ShowTipsId:318`，落到 `UICommonMessageBar` 窗口（`UI/UICommonMessageBar/View/UICommonMessageBarView.lua:11-30`，两条 item：`Panel/msgItem1`、`Panel/msgItem2`）。
+
+**影响**：`core.logs` 走 `Application.logMessageReceived`（C# 侧）+ Lua Logger 侧缓冲；`toast` 事件**不改 UIUtil**（避免动业务函数），改为 Lua provider 订阅 `EventId.OpenUI` 命中 `UICommonMessageBar` 时读 item 文本写入事件缓冲，或由 Pack 显式 `GameAgent.PushEvent("toast", ...)`。
+
+### 0.10 状态机有两套，flow 由 Pack 指名
+
+`Common/FSMachine.lua`（`Create / Add / Switch / Update / Reset / Dispose`，`currStateName / prevStateName`）与 `Framework/Common/FSM.lua` + `FSMStateBase.lua` 并存；加载流程用状态机组织（`Loading/AppStartupLoading.lua`、`Loading/LoadingState/*`）。
+
+**影响**：`flow` provider 不做全局猜测——Pack 用 `GameAgent.RegisterStateProvider(fn)` 明确返回 `{ machine, state, since }`；未注册时 `flow` 为空，观察仍可用（设计草案已允许）。
+
+### 0.11 引导在本工程是存根
+
+`DataCenter/GuideManager/GuideManager.lua:24-41`：连连看简化流程下 `__init` 只留字段桩（`guideId / isNoOpenUI / curWaitGuideId / waitingMessage` 等），逻辑整体注释；但 `UIManager:OpenWindow` 里有闸门 `DataCenter.GuideManager:IsCanOpenUI(ui_name)`（`UIManager.lua:361`）。
+
+**影响**：`hints` provider 必须全判空；P0 只实现「无引导」降级（`hints: []`），并保留 `IsCanOpenUI` 结果作为 `blocking` 提示来源；完整引导接入留到引导逻辑恢复后。
+
+### 0.12 Lua 顶层目录不可新增
+
+`Assets/.claude/rules.md:429-434`：LuaScripts 允许的顶层目录固定（`Common / DataCenter / Framework / Global / Loading / Net / Scene / Slg / UI / Util`），新增 UI 模块只能落 `UI/` 或 `Slg/UI/`。`Assets/CLAUDE.md` 同样写明「顶层目录固定 9 个，不可新建」。
+
+**影响**：Lua provider 与 Pack 注册 API 落 `Assets/Main/LuaScripts/Util/GameAgent/`（Util = 业务工具类，可热更），**不新建顶层目录**；也**不写进 `Global/Global.lua` 的 require 顺序**（该文件是唯一加载入口且有依赖顺序），改为桥首次请求时 `require "Util.GameAgent.GameAgentMain"` 懒加载。
+
+### 0.13 没有 WebSocket 服务端库，但 Editor-only 让这件事变简单
+
+工程内 `WebSocket` 相关 C# 都是**客户端**（`Scripts/Manager/WebSocketNetProxy.cs`、SmartFox 的 `AsyncTCPSocketLayer.cs`）；`Assets/Plugins` 下无 websocket-sharp / SuperSocket 等服务端库。Unity 2022.3.62f3c1 LTS，`ProjectSettings.asset:772` `apiCompatibilityLevel: 6`、`:689` `allowUnsafeCode: 1`。
+
+**影响**：只跑 Editor（桌面 Mono）→ 直接用 `System.Net.HttpListener` + `HttpListenerWebSocketContext`（框架负责握手与帧），**不需要**为 IL2CPP / Android / iOS 做兼容，也不需要手写 RFC6455。若实测 `HttpListener` 在 Editor 下不可用，退回 `TcpListener` + 最小 RFC6455（握手、帧编解码、掩码、分片、ping/pong、close）。
+
+### 0.14 入口与 Editor 生命周期先例
+
+启动链：`ApplicationLaunch`（`Scripts/Application/ApplicationLaunch.cs:17-44`，MonoBehaviour 单例、DontDestroyOnLoad，持有框架 prefab 引用）→ `GameEntry.Init()`（`Framework/GameEntry.cs:75`，含 `Event / Resource / Lua / Timer / UIContainer` 等静态属性）→ `XLuaManager` 拉起 Lua 虚拟机；`FrameworkEnv.cs` 提供 `UIRoot / UIContainerPath / UICameraPath`。
+
+编辑器侧已有同类先例：`Assets/Editor/UIRecognize/Provider/EditorHttpPump.cs:33-42`——非播放态没有 MonoBehaviour，用 `EditorApplication.update` 泵，并在 `AssemblyReloadEvents.beforeAssemblyReload` 与 `playModeStateChanged` 时主动中止。
+
+**影响**：桥**不建 MonoBehaviour 宿主**，直接用 `EditorApplication.update` 做主线程泵（Play 模式下每帧回调），生命周期挂 `EditorApplication.playModeStateChanged`、`AssemblyReloadEvents.beforeAssemblyReload / afterAssemblyReload`、`EditorApplication.quitting`。这些钩子上必须关闭端口、删除 `session.json`。
+
+### 0.15 XLua 白名单：本次**不需要**改
+
+`Assets/Main/Scripts/XLua/Editor/GenConfig.cs`：`[GenPath]` 在 `:14`；`[CSharpCallLua]` 列表在 `:18` 起（`typeof(LuaScriptInterface.UIManager)` 在 `:60`）；`[LuaCallCSharp] + [ReflectionUse]` 列表在 `:96` 起；生成产物在 `Assets/Main/Scripts/XLuaGen/`（**运行时程序集**）。
+
+**影响**：桥不新增运行时类型、不进任何白名单、不重新生成 wrap（理由见 §0.7、§0.18）。若后续确实需要 Lua 回调 C#，只能把该类型放进运行时程序集并重新生成——首版明确避免这条路。
+
+### 0.16 截图
+
+工程内没有统一的截图工具。`ScreenCapture.CaptureScreenshotAsTexture()` 需在帧末调用，而 `EditorApplication.update` 无法保证帧末时序，需在 Play 模式用 `WaitForEndOfFrame` 协程（Editor 程序集可起协程）或 `RenderTexture` + UI 相机重绘替代。
+
+**影响**：截图走「主线程发起 → 帧末抓取 → 降采样 → JPEG → base64 / 二进制帧回传」，异步回执（`game_screenshot` 是唯一天然异步的工具）。URP 下的可用性仍需一次 spike（§12 R5），P0 不做。
+
+### 0.17 Player 构建零残留是**结构性**保证
+
+`Assets/Editor/` 下的脚本进 `Assembly-CSharp-Editor`（工程无 Editor asmdef，已核实），Player 构建天然不含；因此**不需要**编译宏门控、`link.xml` / `[Preserve]`、发布包符号扫描这一整套。
+
+**影响**：只保留一条轻门禁——CI 断言「桥源文件没有离开 `Assets/Editor/`，运行时程序集里不出现 `GameAgent` 引用」（§10.3）。
+
+### 0.18 Editor 程序集边界（本次架构的关键约束）
+
+- Editor 程序集**可以**引用运行时程序集（`Assembly-CSharp`、`UnityEngine.UI`、xLua 等），反之**不行**。
+- xLua 生成的 wrap 在运行时程序集（`Assets/Main/Scripts/XLuaGen/`），**不能**引用 Editor 类型；Lua 侧通过 `CS.xxx` 能拿到的也只有运行时类型。
+
+**影响（决定了整体架构）**：
+1. 桥 C# 全部在 Editor 程序集；Lua provider **不引用任何桥类型**。
+2. 调用方向单向：**C#（桥）→ Lua**。Lua 想要「上报事件」不能回调 C#，改为写进 Lua 侧自己的事件缓冲，由桥每帧**拉取**（§4.5）。
+3. `invoke` 的 macro 不由 Lua 直接执行，而是 Lua 返回**步骤计划**，由桥逐步执行注入原语、逐步回调 Lua 评估条件（§5.5）。
+4. 桥需要的运行时 API（`EventSystem`、`ExecuteEvents`、`ScreenCapture`、`RectTransform`、`Canvas`、`GameEntry.Lua`）都在运行时程序集 / UnityEngine，Editor 侧可直接调用 ✓。
+
+## 1. 模块边界与落位
+
+```
+Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然不进包）
+  GameAgentServer.cs      HttpListener/WS（或 TcpListener + 最小 RFC6455），单连接，token 鉴权
+  GameAgentPump.cs        EditorApplication.update 主线程泵 + 生命周期钩子
+  GameAgentProtocol.cs    JSON-RPC 消息编解码（LitJson）、方法分发、错误码映射
+  GameAgentSession.cs     session.json 写入/清理、端口退避
+  GameAgentInput.cs       射线校验 + ExecuteEvents 注入（click/input/set/drag 原语）
+  GameAgentCapture.cs     帧末截图、降采样
+  GameAgentLua.cs         LuaEnv.Global.Get<LuaTable>("GameAgent") + LuaFunction.Call<string>
+  GameAgentMenu.cs        菜单：开关、端口查看、导出 manifest 快照、allowGm 开关（EditorPrefs）
+
+Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（不新建顶层目录）
+  GameAgentMain.lua       唯一入口：懒加载、请求分发、错误包装（全局表 GameAgent）
+  Provider/*.lua          窗口栈/组件表扫描、nodeId 生成、flow、hints、事件缓冲
+  Registry/*.lua          RegisterQuery / RegisterAction / RegisterAlias / RegisterSummary / RegisterPolicy
+  Plan.lua                动作计划生成（macro 展开、参数代入）与条件评估
+  Schema.lua              参数校验（类型/必填/范围/枚举）与 describe 输出
+  Pack/（可选）            本游戏 Pack：LianLianPack.lua 等
+
+Tools/game-mcp/                             网关（独立 Node 工程，仓库内但非 Unity 资产）
+  src/bridge/*            会话发现、WS 客户端、重连、协议映射
+  src/tools/*             13 个 MCP 工具定义与参数 schema
+  src/render/*            紧凑文本渲染器、截断/分页、双通道组装
+  src/policy/*            风险闸、deny 规则、审计落盘
+  src/clients/*           客户端适配表（配置写入方式）
+  bin/game-mcp            init / doctor 子命令
+```
+
+- C# 落 `Assets/Editor/GameAgent/`：与既有 `Assets/Editor/UIRecognize/`、`Assets/Editor/VEngine/` 同级，不触碰运行时目录，也就不存在「C# 目录是否合规则」的争议。
+- 网关放 `Tools/game-mcp/`（母工程曾有 `Tools/`，本工程未包含），Node ≥ 18 + 官方 `@modelcontextprotocol/sdk`，构建产物单文件可分发；不引入运行时重依赖。
+- 桥开关：`Tools/Game Agent/Enabled`（EditorPrefs，默认关），端口与 `allowGm` 也走 EditorPrefs；不需要命令行参数（Editor-only）。
+
+## 2. 运行时架构与线程模型
+
+```
+[game-mcp 网关]  ──WS──▶  GameAgentServer（socket 线程）
+                             │ 解析 JSON-RPC、鉴权、限流、打时间戳
+                             ▼  ConcurrentQueue<Request>
+                        GameAgentPump（EditorApplication.update，主线程）
+                             │ 1) 拉取 Lua 事件缓冲  2) 取快照（Lua）  3) 校验  4) 执行注入  5) 组回执
+                             ▼
+                        Lua 全局表 GameAgent（Util/GameAgent）── 读 UIManager / 组件表 / DataCenter
+                             │  字符串进、字符串出（JSON）
+                             ▼  结果 JSON 字符串
+                        socket 线程写回（按 requestId 配对）
+```
+
+约束：
+
+- **只有主线程碰 Unity API 与 Lua**；socket 线程只做 IO 与 JSON 解析。
+- 泵在 `EditorApplication.update` 里跑：Play 模式下每帧一次；**`EditorApplication.isPaused` 为真时跳过动作执行**（只允许只读方法），并在回执 / 错误里回 `GAME_PAUSED`。
+- 每个请求带 `requestId` 与 `deadlineMs`；执行前检查是否过期，过期直接回 `TIMEOUT`（不执行）。
+- 命令串行执行（队列 FIFO），因此不存在「两个 Agent 同时点」的竞态；跨请求一致性靠 `seq`（§4.4）。
+- 桥对同一 `requestId` 做幂等缓存（短 TTL），网关重试不重复执行动作。
+- 生命周期：进入播放态 → 初始化 Lua provider（懒加载）→ 起 socket → 写 `session.json`；退出播放态 / `beforeAssemblyReload` / `quitting` → 关 socket、删文件、清队列（未完成请求回 `BRIDGE_UNREACHABLE`）。
+
+## 3. 桥接协议（Bridge Protocol）
+
+- 传输：WebSocket **文本帧**，单连接（第二个连接拒绝并回 `BRIDGE_BUSY`）。
+- 消息：JSON-RPC 2.0 精简版——请求 `{ id, method, params }`，响应 `{ id, result | error: { code, message, data } }`；`error.data` 携带 GAP 错误码与 `hint`、可选 `snapshot`。
+- 首帧必须是 `hello`：`{ token, gapVersion, client }`；校验失败立即关闭。响应 `{ gapVersion, capabilities: [...], game: {...}, session: { mode: "editor", paused } }`。
+- 心跳：网关每 5s `ping`，桥 10s 内无消息即主动断开并清 `session.json`。
+
+方法表（桥侧 method ↔ 设计草案能力）：
+
+| method | params 摘要 | result 摘要 |
+|---|---|---|
+| `hello` | token, gapVersion | gapVersion, capabilities, game, session |
+| `observe` | view, window?, node?, filter?, sinceSeq?, detail? | Snapshot |
+| `query` | id, params?, cursor?, limit? | `{ atSeq, data, truncated? }` |
+| `events` | since?, type?, limit? | `{ events: [...], lastSeq }` |
+| `act` | verb(`click`/`input`/`set`/`drag`), node/alias, 动词参数, expectSeq?, requestId? | Receipt |
+| `invoke` | id, params?, dryRun?, expectSeq? | Receipt（含 macro 每步子回执） |
+| `wait` | until, timeoutMs, 条件参数 | `{ converged, waitedMs, state }` |
+| `screenshot` | node?, annotate?, maxWidth? | `{ mime, base64, rect? }` |
+| `describe` | kind, id | 声明详情 |
+| `manifest` | section? | 能力目录 |
+| `ping` | — | `{ timeMs, seq, paused }` |
+
+错误码到 JSON-RPC 的映射：GAP 码放 `error.data.code`；JSON-RPC `code` 只用三类（`-32602` 参数错、`-32000` 业务失败、`-32001` 桥不可用），便于网关统一处理。新增 `GAME_PAUSED`（Editor 播放暂停）。
+
+## 4. 数据模型落地
+
+### 4.1 nodeId 生成算法（Lua provider 内）
+
+1. 窗口段 = `UIWindow.Name`（§0.1）。
+2. 路径段 = 从组件 `transform` 向上回溯到窗口根（`window.View.gameObject.transform`），逐级取 `name`，用 `/` 连接，**不含根名**；同名兄弟按 `GetSiblingIndex` 顺序加 `[n]`（n 从 2 起，仅冲突时加）。
+3. 动态单元（列表 cell）：路径后追加 `[<key>]`；无业务键时用 `[#<index>]`。`key` 取自组件 `GetParam()` 或 Pack 注册的 cellKey 提取器。
+4. 结果缓存：以 `InstanceID + 窗口实例` 为键缓存路径，组件销毁时失效；窗口重开则重新计算（窗口根相同则复用）。
+5. 反查：`nodeId → (window, transform)` 先按窗口段定位窗口，再按路径 `Transform.Find`（**用字符串重载，不用 `_ToID` 驻留**），失败回退到「扫描窗口组件表匹配缓存」。
+
+稳定性承诺：同一 prefab 内 nodeId 稳定；跨 prefab 改版可能变化——由 Pack 的 alias 屏蔽（设计草案 §3.1）。
+
+### 4.2 Control 采集：两路来源
+
+| 来源 | 遍历方式 | 优先级 |
+|---|---|---|
+| Lua 组件表 | `window.View.components`（`UIBaseContainer.lua:145` 登记）按 InstanceID → 组件类 | 高（业务已认领的控件，语义明确） |
+| UGUI 补扫 | 窗口根 `GetComponentsInChildren(true)` 找 `Button / Toggle / Slider / InputField / TMP_InputField / ScrollRect / Dropdown` 及实现 `IPointerClickHandler` 的自定义组件（桥 C# 侧执行） | 低（仅补 Lua 未绑定的） |
+
+组件类 → `kind` 映射（Lua 侧组件目录 `Framework/UI/Component/`）：
+
+| Lua 组件 | kind | 可用 actions | 状态来源 |
+|---|---|---|---|
+| `UIButton` | `button` | `ui.click` | `unity_uibutton.interactable`、`stopClicking`、`gameObject.activeInHierarchy` |
+| `ComponentExt/UIButton_LongPress` | `button`（`longPress` 标签） | `ui.click`、`ui.longPress` | 同上 |
+| `UIInput` | `input` | `ui.input`、`ui.clear` | `text`、`interactable`、`characterLimit` |
+| `UIDropdown` | `select` | `ui.set`（按 value / index） | `value`、选项文本列表 |
+| `UISlider` / `UIScrollPage` | `slider` / `tabs` | `ui.set` | `value`、`min/max`、页数 |
+| `UIScrollRect` / `UIScrollView` / `UILoopListView2` / `GridInfinityScrollView` / `HorizontalInfinityScrollView` / `UIScrollViewEx` | `scroll` / `list` | `ui.drag`、`ui.scroll` | `normalizedPosition`、内容尺寸、可见区 |
+| `UIEventTrigger` | `button`（无 Button 组件） | `ui.click` | 目标 GameObject 激活态 |
+| `UITextMeshProUGUI(Ex)` / `UINewText` / `UINewTMPText` | `label`（只读） | — | 文本内容 |
+| `UIImage` / `UIRawImage` / `UICanvas` / `UIShadow` 等 | 不进 controls | — | — |
+
+- `label` 文本读取要**去富文本标签**、截断（默认 40 字符）、保留原始值在 `view=node` 详情里。
+- `rect`：用 `RectTransform.GetWorldCorners` → 目标 Canvas 相机投影到屏幕 → 归一化到 `[0,1]`（以 `Screen.width/height` 为准）；完全在屏幕外或面积为 0 的控件不进 `screen` 视图。
+- 列表虚拟化（`UILoopListView2` 等）只存在可见 cell：cell 的 `nodeId` 带 `[key]`；不可见项通过 `ui.scroll` / `ui.drag` 滚出后再观察。
+- 排序：`screen` 视图按「层级 OrderInLayer 降序 → 窗口栈顶优先 → 视觉从上到下、从左到右」排序，让 Agent 先看到最上层。
+
+### 4.3 Snapshot 组装
+
+- `screen`：`flow` + `windows`（自顶向下）+ `controls`（可操作项，上限 40）+ `gameplay`（Pack summary）+ `hints` + `flags`。
+- `window`：指定窗口全量控件（含 `label`、禁用项 + 禁用原因、`rect`、`value`、`cell`）。
+- `node`：单控件全字段 + 所属窗口 / 列表上下文 + 父子链（最多 3 层）。
+- `tree`：窗口原始 UGUI 层级（深度与节点数上限裁剪）；可参考既有 `UIManager:DumpUIHierarchy()`（`UIManager.lua:1195`，仅深度 2，桥自己实现更深的版本）。
+- `diff`：与 `sinceSeq` 比较，返回增删改的窗口 / 控件 / flow / flags。
+- `flags.busy`：由「窗口处于 `Loading`、有 `CloseTimer`、正在播开关动画（`PlayMoveInAnim/PlayMoveOutAnim`）、Pack 声明的异步流程」任一为真推出；`inTransition` 同源。
+- `session.paused`：来自 `EditorApplication.isPaused`；`flags` 里同步给一个 `paused` 位，便于 Agent 一眼看到。
+- 裁剪：超限按 §4.2 排序截断，返回 `truncated: { more, shown, total }`；`gameplay` 摘要超长时只保留 Pack 标记为 `primary` 的字段。
+
+### 4.4 seq 与 digest
+
+- `seq`：**由桥（C#）统一分配**的单调计数器。Lua 侧事件缓冲带自己的本地序号 `lseq`；桥每帧拉取新事件并映射为全局 `seq`，`observe` 前先拉一次，保证「快照的 seq ≥ 已发生事件」。`events.since` 用全局 seq。
+- `digest`：对「`flow` + 窗口栈（id/state/layer）+ 每个控件的（id + 状态位 + value 摘要）+ flags」规范化排序后做 FNV-1a / xxHash64。用途：`game_wait.until=stable` 与 `diff` 的廉价比较。digest 由 Lua provider 计算（它最清楚状态来源），桥只做透传与比较。
+- 控件状态变化检测：不做全量轮询。来源三路——`EventId.OpenUI/CloseUI`（窗口级）、组件 `OnEnable/OnDisable` 与 `SetActive` 的**观察钩子**（在 provider 层包一层，见 §6）、Pack 显式事件。无法挂钩的变化（如纯数据驱动的文本刷新）由 `screen` 视图按需重算，不保证逐帧一致——这正是 `digest` 只覆盖关键状态的原因。
+
+### 4.5 事件环（拉取式）
+
+- **Lua 侧**：`Provider` 维护环形缓冲（512 条），条目 `{ lseq, t, type, data }`；订阅 `EventId.OpenUI/CloseUI`、Lua `Logger.LogError`、Pack `PushEvent` 写入。
+- **桥侧**：每帧（及每次 `observe` / `events` 前）调 `GameAgent.DrainEvents(lastLseq)` 拉取新增条目，分配全局 `seq` 后并入桥自己的事件环（同为 512 条）；C# 侧 `Application.logMessageReceived` 的 Error / Exception 也并入（`error` 类型）。
+- 内置事件类型：`window.opened / window.closed / toast / error / flow.changed`；Pack 自定义 `gameplay.<name>`。
+- 延迟上限：拉取式意味着事件最多晚一帧；`game_wait.until=event` 基于桥侧事件环游标，不会漏事件。
+
+### 4.6 回执（Receipt）组装
+
+- `effects` 收集窗口：动作执行后**到下一帧泵**为止，期间进入桥事件环的 `window.opened/closed`、`toast`、`error`、`flow.changed` 全部并入回执 `effects`（去重、截断 10 条）。
+- `state`：回执内置 level-0 摘要（`flow` + 窗口 id 列表 + flags + `paused`），避免 Agent 为确认结果再调一次 `observe`。
+- `digestBefore / digestAfter`、`atSeq`、`elapsedMs`、`risk`、`bypassUi`、`dryRun` 按设计草案 §3.7 填。
+
+## 5. 动作执行管线
+
+统一前置（每个动作都走）：
+
+1. 解析目标：`nodeId` 或 `@alias` →（窗口, transform, 组件）——由 `GameAgent.Resolve` 返回（含 `rect`、`kind`、状态）。
+2. 存在性：窗口不在 `UIManager.windows` 或 `State ~= Open` → `NODE_NOT_FOUND`；路径找不到 → `NODE_NOT_FOUND`。
+3. 可见性：`activeInHierarchy` 为假或 `rect` 面积为 0 → `NODE_NOT_VISIBLE`。
+4. 可用性：原生 `interactable` 为假或 `stopClicking` → `NODE_DISABLED`（附原因）。
+5. `expectSeq` 校验：不一致 → `NODE_STALE` + 最新 `screen` 快照，不执行。
+6. 风险与策略：risk 等级 + policy deny 规则 + `gm` 开关（§8.3）二次校验 → `POLICY_DENIED`。
+7. `EditorApplication.isPaused` → `GAME_PAUSED`（只读方法不受影响）。
+8. `dryRun`：只做 1–7 与「将执行什么」的描述，返回 `executed: false`。
+
+### 5.1 click
+
+1. 取目标 `RectTransform` 中心 → 世界坐标 → 目标 Canvas 相机（`UIManager:GetUICamera()`，`UIManager.lua:1134`；`Canvas.renderMode = ScreenSpaceCamera`）投影为屏幕点。
+2. 构造 `PointerEventData`（`position`、`button = Left`、`clickCount = 1`、`pointerId = -1`、`pressPosition`），`EventSystem.current.RaycastAll(ped, results)`。
+3. 命中校验：首个结果若不是目标节点或其子节点 → `NODE_OCCLUDED`（回执附遮挡者 nodeId / 窗口，便于 Agent 先关弹窗）。
+4. 派发：`ExecuteEvents.Execute` 依次 `pointerEnterHandler`（目标）、`pointerDownHandler`、`pointerUpHandler`、`pointerClickHandler`、`pointerExitHandler`（按需）。
+5. 若目标无原生 `Button`（如 `UIEventTrigger`），按其 handler 接口派发；仍无响应则 `direct` 兜底（`UIButton:Click()` / `onClick.Invoke()`），回执标 `bypassUi: true`。
+6. 尊重 `stopClicking`（§0.6）：命中保护 → 失败回执 + toast 事件。
+
+### 5.2 input
+
+1. 目标须为 `UIInput`（原生 `InputField` / `TMP_InputField`）。
+2. 激活输入框（`ActivateInputField`），写入 `text`（走 `SetText` / value 赋值 + 触发 `onValueChanged`），按需 `submit: true` 触发 `EndEdit`（`onEndEdit`）。
+3. 限制：旧输入栈下 IME / 中文输入不可控，**`text` 只接受已合成字符串**；超 `characterLimit` 截断并在回执 `hint` 说明；密码框（`contentType = Password`）一律 `POLICY_DENIED`。
+4. 校验：写入后回读 `text`，与期望不一致 → `GAME_ERROR`（附实际值）。
+
+### 5.3 set
+
+- `toggle`：`isOn` 赋值 + `onValueChanged.Invoke`（若值未变则仍派发一次，回执标注 `noop: true`）。
+- `slider`：`value` 赋值 + `onValueChanged`；`min/max` 越界 → `INVALID_ARGS`。
+- `select`（Dropdown / 页签 / `UIScrollPage`）：按 `value`（文本）或 `index` 定位；选项不可见时先滚动到可见（`ui.scroll` 内部实现），失败 → `NODE_NOT_VISIBLE`。
+- 统一「写入后回读」校验，结果进回执 `valueAfter`。
+
+### 5.4 drag
+
+1. `from` / `to` 可为 nodeId、`@alias` 或归一化点 `{x, y}`；解析为屏幕点。
+2. 派发 `pointerDown`（from 命中对象）→ 按 `durationMs`（默认 300ms，上限 3000ms）**逐帧插值** `IDragHandler.OnDrag`（每帧更新 `ped.position`、`delta`，由 `EditorApplication.update` 泵驱动）→ `pointerUp` / `IEndDragHandler`。
+3. 滚动列表优先用 `ScrollRect` 语义（`normalizedPosition` 变化 + `onValueChanged`），手势型玩法走真实拖拽事件；两者在回执里标 `mode: "scroll" | "gesture"`。
+4. 中途目标被销毁 / 失活、或 Editor 被暂停 → 中止并回 `GAME_ERROR` / `GAME_PAUSED`（附已完成比例）。
+
+### 5.5 invoke（自定义动作：Lua 出计划，桥执行）
+
+- **不做 Lua→C# 回调**（§0.18）。流程：
+  1. 桥调 `GameAgent.Plan(id, paramsJson, dryRun)` → 返回 `{ kind: "macro"|"handler", steps: [...], risk, precondition }`；`handler` 型直接返回 `{ kind: "handler", result }`（Lua 内部执行完，纯数据返回）。
+  2. `macro`：桥逐步执行——`ui.click / ui.input / ui.set / ui.drag / ui.wait` 由桥用 §5.1–5.4 的注入原语执行；`flow.expect`、`query.check`、`emit` 由桥回调 `GameAgent.Evaluate(stepJson, stateJson)` 判定 / 执行（仍是 C#→Lua 单向）。
+  3. 每步之间重新 `Resolve` / 取状态（不假设上一步之后的界面），因此 macro 内部不使用外部 `expectSeq`。
+- 步骤参数支持 `@alias` 与 `{{param}}` 占位（由 `Plan` 阶段代入）。
+- 失败即停：任一步失败则终止，返回已完成步骤列表 + 失败步详情（`stepIndex`、`nodeId`、`code`、`hint`）。
+- `dryRun`：逐步做「可解析 + 前置校验」，不执行注入，返回将执行的步骤序列与风险。
+- handler：Pack 注册的 Lua 函数，签名 `(params) → result`，在 `Plan` 内用 `xpcall` 执行；错误文本与 `debug.traceback` 截断（≤ 1KB）后回 `GAME_ERROR`；`bypassUi` 按声明回填。
+
+### 5.6 wait
+
+- `stable`：每帧比对 `digest`；连续 150ms 未变且 `flags.busy == false` → 收敛。
+- `node`：目标出现 / 可用 / 消失（`visible|enabled|gone`）。
+- `event`：从当前 `seq` 起等匹配事件（基于桥事件环游标，不漏事件）。
+- `ms`：硬上限 5000ms。
+- 全部带 `timeoutMs`（默认 5000，上限 60000）；超时 `ok=false, code=TIMEOUT` 并附当前 `state` 摘要。
+- Editor 暂停时 `wait` 不可能收敛 → 立即回 `GAME_PAUSED`（不空等）。
+
+### 5.7 幂等与并发
+
+- `requestId` 幂等缓存（TTL 30s，容量 256）：重复请求返回首次回执（标 `replayed: true`）。
+- `expectSeq` 语义见 §5 前置步骤 5。
+
+## 6. Lua Provider 契约（全局表 `GameAgent`）
+
+桥通过 `Env.Global.Get<LuaTable>("GameAgent")` 取表，函数用 `LuaFunction.Call<string>(...)` 调用；**参数与返回值一律 JSON 字符串**（`nil` 表示无结果）。
+
+| 函数 | 说明 |
+|---|---|
+| `Hello()` | game 元信息、capabilities、Pack 概览 |
+| `Manifest(section)` | 能力目录（`all\|queries\|actions\|playbooks\|states\|events\|aliases`） |
+| `Describe(kind, id)` | 单项详情（参数 schema、前置、风险、示例） |
+| `Observe(view, argsJson)` | 快照（nodeId 生成、控件采集、裁剪、digest 都在 Lua 侧） |
+| `Query(id, argsJson)` | 只读查询 |
+| `Resolve(nodeIdOrAlias)` | 供桥注入前解析目标（窗口、transform 路径、组件信息、`rect`、状态、kind） |
+| `Plan(id, argsJson, dryRun)` | 自定义动作：返回 macro 步骤计划或 handler 结果 |
+| `Evaluate(stepJson, stateJson)` | macro 中非注入类步骤的判定 / 执行（`flow.expect` / `query.check` / `emit`） |
+| `DrainEvents(lastLseq)` | 拉取 Lua 侧事件缓冲新增条目 |
+| `Policy()` | Pack 声明的策略段（deny 列表、risk 覆盖） |
+
+Pack 注册 API（`Util/GameAgent/Registry`）：
+
+- `GameAgent.RegisterQuery{ id, title, summary, params, result, cost, fn }`
+- `GameAgent.RegisterAction{ id, title, summary, params, result, risk, availableIn, kind = "macro"|"handler", steps | fn, bypassUi, examples }`
+- `GameAgent.RegisterAlias("@nav.shop", "Main#Panel/BtnShop", "打开商店")`
+- `GameAgent.RegisterSummary(fn)`、`RegisterStateProvider(fn)`、`RegisterHintsProvider(fn)`、`RegisterPolicy{...}`、`RegisterPlaybook{ id, title, steps }`
+- `GameAgent.PushEvent(type, data)`（写入 Lua 事件缓冲，供桥拉取）
+- 声明校验：注册时即校验必填字段与 id 命名空间（禁占用 `ui./core./gm.` 保留前缀，除非 `gm.` 且桥 `allowGm` 打开）；`risk` 缺省按 `state_changing`（设计草案 §3.4）。
+- `params` schema 用受限子集：`string / int / number / bool / enum / array / object`，字段含 `required / default / min / max / values / desc`，供 `Schema.lua` 做校验与 `describe` 输出。
+
+加载与容错：
+
+- 懒加载：桥首次请求时 `require "Util.GameAgent.GameAgentMain"`；`package.loaded` 命中即复用。
+- 每个入口用 `xpcall` 包裹；错误统一 `Logger.LogError`（进 `core.errors`）并回 `GAME_ERROR`（截断 traceback ≤ 1KB）。
+- 全部读操作判空：`DataCenter.GuideManager`（存根）、`LuaEntry.Player`（登录前可能为 nil，见 `Assets/CLAUDE.md`）、Pack 未注册时的 `flow / gameplay`。
+- 不改 `Global.lua`、不改 `UIWindowNames / UIConfig`、不包装 `UIUtil` / `UIManager` 业务函数；事件只订阅不拦截。
+
+## 7. 传输实现约束（Editor-only）
+
+### 7.1 首选 HttpListener，备选 TcpListener
+
+- **首选**：`System.Net.HttpListener` 前缀 `http://127.0.0.1:<port>/game-agent/`，`AcceptWebSocketAsync` 升级为 WebSocket；握手、帧编解码、分片、ping / pong 由框架处理。桌面 Mono（Editor）下成熟度好。
+- **备选**（`HttpListener` 在 Editor 下实测不可用时）：`TcpListener` + 最小 RFC6455——握手（`Sec-WebSocket-Key` + GUID → SHA1 → base64）、帧解析与**客户端掩码解码**、分片重组、ping / pong / close、UTF-8 校验、Origin 校验。
+- 通用约束：单连接、文本帧、单帧 ≤ 1MB、单消息 ≤ 8MB（截图独立上限 16MB，超限 close 1009）；`NoDelay = true`；不做 permessage-deflate；accept 线程 + 单连接读线程 + 发送锁。
+- 端口：43110 起逐个试探至 +20；被占用则退避；实际端口写进 `session.json`。
+
+### 7.2 平台矩阵
+
+| 平台 | 支持 | 备注 |
+|---|---|---|
+| Unity Editor（macOS / Windows）Play 模式 | ✅ 唯一目标 | P0 全部验收在此完成 |
+| Android / iOS / PC 独立包 / WebGL / 微信小游戏 | ❌ 不支持 | 桥在 Editor 程序集，Player 构建不含；设计草案已列为非目标 |
+
+### 7.3 会话文件
+
+- 路径：`<工程根>/Temp/game-agent/session.json`；字段 `{ pid, port, token, gameId, projectPath, mode: "editor", startedAt, gapVersion, allowGm }`；权限 600。
+- 写入时机：进入播放态、桥就绪（Lua provider 加载成功）后一次性写入；端口变更重写。
+- 清理：`playModeStateChanged(ExitingPlayMode)`、`AssemblyReloadEvents.beforeAssemblyReload`、`EditorApplication.quitting`、Editor 崩溃后下次启动（按 `pid` + `startedAt` 判陈旧）——四种情况都要覆盖。
+- `allowGm` 由 Editor 菜单开关（`EditorPrefs`）决定，**不**从网络侧设置。
+
+## 8. 网关实现（game-mcp）
+
+### 8.1 选型与形态
+
+- Node ≥ 18 + `@modelcontextprotocol/sdk`；TypeScript；打包为单文件（`dist/game-mcp.js`）便于各客户端以 `node <path>` 启动；无其他运行时依赖。
+- 两种传输：stdio（默认）与 Streamable HTTP（本机端口 + token）。二者共用同一套工具与桥客户端。
+- 无状态：进程内只缓存「当前桥连接 + 最近一次快照摘要（用于 diff / 截断判断）」，不作为事实来源。
+
+### 8.2 工具 → 桥方法映射
+
+| 工具 | 桥方法 | 备注 |
+|---|---|---|
+| `game_help` | `manifest`（section=all）+ 网关内置守则文本 | 守则文本随网关版本走，`quickstart` 段来自 Pack |
+| `game_manifest` | `manifest` | 裁剪：默认只回 id + 一句话，`detail=true` 才带 schema |
+| `game_describe` | `describe` | 原样透传 + 风险等级高亮 |
+| `game_observe` | `observe` | 渲染为紧凑文本 + structuredContent |
+| `game_query` | `query` | 分页游标透传 |
+| `game_events` | `events` | 默认 `since` = 上次调用返回的 `lastSeq`（会话内记忆，仅为省 token） |
+| `game_screenshot` | `screenshot` | 转 MCP image content block；失败降级为文本说明 |
+| `game_wait` | `wait` | — |
+| `game_click` / `game_input` / `game_set` / `game_drag` | `act` | 动词参数映射；`expectSeq` 透传 |
+| `game_invoke` | `invoke` | `dryRun` 透传；macro 子回执在文本里逐条列出 |
+
+### 8.3 策略闸与审计
+
+- 策略来源：网关侧 `policy.json`（可放在工程根 `Tools/game-mcp/policy.json`）＋ 桥侧 `GameAgent.Policy()`（双侧校验，桥为准）。
+- 规则：`denyActions`（id 或前缀）、`denyRisk`（等级集合）、`denyNodes`（nodeId / alias 模式）、`allowGm`（默认 false）、`requireConfirmRisk`（默认 `["irreversible","external"]`）、`maxStepsPerMinute`（默认 120）。
+- 确认机制：网关在 `requireConfirmRisk` 命中时**不自动拒绝**，而是返回 `POLICY_DENIED` 且 `hint` 明确「需用户确认后带 `confirm: true` 重试」；`confirm` 不进入桥协议（纯网关侧语义），避免 Agent 自行绕过。
+- 审计：`Logs/game-agent/<YYYY-MM-DD>.jsonl`（网关写），每条 `{ ts, session, tool, actionId, target, params(脱敏), risk, ok, code, seqBefore, seqAfter, elapsedMs }`；`gm.*` 与 `bypassUi` 打标。
+
+### 8.4 输出渲染
+
+- 文本渲染模板（`screen` 视图示例结构）：头部一行 `flow/state + seq + flags(含 paused)`；窗口列表（层 + 标题 + modal 标记）；控件按排序输出 `id · kind · label · state`（每行 ≤ 120 字符）；`hints` 单独段；`gameplay` 摘要单行 JSON。
+- 截断：按 token 预算（`screen` ≈ 800）优先丢弃 `label` 文本细节、其次丢弃次要控件，最后 `gameplay` 非 primary 字段；必须保留 `truncated` 提示与 `more` 游标。
+- 双通道：`content[0].text` 为上述渲染结果；`structuredContent` 为原始对象（含 `schema: "gap/1"`）。
+- 错误结果：`isError: true`，文本首行 `✗ <code> <message>`，次行 `hint`，必要时附 `state` 摘要。
+
+### 8.5 会话发现、init 与 doctor
+
+- 发现：读 `<cwd 或 --project>/Temp/game-agent/session.json`；按 `projectPath` 匹配；多候选报 `BRIDGE_BUSY` 并列 pid；`GAME_AGENT_SESSION=<pid>` 覆盖。
+- `game-mcp init [--agent claude-code|codex|workbuddy|antigravity|generic|all]`：按内置客户端适配表写 MCP 配置（幂等替换同名 server），并在对应规则文件（`CLAUDE.md` / `AGENTS.md` 等）写入带标记的短桩块；`--remove` 清除。适配表路径与键名以各客户端官方文档为准，作为可更新数据文件维护。
+- `game-mcp doctor`：检查 Editor 是否在 Play 模式（`session.json` 存在且 `pid` 存活）、端口 / token 是否通、`hello` 握手、`gapVersion` 兼容、策略文件、各客户端配置是否指向本工程；输出可执行的修复建议（如「请先进入 Play 模式」）。
+
+## 9. 性能与稳定性预算（Editor 放宽）
+
+| 项 | 预算 | 手段 |
+|---|---|---|
+| `observe(screen)` 主线程耗时 | ≤ 8ms（40 控件内） | 组件表遍历 + 缓存 nodeId 路径；文本去富文本；rect 按需计算 |
+| 单请求主线程预算 | ≤ 16ms | 超时降级返回 partial + truncated |
+| `observe` 最小间隔 | 100ms | 桥侧节流，重复请求返回缓存快照 + `cached: true` |
+| 事件环 | 桥 512 条 / Lua 512 条 / 1MB | 超限淘汰最旧；单条 data ≤ 4KB |
+| 日志缓冲（`core.logs`） | 500 条 | 按级别过滤，Error 优先保留 |
+| 内存 | 桥常驻 ≤ 4MB | 复用缓冲区；**桥自身不使用 `_ToID` 驻留**（避免污染驻留表） |
+| GC | 稳态每帧低分配 | 预分配 `PointerEventData` 与 results 列表复用 |
+| 限流 | 默认 30 req/s、120 动作/min | 令牌桶；超限回 `POLICY_DENIED`（`hint: 放慢节奏`） |
+
+Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时降级（返回 partial）而不是硬等。
+
+## 10. 测试与验收
+
+### 10.1 桥侧（Editor 内，Unity Test Framework 1.1.33）
+
+- 夹具：现有 Demo 四窗口（`DemoLoading / DemoMain / DemoQuick / DemoSecond`）+ `UICommonMessageBar` 足够覆盖：普通窗口、模态弹窗（遮罩）、返回、toast。
+- 用例：nodeId 稳定性（重开窗口后不变）、同名兄弟消歧、遮挡（`DemoQuick` 打开时点 `DemoMain` 按钮 → `NODE_OCCLUDED`）、`expectSeq` 过期（观察后先开弹窗再点）、`stopClicking`、输入框写入回读、拖拽滚动、`dryRun`、macro 失败即停、事件不漏（`since` 游标）、`wait` 四种条件、超时、暂停（`GAME_PAUSED`）、退出播放态后 `BRIDGE_UNREACHABLE`。
+- 单元层：nodeId 生成、digest、裁剪、schema 校验、policy 匹配、RFC6455 帧编解码（若走备选方案）用纯函数测。
+- 生命周期专项：**默认域重载**与**关闭域重载（Enter Play Mode Options）**两种配置都要跑一遍进入 / 退出播放态。
+
+### 10.2 网关侧
+
+- Node 脚本直连桥（不经 LLM）跑协议回归：13 工具 × 正常 / 错误路径；渲染器快照测试（文本长度、截断、排序）。
+- 端到端：桥 + 网关 + 脚本化「任务剧本」，断言回执与事件；后续把 Agent 成功路径固化为回放脚本（P2）。
+
+### 10.3 门禁（轻）
+
+- 结构断言（CI）：`Assets/Editor/GameAgent/**` 之外不得出现桥源文件；运行时程序集（`Assembly-CSharp`）中不得出现 `GameAgent` 类型引用。
+- 宏断言：工程 Scripting Define Symbols 不新增任何与桥相关的宏（本方案不需要宏）。
+- 端口断言：CI / 打包机不启动桥（无 `Temp/game-agent/session.json` 即视为通过）。
+
+## 11. 实施顺序（每步可独立验收）
+
+| # | 任务 | 验收 |
+|---|---|---|
+| T1 | Editor 泵 + `HttpListener`/WS（或备选）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测） |
+| T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单 |
+| T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码 |
+| T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |
+| T5 | `input / set / drag` + 写入回读 | 输入框 / 开关 / 滑条 / 滚动各自通过用例 |
+| T6 | Pack 注册 API + `query` + `invoke`（`Plan` + 桥逐步执行 + `Evaluate`）+ alias + describe / manifest | 新增一条 query 与一条 macro 只改 Pack 文件 |
+| T7 | 风险分级、policy 双侧校验、`gm` 开关（EditorPrefs）、审计、限流、幂等 | `external` / `gm` 默认不可用；审计可还原操作链 |
+| T8 | 网关 13 工具 + 渲染器 + stdio + init / doctor + 客户端适配表 | Claude Code / Codex / WorkBuddy / Antigravity 同一任务行为一致 |
+| T9 | 截图（帧末抓取、降采样、标注） | 多模态客户端可核对布局；纯文本路径不受影响 |
+| T10 | 测试套件（UTF PlayMode）+ 结构门禁 | §10 全部用例通过；运行时程序集无桥引用 |
+
+## 12. 风险与待实测项
+
+| # | 项 | 说明 | 处置 |
+|---|---|---|---|
+| R1 | `HttpListener` 在 Unity Editor（Mono）下是否可用 | 未实测；不可用则退回 TcpListener + 手写 RFC6455 | T1 首日 spike，两条路都留好接口 |
+| R2 | 组件 `transform` 回溯取路径的正确性 | 组件表按 InstanceID 存，`AddComponent` 路径经驻留 id（§0.2） | 已用回溯方案规避；T2 首日验证「组件 transform 一定是窗口根的后代」 |
+| R3 | 未绑定 Lua 组件的 UGUI 交互节点 | 补扫可能漏自定义交互脚本 | T2 输出「补扫命中但无 Lua 组件」的清单，人工确认是否需要 Pack 适配 |
+| R4 | 虚拟化列表（`UILoopListView2` 等）cell 键提取 | 无统一业务键 | Pack 提供 cellKey 提取器；缺省用 `[#index]`，稳定性随滚动变化，回执标注 |
+| R5 | 帧末截图在 URP + `EditorApplication.update` 时序下的可用性 | 未验证 | T9 前置 spike；失败则长期标 `UNSUPPORTED` |
+| R6 | 状态变化检测不完备（纯数据驱动刷新） | 无法全量挂钩 | digest 只覆盖关键状态；`diff` 语义在文档中明确「非逐帧」 |
+| R7 | 引导存根 | `hints` 无真实数据 | P0 降级空 hints + `IsCanOpenUI` 结果；引导恢复后再接 |
+| R8 | 域重载 / Enter Play Mode Options 两种配置 | 桥的初始化与清理时机不同 | T1 / T10 专项覆盖；钩子按 §7.3 四种清理时机实现 |
+| R9 | Editor 暂停 / 失焦 / 最小化 | 暂停时动作无效；失焦时 update 频率可能下降 | `GAME_PAUSED` + `flags.paused`；`ping` 回报帧间隔，必要时提示用户保持 Editor 可见 |
+| R10 | 客户端 MCP 能力随版本变化 | instructions / structuredContent / 图片支持会变 | 「只把 tools 当契约」；适配表按版本维护，`doctor` 提示不匹配 |
+| R11 | Lua 侧无法回调 C# 带来的表达力限制 | 事件与 macro 条件都要走拉取 / 评估 | 已在 §4.5、§5.5 定型；若后续确需回调，只能把类型放进运行时程序集并重新生成 wrap（首版不做） |
+
+[PROTOCOL]: 变更时更新此头部，然后检查 Docs/CLAUDE.md 成员清单；范围变更（尤其是否扩展到 Player 构建 / 设备）需同步设计草案 §1.3、§9 决策表。

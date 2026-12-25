@@ -12,7 +12,9 @@ cowart-recognize-ui-functional-design.md: 识图生成 UI 组件功能设计（C
 
 cowart-recognize-ui-technical-design.md: 上者的技术实现文档。核心价值在流水线定义、噪声过滤阈值（面积 0.001 / 短边 8px / 上限 80）、错误码语义划分（`MalformedResponse` 与 `RecognitionEmpty` 不可混用）——这三组约束被 Unity 版原样继承。
 
-game-agent-mcp-design.md: 游戏智能体协议（GAP v1）与 game-mcp 设计草案（单文档，定稿后按惯例拆功能/技术成对）。游戏侧轻量桥 + Pack，无状态 MCP 网关，固定 13 工具面与统一操作守则；让 Claude Code / Codex / WorkBuddy / Antigravity 能识别当前界面与可操作项、操作 UI、读玩法数据、调自定义动作。只写设计，不写代码。
+game-agent-mcp-design.md: 游戏智能体协议（GAP v1）与 game-mcp 设计草案（契约与范围侧）。**仅支持 Unity Editor（Play 模式）**，不面向任何 Player 构建/真机/小游戏。游戏侧轻量桥 + Pack，无状态 MCP 网关，固定 13 工具面与统一操作守则；让 Claude Code / Codex / WorkBuddy / Antigravity 能识别当前界面与可操作项、操作 UI、读玩法数据、调自定义动作。只写设计，不写代码。
+
+game-agent-mcp-technical-design.md: 上者的技术实现文档。§0 逐条核实现有代码约束并附行号（窗口根被 `_ToID` 改名、组件表按 InstanceID、Find(int) 扩展、旧输入栈只能走 EventSystem 注入、GuideManager 为存根、Lua 顶层目录不可新增、无 WebSocket 服务端库、Editor 程序集边界）；落点为 C# `Assets/Editor/GameAgent/`（Editor 程序集，运行时零改动、无编译宏与构建门禁）+ Lua `LuaScripts/Util/GameAgent/` + 网关 `Tools/game-mcp/`；C#→Lua 单向调用、事件拉取式、macro 由 Lua 出计划桥执行；传输首选 `HttpListener`（备选 TcpListener + RFC6455）；新增 `GAME_PAUSED`；含桥接协议、nodeId 生成、动作管线、性能预算、UTF 测试门禁与 T1–T10 实施顺序。
 
 unity-recognize-ui-functional-design.md: 识图标注功能设计。识别后不落盘 prefab/Lua。左栏原图绿框可点选、可拖动/缩放，右栏树拖拽改父子级。一次标注存成 Assets 下的 .uirecognize 项目文件，双击恢复原图、框、层级和选中项。
 
