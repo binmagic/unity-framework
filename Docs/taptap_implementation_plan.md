@@ -10,7 +10,7 @@
 
 ## 0. 现在到哪一步了
 
-**一句话**（2026-12-25 下午更新）：TapTap「方案文档 + Package 集合 + 插件安装编译 + 平台层（T1）+ 构建器 / 产物校验（T2）」全部落地，**批处理实跑产出真实产物并完成优化轮 1 减包**——`game.zip` 16.14MB、`game_wasm_split.zip` 19.02MB、`wasm.br` 8.05MB（占位 AppID `taptap_minigame_test`，见 [taptap_export_report.md](./taptap_export_report.md) §6）；**原唯一硬门槛 `wasm.br` 10.36MB > 10MB 已靠关 `profilingFuncs` 消除，校验 Errors:0**，平台 Wasm 分包降级为可选优化（>6MB 建议线）。P0 的 20+ undefined symbol 被插件自带的 `-s ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过链接（**运行时地雷仍在**）。决策点 D1–D4 全部落地。真机、上传、提审未做（等 AppID + 登录授权 + 云存档/排行榜/成就接入选择）。
+**一句话**（2026-12-25 下午更新）：TapTap「方案文档 + Package 集合 + 插件安装编译 + 平台层（T1）+ 构建器 / 产物校验（T2）」全部落地，**批处理实跑产出真实产物并完成优化轮 1 减包**——`game.zip` 16.14MB、`game_wasm_split.zip` 19.02MB、`wasm.br` 8.05MB（占位 AppID `taptap_minigame_test`，见 [taptap_export_report.md](./taptap_export_report.md) §6）；**原唯一硬门槛 `wasm.br` 10.36MB > 10MB 已靠关 `profilingFuncs` 消除，校验 Errors:0**，平台 Wasm 分包降级为可选优化（>6MB 建议线）。P0 的 20+ undefined symbol 被插件自带的 `-s ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过链接（**运行时地雷仍在**）。决策点 D1–D4 全部落地。真机、上传、提审未做（等 AppID + 登录授权；**D11：云存档/排行榜/成就暂不接，只接广告**，统一服务层设计见 [minigame_services_design.md](./minigame_services_design.md)）。
 
 ### 0.1 已完成
 
@@ -235,8 +235,10 @@
 
 ### T5 · 统一层与后端（延后，四端一起）
 
-- `PlatformServices / AuthService / IAuthProvider / IAuthBackend / MiniGameBridge`（设计文档 §3 有，代码 0 行）。
+- **能力层已先行设计并收窄（2026-12-25，D11）**：**本期只接广告**，云存档/排行榜/成就暂不接（事实核查与契约草案保留为预留设计）。统一服务层 `MiniGameServices` 设计见 [minigame_services_design.md](./minigame_services_design.md)（D5：能力层先统一，身份层维持现状；S1 契约+TapTap 广告适配器可立即开工，不依赖 AppID/P0）。
+- `PlatformServices / AuthService / IAuthProvider / IAuthBackend / MiniGameBridge`（设计文档 §3 有，代码 0 行）——身份层仍随本阶段。
 - 服务端：`GET https://cloud-miniapp.tapapis.cn/auth/v1/jscode2session`（`appid/secret/js_code/grant_type`）→ `openid/unionid` → `platform_identity` → account；`session_key` 不进客户端。
+- 服务端契约：本期只有广告发奖风控 `/mg/ad/grant`（services_design §7.2）；云存档/成就/全局榜降级 API 为预留草案（services_design §10.6，D11 暂不接），随本阶段或口径解除后实现。
 
 ---
 
@@ -268,7 +270,7 @@ T1 + T2 + T3.1 预演 + D2/D4 已完成；剩 T2.5 实传（等登录授权）�
 | **P0：自定义 XLua C 扩展源码缺失**（20+ undefined symbol） | TapTap 链接阶段被插件 `-s ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过 → 出包不再被挡；但真机启动/调用即崩（R1），**真机验证前必须验这条** | 引擎侧找母工程 / 预编译库源码 |
 | TapTap 开放平台正式小游戏 AppID（`TapProjectConf.Appid`） | 当前只用占位 `taptap_minigame_test` 出包；上传/建游/提审都要正式 AppID | 运营/发行（开发者中心建游后拿） |
 | `taptap-cli` 登录授权（设备码） | 挡 T2.5 上传、自测码、建游/提审全链路 | 用户点授权链接（`taptap-cli auth login --no-wait --json` 给出的 `verification_url`） |
-| 云存档 / 排行榜 / 成就接入选择 | 发布手册硬性要求：Tap 小游戏首次打包上传前必须向开发者正式询问一次（全接 / 只接部分 / 先不接） | 用户拍板 |
+| ~~云存档 / 排行榜 / 成就接入选择~~ | 发布手册硬性要求：Tap 小游戏首次打包上传前必须向开发者正式询问一次（全接 / 只接部分 / 先不接） | **✅ 已拍板（2026-12-25，D11）：先不接，只接广告**；上传时按此口径答复平台 |
 | Tap 小游戏 ICP 备案 | 发布手册：Tap 小游戏始终需要 ICP 备案（`taptap-cli schema qualification save-mini-app-filing`），涉证件原件需后台办理 | 运营/发行 |
 | 服务端 `/auth/platform/login` + `jscode2session` 未实现 | 挡 T5；不影响 T1 的 code 探测 | 服务端 |
 
@@ -303,7 +305,7 @@ T1 + T2 + T3.1 预演 + D2/D4 已完成；剩 T2.5 实传（等登录授权）�
 | D1 | `Tap.Login` 只回 `code`，没有 openid；而 `OnLoginCallBack` 要 `result["uid"]`（`Platform.UID = (string)result["uid"]`，缺 key 有风险） | a) `uid = code`，其他非敏感字段照 4399 格式（`platform:"taptap"`、`loginType:"code"`），code 同时留一份私有字段；b) 改 `OnLoginCallBack` 容错 + 回调只带非敏感字段、code 走私有字段/`GetDataFromNative`；c) 本期不接 `onSignInCallback`，`SignIn` 只把 code 放进 `GetDataFromNative("TAPTAP_LAST_CODE")` | **✅ 已定：a（2026-12-25）**。已落 `PlatformTapTap.cs`（`UID = code`、`_lastCode` 私有字段、回调 `uid/platform/loginType/isBind`）＋ `SDKManager.HandleEvent` 日志脱敏（`code/token/sign/session_key/sessionKey/payCode` 一律打码；TapTap 的 `onSignInCallback` 连 `uid` 一起打码，因为 uid 即 code）。长期接服务端时再评估 b |
 | D2 | `IPlatformNative` 没有 `CheckSession/GetFileSystemManager` 这类 tap 专属能力，怎么暴露 | a) 新增可选接口 `ITapTapNative`（`PlatformTapTap` 额外实现，调用方 `as` 取）；b) 走 `GetDataFromNative("TAPTAP_xxx")` 命令串（同工程 `PM_getVersionCode` 风格）；c) 扩 `IPlatformNative` | **✅ 已定：b（2026-12-25 下午落地）**。`TAPTAP_*` 命令串契约见 §2.1：异步 `TAPTAP_CheckSession/GetPrivacySetting/RequirePrivacyAuthorize` → `onTapTap*` 事件 + 缓存；同步 `TAPTAP_SDK_AVAILABLE/SESSION_VALID/PRIVACY_NEED_AUTH/SYSINFO[:key]/DEVICEINFO/ACCOUNTINFO/LAUNCHOPTIONS`；`GetPermissionByType` 接隐私缓存。不新增 EventId（Fire 无订阅者会抛异常）；插件无 `GetFileSystemManager` C# 封装，文件系统本期不暴露 |
 | D3 | `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` 是否入库 | a) 入库（配置版本化，AppID 不算 secret）；b) 只入库不用、靠人工填；c) 整体 gitignore | **✅ 已定：a（2026-12-25）**。`.gitignore` 只忽略插件首次 `TapTapUtil.Init()` 自动拷贝的 `Assets/TapTapMiniGame/Runtime/minigame-default/images/`（含 `images.meta`）；`Editor/MiniGameConfig.asset` 入库；`Packages/minigame/README.md` 已加说明。asset 本体待插件首次 `Init()` 生成后随 T2 一起入库 |
-| D4 | TapTap 的 `PlatformTapTap` 是否也照 4399 直接落 `IPlatformNative`（跳过 `PlatformServices/AuthService`） | a) 直接 `IPlatformNative`（与 4399 一致）；b) 先搭统一层再实现 | **✅ 已定：a（2026-12-25 下午）**。维持 `PlatformTapTap : IPlatformNative` 直接实现（与 4399 一致），不搭 `PlatformServices/AuthService` 统一层——现在搭只服务 1 家；统一层四端一起做（T5）时再复核收编，类注释已写明 D4-a 口径 |
+| D4 | TapTap 的 `PlatformTapTap` 是否也照 4399 直接落 `IPlatformNative`（跳过 `PlatformServices/AuthService`） | a) 直接 `IPlatformNative`（与 4399 一致）；b) 先搭统一层再实现 | **✅ 已定：a（2026-12-25 下午）**。维持 `PlatformTapTap : IPlatformNative` 直接实现（与 4399 一致），不搭 `PlatformServices/AuthService` 统一层——现在搭只服务 1 家；统一层四端一起做（T5）时再复核收编，类注释已写明 D4-a 口径。**2026-12-25 傍晚 D5 细化（经 D11 收窄）**：「能力层」先行统一（`MiniGameServices`，见 [minigame_services_design.md](./minigame_services_design.md)），**本期只接广告**，云存档/排行榜/成就暂不接（预留设计 §10）；登录/身份层仍维持 D4-a |
 
 ---
 

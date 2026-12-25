@@ -38,6 +38,8 @@ taptap_implementation_plan.md: TapTap 平台实现细化计划（2026-12-25）�
 
 taptap_export_report.md: TapTap 小游戏导出实跑报告（2026-12-25）。批处理 `TapTapMiniGameBuilder.BuildAll` 三跑记录：XLuaGen 需 WebGL 重生成、插件 `ERROR_ON_UNDEFINED_SYMBOLS=0` 绕过 P0 链接但成运行时地雷、产物结构/体积（game.zip 18.42MB、split 21.31MB、wasm.br 10.36MB 超 10MB 红线）、校验口径与副作用清单。
 
+minigame_services_design.md: 小游戏统一服务层设计（2026-12-25 定稿待评审；同日 D11 范围收窄：**本期只接广告**，云存档/排行榜/成就暂不接）。MiniGameServices 路由器 + IAdService + 四平台广告适配器 + Mock、MG_AD_* 命令串契约与错误归一化、ended 发奖纪律（4399 onComplete/全局单例、TapTap dll 广告字段待编译验证、微信 UV>1000 门槛）、Lua MiniGameManager 与 MiniGameAdConfig、扩展 SOP、分期 S1–S5（广告）；§10 预留设计保留云存档/排行榜/成就的全部已核实事实（TapTap TapCloudSave/排行榜/TapAchievement API、微信/抖音开放数据域 nativeView、抖音 KV ttgame 格式）、契约草案与 D7/D8/D10 预留决策，将来接入零架构改动。
+
 minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。
 
 minigame_step0_findings.md: Step 0 实测发现。记录本次基线的两次构建：含微信 SDK 时卡在 `Wx` 程序集的 `WebGLInput` 缺失；切 base 包集合后卡在 `XLuaGen` 过期包装（NetProxy/NetworkManager/Material/QualitySettings/Spine）与 `UnityPing` 的 `System.Net`。给出先重生成 XLua、再处理 WebGL 阻塞、最后做三端 spike 的顺序。
