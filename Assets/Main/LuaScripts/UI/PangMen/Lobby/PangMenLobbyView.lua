@@ -7,6 +7,7 @@
 
 local PangMenGame = require "Game.PangMen.Services.PangMenGame"
 local PangMenLobbyModel = require "UI.PangMen.Lobby.PangMenLobbyModel"
+local PangMenFormat = require "Game.PangMen.Util.PangMenFormat"
 
 local PangMenLobbyView = BaseClass("PangMenLobbyView", UIBaseView)
 local base = UIBaseView
@@ -25,6 +26,13 @@ local DAO_COLOR = CS.UnityEngine.Color(179 / 255, 163 / 255, 124 / 255, 1)
 local SLOT_COUNT = 5
 local AVATAR_OPTION_COUNT = 21
 local HUANG_ROW_COUNT = 4
+local SHEET_ROW_COUNT = 5
+-- 职业抽屉底表高度按可见行数收缩（H5 sheet 自适应高度）
+local SHEET_HEAD_H = 78
+local SHEET_TIP_H = 51.6
+local SHEET_ROW_H = 132
+local SHEET_ROW_GAP = 9.4
+local SHEET_PAD_BOTTOM = 25
 
 function PangMenLobbyView:OnCreate()
     base.OnCreate(self)
@@ -142,6 +150,34 @@ function PangMenLobbyView:ComponentDefine()
         self.avatarOptNames[i] = self:AddComponent(UITextMeshProUGUI, path .. "/NameText")
         self.avatarOptBtns[i]:SetOnClick(BindCallback(self, function() self:OnAvatarOptionClick(i) end))
     end
+
+    -- 职业抽屉（H5 .modal.sheet「职业」）：5 张卡，未解锁可花灵石解锁
+    self.jobSheet = self:AddComponent(UIBaseComponent, "JobModal")
+    self.jobSheetPanel = self:AddComponent(UIBaseComponent, "JobModal/Sheet")
+    self.jobSheetScrim = self:AddComponent(UIButton, "JobModal/Scrim")
+    self.jobSheetCloseBtn = self:AddComponent(UIButton, "JobModal/Sheet/CloseBtn")
+    self.jobSheetScrim:SetOnClick(BindCallback(self, self.CloseModals))
+    self.jobSheetCloseBtn:SetOnClick(BindCallback(self, self.CloseModals))
+    self.jobSheetRows = {}
+    self.jobSheetButtons = {}
+    self.jobSheetNames = {}
+    self.jobSheetDescs = {}
+    self.jobSheetMetas = {}
+    self.jobSheetGlyphs = {}
+    self.jobSheetActionBtns = {}
+    self.jobSheetActionTexts = {}
+    for i = 1, SHEET_ROW_COUNT do
+        local path = "JobModal/Sheet/Row" .. (i - 1)
+        self.jobSheetRows[i] = self:AddComponent(UIBaseComponent, path)
+        self.jobSheetButtons[i] = self:AddComponent(UIButton, path)
+        self.jobSheetGlyphs[i] = self:AddComponent(UITextMeshProUGUI, path .. "/Icon/Glyph")
+        self.jobSheetNames[i] = self:AddComponent(UITextMeshProUGUI, path .. "/NameText")
+        self.jobSheetDescs[i] = self:AddComponent(UITextMeshProUGUI, path .. "/DescText")
+        self.jobSheetMetas[i] = self:AddComponent(UITextMeshProUGUI, path .. "/MetaText")
+        self.jobSheetActionBtns[i] = self:AddComponent(UIButton, path .. "/ActionBtn")
+        self.jobSheetActionTexts[i] = self:AddComponent(UITextMeshProUGUI, path .. "/ActionBtn/Text")
+        self.jobSheetActionBtns[i]:SetOnClick(BindCallback(self, function() self:OnJobActionClick(i) end))
+    end
 end
 
 function PangMenLobbyView:DataDefine()
@@ -194,7 +230,9 @@ function PangMenLobbyView:OnDisable()
     base.OnDisable(self)
 end
 
-function PangMenLobbyView:SetActive(component, active)
+-- 子节点显隐助手：不能叫 SetActive，会覆盖 UIBaseComponent:SetActive(active)，
+-- 框架（UIManager）调用 View:SetActive(false) 时会走到这里把布尔当组件用，直接抛错
+function PangMenLobbyView:SetChildActive(component, active)
     if component then component:SetActive(active) end
 end
 
@@ -273,7 +311,7 @@ function PangMenLobbyView:RefreshView()
 
     for i = 1, HUANG_ROW_COUNT do
         local row = snap.huangRows[i]
-        self:SetActive(self.huangRowBtns[i], row ~= nil)
+        self:SetChildActive(self.huangRowBtns[i], row ~= nil)
         if row then
             self.huangRowNames[i]:SetText(row.name)
             self.huangRowSubs[i]:SetText(row.sub)
@@ -283,7 +321,7 @@ function PangMenLobbyView:RefreshView()
 
     for i = 1, AVATAR_OPTION_COUNT do
         local option = snap.avatarOptions[i]
-        self:SetActive(self.avatarOptBtns[i], option ~= nil)
+        self:SetChildActive(self.avatarOptBtns[i], option ~= nil)
         if option then
             self.avatarOptNames[i]:SetText(option.label)
             local active = option.key == snap.avatarKey
@@ -292,6 +330,9 @@ function PangMenLobbyView:RefreshView()
             self.avatarOptNames[i]:SetColor(active and GOLD2 or MUTED)
         end
     end
+
+    -- 职业抽屉内容跟随存档刷新（灵石变化会影响「还差 N 灵石」）
+    self:RefreshJobSheet()
 end
 
 -- H5 居中弹窗几何（750 设计宽）：头部 71.25 + 上内边距 18.75，按钮 133，间距 15.6，下内边距 25
@@ -307,20 +348,20 @@ function PangMenLobbyView:LayoutStartModal(snap)
     local top = CENTER_BODY_TOP
     local huangY
     if snap.breakMode.show then
-        self:SetActive(self.breakBtn, true)
+        self:SetChildActive(self.breakBtn, true)
         self.breakSub:SetText(snap.breakMode.sub)
         self.breakBtn.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(0, -top)
         huangY = top + MODE_BTN_HEIGHT + MODE_GAP
-        self:SetActive(self.breakHint, false)
+        self:SetChildActive(self.breakHint, false)
     elseif snap.breakHint.show then
-        self:SetActive(self.breakBtn, false)
-        self:SetActive(self.breakHint, true)
+        self:SetChildActive(self.breakBtn, false)
+        self:SetChildActive(self.breakHint, true)
         self.breakHint:SetText(snap.breakHint.text)
         self.breakHint.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(0, -top)
         huangY = top + HINT_HEIGHT + MODE_GAP
     else
-        self:SetActive(self.breakBtn, false)
-        self:SetActive(self.breakHint, false)
+        self:SetChildActive(self.breakBtn, false)
+        self:SetChildActive(self.breakHint, false)
         huangY = top
     end
     self.huangBtn.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(0, -huangY)
@@ -341,6 +382,7 @@ end
 function PangMenLobbyView:OpenModal(modal)    self.startModal:SetActive(false)
     self.huangModal:SetActive(false)
     self.avatarModal:SetActive(false)
+    self.jobSheet:SetActive(false)
     modal:SetActive(true)
 end
 
@@ -348,6 +390,7 @@ function PangMenLobbyView:CloseModals()
     self.startModal:SetActive(false)
     self.huangModal:SetActive(false)
     self.avatarModal:SetActive(false)
+    self.jobSheet:SetActive(false)
 end
 
 function PangMenLobbyView:OnStartClick()
@@ -384,20 +427,79 @@ function PangMenLobbyView:OnJobClick(index)
         self:ShowToast('尚未开放')
         return
     end
+    -- H5：点职业栏一律打开「职业」抽屉，未解锁可在抽屉里花灵石解锁
+    self:RefreshView()
+    self:OpenModal(self.jobSheet)
+end
+
+function PangMenLobbyView:RefreshJobSheet()
+    local snap = self.snap
+    if not snap then return end
+    local shown = 0
+    for i = 1, SHEET_ROW_COUNT do
+        local row = self.jobSheetRows[i]
+        local slot = snap.slots[i]
+        if not slot or slot.empty then
+            row:SetActive(false)
+        else
+            shown = shown + 1
+            row:SetActive(true)
+            local glyph = (slot.name and slot.name ~= '') and PangMenFormat.first(slot.name, 1) or '?'
+            self.jobSheetGlyphs[i]:SetText(glyph)
+            self.jobSheetNames[i]:SetText(slot.name or '')
+            self.jobSheetDescs[i]:SetText(slot.desc or '')
+            self.jobSheetMetas[i]:SetText(slot.meta or slot.lockedTip or '')
+
+            local action = self.jobSheetActionBtns[i]
+            local text = self.jobSheetActionTexts[i]
+            if not slot.unlocked then
+                local lack = slot.lack or 0
+                if lack > 0 then
+                    text:SetText(string.format('还差 %s 灵石', PangMenFormat.num(lack)))
+                    action:SetInteractable(false)
+                else
+                    text:SetText(string.format('%s 灵石解锁', PangMenFormat.num(slot.unlockPrice or 0)))
+                    action:SetInteractable(true)
+                end
+            elseif slot.active then
+                text:SetText('出战中')
+                action:SetInteractable(false)
+            else
+                text:SetText('切换出战')
+                action:SetInteractable(true)
+            end
+        end
+    end
+
+    -- 底表高度随可见行数收缩，避免空行留白（H5 sheet 内容自适应高度）
+    local n = math.max(1, shown)
+    local sheetH = SHEET_HEAD_H + SHEET_TIP_H + n * SHEET_ROW_H + (n - 1) * SHEET_ROW_GAP + SHEET_PAD_BOTTOM
+    local size = self.jobSheetPanel.rectTransform.sizeDelta
+    self.jobSheetPanel.rectTransform.sizeDelta = CS.UnityEngine.Vector2(size.x, sheetH)
+end
+
+function PangMenLobbyView:OnJobActionClick(index)
+    local snap = self.snap
+    local slot = snap and snap.slots[index]
+    if not slot or slot.empty then return end
     if not slot.unlocked then
-        self:ShowToast(slot.lockedTip or '尚未解锁该职业')
+        local res = self.ctrl:UnlockJob(slot.jobId)
+        if res and res.ok then
+            self:ShowToast('解锁成功：' .. tostring(slot.name))
+        else
+            self:ShowToast((res and res.reason) or '解锁失败')
+        end
+    elseif slot.active then
         return
-    end
-    if slot.active then
-        self:ShowToast('当前出战职业')
-        return
-    end
-    local res = self.ctrl:SetCurrentJob(slot.jobId)
-    if res and res.ok then
-        self:ShowToast('出战职业：' .. slot.name)
     else
-        self:ShowToast((res and res.reason) or '切换失败')
+        local res = self.ctrl:SetCurrentJob(slot.jobId)
+        if res and res.ok then
+            self:ShowToast('出战职业：' .. tostring(slot.name))
+        else
+            self:ShowToast((res and res.reason) or '切换失败')
+        end
     end
+    self:RefreshView()
 end
 
 function PangMenLobbyView:OnAvatarClick()

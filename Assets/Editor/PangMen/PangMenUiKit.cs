@@ -37,6 +37,20 @@ public static class PangMenUiKit
 
     public static TMP_FontAsset Font;
     private static Sprite _white;
+    private static Sprite _h5Bg;
+
+    /// <summary>H5 的棋盘/序章底图（board-bg-clean.png，由 PangMenH5ArtImporter 导入）；缺失时返回 null</summary>
+    public static Sprite H5BoardBg
+    {
+        get
+        {
+            if (_h5Bg == null)
+            {
+                _h5Bg = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/_Art_PangMen/UI/board-bg-clean.png");
+            }
+            return _h5Bg;
+        }
+    }
 
     public static readonly Vector2 TL = new Vector2(0f, 1f);
     public static readonly Vector2 TC = new Vector2(0.5f, 1f);

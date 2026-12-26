@@ -102,7 +102,8 @@ end
 function PangMenSettingsModel.qualityLabel(quality, key)
     local text = key == 'low' and '流畅' or '精细'
     if (quality == 'low' and key == 'low') or (quality ~= 'low' and key == 'high') then
-        return '✓ ' .. text
+        -- U+2713 不在 NotoSansSC 字库里会渲染成方块，用字库内的 √
+        return '√ ' .. text
     end
     return text
 end

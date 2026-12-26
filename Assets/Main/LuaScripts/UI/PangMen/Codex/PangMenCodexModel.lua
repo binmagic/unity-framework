@@ -23,15 +23,17 @@ end
 local function cardOf(entry)
     local label = entry.short or entry.name or ''
     local icon = iconText(entry)
+    local unlocked = entry.unlocked == true
     return {
         name = entry.name or '',
         short = entry.short,
         desc = entry.desc or '',
         meta = entry.meta or '',
-        unlocked = entry.unlocked == true,
+        unlocked = unlocked,
         question = entry.question == true,
         iconText = icon,
-        cardText = icon .. '\n' .. label,
+        -- H5：未解锁卡只显示「?」，不泄漏条目名
+        cardText = unlocked and (icon .. '\n' .. label) or '?',
     }
 end
 
@@ -46,7 +48,7 @@ function PangMenCodexModel.snapshot(codex, tab)
                     local label = group.name .. ' · ' .. (entry.short or entry.name or '')
                     card.jobName = group.name
                     card.iconText = card.unlocked and firstChars(group.name, 2) or '?'
-                    card.cardText = card.iconText .. '\n' .. label
+                    card.cardText = card.unlocked and (card.iconText .. '\n' .. label) or '?'
                     cards[#cards + 1] = card
                 end
             end

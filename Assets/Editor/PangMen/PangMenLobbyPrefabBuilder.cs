@@ -58,6 +58,7 @@ public static class PangMenLobbyPrefabBuilder
         BuildStartModal(root.transform);
         BuildHuangModal(root.transform);
         BuildAvatarModal(root.transform);
+        BuildJobModal(root.transform);
         return root;
     }
 
@@ -464,6 +465,93 @@ public static class PangMenLobbyPrefabBuilder
                 PangMenUiKit.BC, PangMenUiKit.BC, new Vector2(0f, 6f),
                 new Vector2(cellW - 6f, 16f), PangMenUiKit.Px(10f), PangMenUiKit.Muted,
                 TextAlignmentOptions.Center, 0f, false);
+        }
+
+        modal.SetActive(false);
+    }
+
+    // H5 .modal.sheet（职业）：全宽底部抽屉，头 78 + 提示 + 5 张职业卡
+    private static void BuildJobModal(Transform root)
+    {
+        const int rowCount = 5;
+        const float rowH = 132f;
+        const float rowGap = 9.4f;
+        var tipH = PangMenUiKit.Px(9f) + PangMenUiKit.Px(18f) + PangMenUiKit.Px(6f);
+        var sheetH = SheetHeadHeight + tipH + rowCount * rowH + (rowCount - 1) * rowGap + 25f;
+
+        var modal = PangMenUiKit.Node("JobModal", root);
+        PangMenUiKit.Stretch(modal, root);
+        var scrim = PangMenUiKit.Node("Scrim", modal.transform);
+        PangMenUiKit.Stretch(scrim, modal.transform);
+        var scrimImg = PangMenUiKit.Img(scrim, PangMenUiKit.White, PangMenUiKit.ModalScrim, Image.Type.Simple, true);
+        var scrimBtn = scrim.AddComponent<Button>();
+        scrimBtn.targetGraphic = scrimImg;
+        scrimBtn.transition = Selectable.Transition.None;
+
+        var sheet = PangMenUiKit.Node("Sheet", modal.transform);
+        PangMenUiKit.At(sheet, modal.transform, PangMenUiKit.BC, PangMenUiKit.BC, Vector2.zero,
+            new Vector2(PangMenUiKit.DesignWidth, sheetH));
+        PangMenUiKit.Round(sheet, "ui_round12", PangMenUiKit.Panel, true);
+
+        PangMenUiKit.Txt(sheet.transform, "TitleText", "职业",
+            PangMenUiKit.TL, PangMenUiKit.TL, new Vector2(SheetPadX, -PangMenUiKit.Px(12f)),
+            new Vector2(300f, PangMenUiKit.Px(21f)),
+            PangMenUiKit.Px(21f), PangMenUiKit.Gold2, TextAlignmentOptions.Left, 12f, false);
+        var close = PangMenUiKit.Button(sheet.transform, "CloseBtn", "关闭",
+            PangMenUiKit.TR, PangMenUiKit.TR, new Vector2(-PangMenUiKit.Px(14f), -14.1f),
+            new Vector2(72f, 43f),
+            "ui_round8", new Color(1f, 1f, 1f, 0f), PangMenUiKit.Line,
+            PangMenUiKit.Px(13f), PangMenUiKit.Muted, TextAlignmentOptions.Center, 0f, 0f, "ui_round8_line");
+        close.Button.transition = Selectable.Transition.None;
+        PangMenUiKit.Separator(sheet.transform, "HeadLine", PangMenUiKit.Line, SheetHeadHeight, 1.5f);
+
+        PangMenUiKit.Txt(sheet.transform, "TipText", "可以同时拥有多个职业，解锁后可自由切换出战",
+            PangMenUiKit.TL, PangMenUiKit.TL, new Vector2(SheetPadX, -SheetHeadHeight - PangMenUiKit.Px(9f)),
+            new Vector2(PangMenUiKit.DesignWidth - SheetPadX * 2f, PangMenUiKit.Px(18f)),
+            PangMenUiKit.Px(12f), PangMenUiKit.Muted, TextAlignmentOptions.TopLeft, 0f, false);
+
+        var rowW = PangMenUiKit.DesignWidth - SheetPadX * 2f;
+        var iconSize = PangMenUiKit.Px(60f);
+        var rowTop = SheetHeadHeight + tipH;
+        for (var i = 0; i < rowCount; i++)
+        {
+            var row = PangMenUiKit.Node("Row" + i, sheet.transform);
+            PangMenUiKit.At(row, sheet.transform, PangMenUiKit.TL, PangMenUiKit.TL,
+                new Vector2(SheetPadX, -rowTop - i * (rowH + rowGap)), new Vector2(rowW, rowH));
+            PangMenUiKit.Round(row, "ui_round8", PangMenUiKit.Panel2, true);
+            PangMenUiKit.Border(row.transform, "Border", "ui_round8_line", PangMenUiKit.Line);
+
+            var pad = PangMenUiKit.Px(10f);
+            var icon = PangMenUiKit.Node("Icon", row.transform);
+            PangMenUiKit.At(icon, row.transform, PangMenUiKit.TL, PangMenUiKit.TL,
+                new Vector2(pad, -pad), new Vector2(iconSize, iconSize));
+            PangMenUiKit.Round(icon, "ui_round8", PangMenUiKit.Hex(0x171b1f), false);
+            PangMenUiKit.Label(icon.transform, "Glyph", "", PangMenUiKit.Px(26f), PangMenUiKit.Gold2);
+            PangMenUiKit.Border(icon.transform, "IconBorder", "ui_round8_line", PangMenUiKit.Line);
+
+            var textX = pad + iconSize + PangMenUiKit.Px(10f);
+            var textW = rowW - textX - 150f - PangMenUiKit.Px(14f);
+            PangMenUiKit.Txt(row.transform, "NameText", "",
+                PangMenUiKit.TL, PangMenUiKit.TL, new Vector2(textX, -pad),
+                new Vector2(textW, PangMenUiKit.Px(16f)),
+                PangMenUiKit.Px(16f), PangMenUiKit.TextColor, TextAlignmentOptions.Left, 0f, false);
+            PangMenUiKit.Txt(row.transform, "DescText", "",
+                PangMenUiKit.TL, PangMenUiKit.TL,
+                new Vector2(textX, -pad - PangMenUiKit.Px(16f) - PangMenUiKit.Px(2f)),
+                new Vector2(textW, PangMenUiKit.Px(24f)),
+                PangMenUiKit.Px(12f), PangMenUiKit.Hex(0xb9bec3), TextAlignmentOptions.TopLeft, 0f, true);
+            PangMenUiKit.Txt(row.transform, "MetaText", "",
+                PangMenUiKit.BL, PangMenUiKit.BL, new Vector2(textX, pad),
+                new Vector2(textW, PangMenUiKit.Px(11f)),
+                PangMenUiKit.Px(11f), PangMenUiKit.Muted, TextAlignmentOptions.Left, 0f, false);
+
+            var action = PangMenUiKit.Button(row.transform, "ActionBtn", "解锁",
+                PangMenUiKit.MR, PangMenUiKit.MR, new Vector2(-PangMenUiKit.Px(10f), 0f),
+                new Vector2(150f, PangMenUiKit.Px(29f)),
+                "ui_round8", PangMenUiKit.Hex(0x3a2f1c), PangMenUiKit.Hex(0x6b5730),
+                PangMenUiKit.Px(13f), PangMenUiKit.Gold2, TextAlignmentOptions.Center, 0f, 0f, "ui_round8_line");
+            action.Button.navigation = new Navigation { mode = Navigation.Mode.None };
+            row.SetActive(false);
         }
 
         modal.SetActive(false);

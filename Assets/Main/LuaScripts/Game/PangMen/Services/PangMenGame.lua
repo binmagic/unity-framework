@@ -92,6 +92,12 @@ end
 
 function PangMenGame:OpenLobby()
     UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenLobby, true)
+    -- 隐藏期间大厅不跑 Update，重返大厅时补一次刷新（战斗结算后的灵石/道行、职业栏要立刻更新）
+    local window = UIManager:GetInstance().windows[UIWindowNames.PangMenLobby]
+    if window and window.InstanceRequest and window.InstanceRequest.isDone
+            and window.View and window.View.RefreshView then
+        window.View:RefreshView()
+    end
     self.guide:sayPlot('First_1')
 end
 
@@ -99,7 +105,21 @@ function PangMenGame:OpenLevels()
     UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenLevels)
 end
 
+-- 整屏界面（准备/战斗）盖住大厅时只隐藏大厅视图，不销毁窗口：
+-- 大厅窗口销毁后重建要重新异步加载 prefab，返回大厅时会出现空屏，因此这里复用同一个窗口，
+-- 返回大厅时 OpenLobby 的 OpenWindow 命中"已存在窗口"分支，会重新 SetActive(true)
+function PangMenGame:SetLobbyVisible(visible)
+    local manager = UIManager:GetInstance()
+    local window = manager.windows and manager.windows[UIWindowNames.PangMenLobby]
+    local view = window and window.View
+    if not view or not view.gameObject then
+        return
+    end
+    view:SetActive(visible and true or false)
+end
+
 function PangMenGame:OpenReady(levelId)
+    self:SetLobbyVisible(false)
     UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenLevels)
     UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenReady, levelId)
 end
@@ -114,8 +134,15 @@ function PangMenGame:StartBattle(levelId)
         UIUtil.ShowTips('关卡不存在')
         return
     end
-    UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenReady)
-    UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenBattle, levelId)
+    local ok, err = pcall(function()
+        -- 战斗整屏，同样只隐藏大厅（返回大厅由 OpenLobby 重新激活）
+        self:SetLobbyVisible(false)
+        UIManager:GetInstance():CloseWindow(UIWindowNames.PangMenReady)
+        UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenBattle, levelId)
+    end)
+    if not ok then
+        Logger.Error('[PangMen] StartBattle 打开战斗失败:', tostring(err))
+    end
 end
 
 function PangMenGame:RestartBattle(levelId)

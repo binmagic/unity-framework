@@ -76,7 +76,22 @@ function PangMenLobbyModel.snapshot(cfg, profile, idle)
                 lvText = st.unlocked and string.format('%s 级', tostring(profile:levelOf(row.id))) or '未解锁',
                 qText = '?',
                 lockedTip = string.format('解锁需 %s 灵石', PangMenFormat.num(row.unlockLingShi)),
+                desc = tostring(row.desc or ''),
+                unlockPrice = tonumber(row.unlockLingShi) or 0,
             }
+            local slot = slots[i]
+            if st.unlocked then
+                slot.meta = string.format('%s 级 · 境界 %s · 道行 %s/%s',
+                    tostring(profile:levelOf(row.id)),
+                    tostring(profile:realmName(row.id)),
+                    PangMenFormat.num(profile:daoXing()),
+                    PangMenFormat.num(profile:daoXingNeed(row.id)))
+            else
+                slot.lack = math.max(0, slot.unlockPrice - profile:lingShi())
+                slot.meta = slot.lack > 0
+                    and string.format('解锁需 %s 灵石（还差 %s）', PangMenFormat.num(slot.unlockPrice), PangMenFormat.num(slot.lack))
+                    or string.format('解锁需 %s 灵石', PangMenFormat.num(slot.unlockPrice))
+            end
         end
     end
 

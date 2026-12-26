@@ -282,26 +282,36 @@ function PangMenMarketView:RefreshLayoutMode()
     self.shelfPanel:SetActive(marketMode)
     self.stagingPanel:SetActive(marketMode)
     self.bagTitle:SetActive(marketMode)
-    if marketMode then
-        self.bagViewport.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(180, -840)
-        self.bagViewport.rectTransform.sizeDelta = CS.UnityEngine.Vector2(390, 350)
-        setY(self.tempPanel, 1216)
-        setY(self.footPanel, 1342)
-        setY(self.warnText, 1190)
-    else
-        self.bagViewport.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(180, -160)
-        self.bagViewport.rectTransform.sizeDelta = CS.UnityEngine.Vector2(390, 750)
-        setY(self.tempPanel, 942)
-        setY(self.footPanel, 1070)
-        setY(self.warnText, 912)
+    -- 布局坐标以预制体为准：首次进入时缓存坊市模式下的 authored 值，独立储物袋模式只把网格上移撑高
+    if not self.authoredBagPos then
+        self.authoredBagPos = self.bagViewport.rectTransform.anchoredPosition
+        self.authoredBagSize = self.bagViewport.rectTransform.sizeDelta
     end
+    if marketMode then
+        self.bagViewport.rectTransform.anchoredPosition = self.authoredBagPos
+        self.bagViewport.rectTransform.sizeDelta =
+            CS.UnityEngine.Vector2(self.authoredBagSize.x, self:BagViewportHeight())
+    else
+        -- 坊市分区隐藏后空出的顶部区域交给网格
+        self.bagViewport.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(self.authoredBagPos.x, -180)
+        self.bagViewport.rectTransform.sizeDelta =
+            CS.UnityEngine.Vector2(self.authoredBagSize.x, self:BagViewportHeight())
+    end
+end
+
+-- 储物袋网格高度按当前容量行数收缩（60px 一格），避免底部留出大片空框
+function PangMenMarketView:BagViewportHeight()
+    local info = PangMenMarketModel.bagInfo(self.profile, self.bag)
+    local rows = math.max(4, tonumber(info and info.rows) or 4)
+    return rows * CELL + 12
 end
 
 function PangMenMarketView:RefreshHeader()
     local info = PangMenMarketModel.bagInfo(self.profile, self.bag)
     self.titleText:SetText(self.mode == 'market' and '坊市' or '储物袋')
     self.lingText:SetText('灵石 ' .. formatNum(self.profile:lingShi()))
-    self.bagInfoText:SetText(info.headerText)
+    -- 坊市模式头部只有灵石与关闭（H5 .mk-head 无说明行），容量/估值摘要留到独立储物袋模式
+    self.bagInfoText:SetText(self.mode == 'market' and '' or info.headerText)
 end
 
 function PangMenMarketView:RefreshTabs()

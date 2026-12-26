@@ -30,7 +30,8 @@ function PangMenReadyModel.snapshot(cfg, levelId)
         found = true,
         level = lv,
         title = '准备',
-        levelText = cfg:levelTitle(lv),
+        -- H5 顶栏只有一行 .rd-mode「模式 · 关名」，关卡名不再单独重复一行
+        levelText = '',
         modeText = string.format('%s · %s', lv.mode or '', cfg:levelTitle(lv)),
         monsterText = string.format('敌：%s ×%s', table.concat(names, '、'), PangMenFormat.numText(lv.monsterCount)),
         rewardText = string.format('胜：+%s 灵石 +%s 道行 · 败：+%s 灵石 +%s 道行',

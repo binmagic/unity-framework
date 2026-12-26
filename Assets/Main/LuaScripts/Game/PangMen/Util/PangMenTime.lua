@@ -10,7 +10,7 @@ local PangMenTime = {}
 --- 当前毫秒时间戳。C# 可用时用 UTC 纪元毫秒，离线/测试环境退回 os.time。
 function PangMenTime.nowMs()
     if CS and CS.System and CS.System.DateTimeOffset then
-        return CS.System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        return CS.System.DateTimeOffset.UtcNow:ToUnixTimeMilliseconds()
     end
     return os.time() * 1000.0
 end

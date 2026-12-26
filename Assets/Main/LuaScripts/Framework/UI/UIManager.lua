@@ -330,6 +330,11 @@ end
     3. 打开窗口，会关闭指定窗口，如 UIOther，并在此窗口关闭时，自动返回 UIOther，在返回 UIOther 时，UIOther是否播放打开动画由 back.anim 控制
     UIManager:GetInstance():OpenWindow("UIPop", { anim = true, back = { ui = "UIOther", anim = true })
 ]]
+-- 旁门仙路窗口（窗口名统一 PangMen 前缀）：迁移模块不参与连连看引导体系，打开时跳过 GuideManager 的拦截
+local function IsPangMenWindow(ui_name)
+    return type(ui_name) == "string" and string.sub(ui_name, 1, 7) == "PangMen"
+end
+
 local function OpenWindow(self, ui_name, ...)
      if ui_name == UIWindowNames.UIParkourBattleWin then
         Logger.Debug(debug.traceback('#UIManager# OpenWindow UIParkourBattleWin!', 5))
@@ -358,7 +363,8 @@ local function OpenWindow(self, ui_name, ...)
 
     local config = GetWindowConfig(self, ui_name)
     if config.Layer == UILayer.Background or config.Layer == UILayer.Normal then
-        if not DataCenter.GuideManager:IsCanOpenUI(ui_name) then
+        -- 旁门仙路窗口不受连连看新手引导拦截（GuideManager 会把所有 Normal 层窗口关在门外，导致准备→战斗切不过去）
+        if not IsPangMenWindow(ui_name) and not DataCenter.GuideManager:IsCanOpenUI(ui_name) then
             UIUtil.ClickUICloseWorldUI()
             return
         end

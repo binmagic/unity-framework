@@ -113,7 +113,8 @@ function PangMenIdleView:RefreshView()
         for i, preset in ipairs(snap.presets) do
             local label = preset.label
             if preset.minutes == self.minutes then
-                label = '✓ ' .. label
+                -- U+2713 不在 NotoSansSC 字库里会渲染成方块，用字库内的 √
+                label = '√ ' .. label
             end
             self.presetLabels[i]:SetText(label)
         end

@@ -31,6 +31,15 @@ public static class PangMenStoryPrefabBuilder
         Object.DestroyImmediate(root);
     }
 
+    // CSS background-size: cover —— 按较大的缩放比铺满目标框，居中放置
+    private static void CoverFill(RectTransform rt, Vector2 spriteSize, float boxW, float boxH)
+    {
+        if (spriteSize.x <= 0f || spriteSize.y <= 0f) return;
+        var scale = Mathf.Max(boxW / spriteSize.x, boxH / spriteSize.y);
+        rt.sizeDelta = new Vector2(spriteSize.x * scale, spriteSize.y * scale);
+        rt.anchoredPosition = Vector2.zero;
+    }
+
     public static GameObject Build()
     {
         PangMenUiKit.Init();
@@ -46,7 +55,30 @@ public static class PangMenStoryPrefabBuilder
 
         var bg = PangMenUiKit.Node("Bg", root.transform);
         PangMenUiKit.Stretch(bg, root.transform);
-        PangMenUiKit.Img(bg, PangMenUiKit.White, new Color(0.02f, 0.024f, 0.027f, 1f), Image.Type.Simple, true);
+        // H5: background: #07080a url(board-bg-clean.png) center/cover + 中心亮四周暗的径向压暗
+        var bgSprite = PangMenUiKit.H5BoardBg;
+        if (bgSprite != null)
+        {
+            // cover：等比放大到铺满，超出部分由 RectMask2D 裁掉（直接拉伸会把 3:2 底图压变形）
+            bg.AddComponent<RectMask2D>();
+            var art = PangMenUiKit.Node("BgArt", bg.transform);
+            PangMenUiKit.At(art, bg.transform, PangMenUiKit.MC, PangMenUiKit.MC, Vector2.zero, Vector2.zero);
+            var artImg = art.AddComponent<Image>();
+            artImg.sprite = bgSprite;
+            artImg.color = Color.white;
+            artImg.type = Image.Type.Simple;
+            artImg.raycastTarget = false;
+            CoverFill(art.GetComponent<RectTransform>(), bgSprite.rect.size, PangMenUiKit.DesignWidth, 1333f);
+        }
+        else
+        {
+            PangMenUiKit.Img(bg, PangMenUiKit.White, new Color(0.02f, 0.024f, 0.027f, 1f),
+                Image.Type.Simple, true);
+        }
+        var bgShade = PangMenUiKit.Node("BgShade", bg.transform);
+        PangMenUiKit.Stretch(bgShade, bg.transform);
+        PangMenUiKit.Img(bgShade, PangMenUiKit.White, new Color(4 / 255f, 5 / 255f, 6 / 255f, 0.72f),
+            Image.Type.Simple, false);
 
         var stageText = PangMenUiKit.Txt(root.transform, "StageText", "",
             PangMenUiKit.TL, PangMenUiKit.TL, new Vector2(PadX, -PadTop),

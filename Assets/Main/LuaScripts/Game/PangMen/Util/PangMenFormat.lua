@@ -40,4 +40,13 @@ function PangMenFormat.id(v)
     return tostring(v)
 end
 
+-- 取前 count 个「字符」（按 UTF-8 码点，不能用 string.sub 按字节切，否则中文会截出半个字变豆腐块）
+function PangMenFormat.first(text, count)
+    if type(text) ~= 'string' or text == '' then return '' end
+    local n = count or 1
+    local finish = utf8.offset(text, n + 1)
+    if finish then return text:sub(1, finish - 1) end
+    return text
+end
+
 return PangMenFormat

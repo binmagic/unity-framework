@@ -125,10 +125,19 @@ public class PangMenBattleBoard : MonoBehaviour
 
         float viewW = Mathf.Clamp(tilesX, 4f, 24f);
         float viewH = viewW * aspect;
-        float uw = Mathf.Min(1f, viewW / _cols);
-        float uh = Mathf.Min(1f, viewH / _rows);
-        float ux = viewW >= _cols ? 0f : Mathf.Clamp((centerX - viewW * 0.5f) / _cols, 0f, 1f - uw);
-        float uy = viewH >= _rows ? 0f : Mathf.Clamp(1f - (centerY + viewH * 0.5f) / _rows, 0f, 1f - uh);
+        float uw = viewW / _cols;
+        float uh = viewH / _rows;
+        // 等比缩放窗口：保证一格在屏幕上横竖等宽（否则竖屏下地图会被拉长变形）
+        float overflow = Mathf.Max(uw, uh);
+        if (overflow > 1f)
+        {
+            uw /= overflow;
+            uh /= overflow;
+        }
+        uw = Mathf.Clamp(uw, 1f / _cols, 1f);
+        uh = Mathf.Clamp(uh, 1f / _rows, 1f);
+        float ux = uw >= 0.999f ? 0f : Mathf.Clamp((centerX - (uw * _cols) * 0.5f) / _cols, 0f, 1f - uw);
+        float uy = uh >= 0.999f ? 0f : Mathf.Clamp(1f - (centerY + (uh * _rows) * 0.5f) / _rows, 0f, 1f - uh);
         _image.uvRect = new Rect(ux, uy, uw, uh);
     }
 

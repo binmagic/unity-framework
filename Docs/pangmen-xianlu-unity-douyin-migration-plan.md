@@ -340,6 +340,12 @@ SFS/Protobuf/BestHTTP/PushInit/MockServer 旁门全部不依赖；这样同时�
 4. 弹窗按 H5 分两类：`center-box`（开始游戏/黄粱/头像/设置/GM）宽 `min(320px,100%-40px)` 居中 12 圆角；`sheet`（坊市/图鉴/师父/挂机/职业）全宽底部抽屉、上圆角 14。开始游戏弹窗高度随「境界突破」或道行提示的出现/缺失动态收缩，黄粱按行数自适应，均在 Lua 侧改 `RectTransform.sizeDelta`。
 5. 提示条统一用大厅内 `Toast` 节点（底部 96px、1.6s 淡出），不复用 `UICommonMessageBar`（其 prefab 与旧代码 `doTween/Text` 节点不一致，会刷错误）。
 6. 其余窗口（序章/选关/准备/战斗/挂机/师父/图鉴/设置/坊市）沿用旧扁平坐标，需按同一套 `Px` 换算与 H5 类名逐个重排，优先级：序章 → 选关/准备 → 战斗 HUD → 挂机/师父/图鉴/设置/坊市。
+7. 预制体生成器按窗口拆分完成：`PangMenStoryPrefabBuilder`、`PangMenLobbyPrefabBuilder`、`PangMenSettingsLevelsPrefabBuilder`、`PangMenReadyBattlePrefabBuilder`、`PangMenIdleMasterCodexPrefabBuilder`、`PangMenMarketPrefabBuilder` 各管一到三个窗口，`PangMenUiPrefabGenerator` 只保留菜单入口与调用顺序；H5 样式与 Unity 像素对照表落在 `Docs/pangmen-h5-ui-spec.md`（H5 480 宽 → Unity 750 设计宽，×1.5625）。
+8. H5 UI 底图通过 `PangMenH5ArtImporter`（菜单 `Tools/DSH/Import H5 UI Backgrounds`）从 H5 仓库 `Public/Assets/Images/UI` 导入到 `Assets/_Art_PangMen/UI`（`board-bg-clean.png`/`main-ui-bg.png`），序章背景按 CSS `background-size: cover` 等比铺满再由 `RectMask2D` 裁剪，并叠加中心亮、四周暗的压暗层。
+9. 运行期框架修正（窗口栈相关）：`UIManager` 对 `PangMen` 前缀窗口跳过连连看引导门禁（`GuideManager:IsCanOpenUI` 会把 Normal 层窗口挡在门外，导致准备→战斗切不过去）；`PangMenGame` 进准备/战斗时只隐藏大厅视图（`SetLobbyVisible`）而非销毁窗口，返回大厅时复用同一窗口并补一次 `RefreshView`（销毁重建会出现空屏）；`PangMenLobbyView` 的子节点显隐助手改名 `SetChildActive`（原名 `SetActive(component, active)` 覆盖了基类 `SetActive(active)`，框架调用 `View:SetActive(false)` 时把布尔当组件用而抛错，这也是之前退出战斗黑屏的根因）。
+10. 文本细节：TMP 静态字体缺 `✓`(U+2713)，统一改用 `√`(U+221A)；CJK 截首字用 `PangMenFormat.first`（`string.sub` 按字节切会切出乱码方块）；图鉴未解锁卡只显示 `?` 不泄露条目名。
+11. 走查结论（Editor 竖屏 1080×1920）：序章 → 选职业 → 大厅 → 开始游戏 → 黄粱 → 准备 → 战斗 → 退出回大厅全链路 0 Unity/Lua 报错，`Tools/DSH/Dump All PangMen Prefabs` 重建 10 个预制体亦为 `errors=0`。已知未做/差异：无楷体字体（统一 `NotoSansSC-Bold SDF`）；战斗地图仍是纯色贴图块，未接 H5 图块美术；图鉴卡片网格不可滚动；设置面板固定高度，"关于"页尾部留白；`Graphy` 左上角 FPS 叠层是编辑器调试件，不属于任何 PangMen 节点。
+
 
 ---
 

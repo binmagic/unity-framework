@@ -34,6 +34,10 @@ function PangMenLobbyCtrl:SetCurrentJob(jobId)
     return self:GetProfile():setCurrentJob(jobId)
 end
 
+function PangMenLobbyCtrl:UnlockJob(jobId)
+    return self:GetProfile():unlockJob(jobId)
+end
+
 function PangMenLobbyCtrl:SetAvatarKey(key)
     self:GetProfile():setAvatarKey(key)
 end

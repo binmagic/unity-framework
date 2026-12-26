@@ -24,7 +24,9 @@ unity-slice-ui-assets-functional-design.md: 切 UI 组件图片资源的功能�
 
 unity-slice-ui-assets-technical-design.md: 上者的技术实现。`ui-shadow` 加进 catalog 即进识别提示词。分组、收紧、文件名是纯函数，不改 `RecognizeNode`；`RecognizeTree.Contains` 是私有的，宿主关系改走 `parentId`。原图不可读，切图侧自己读源文件。重绘复用 `/v1/images/edits` 但只发一张切图，自有泵逐张排队，失败回退到切图原样。Sprite 与 RawImage 的导入设置分开写。
 
-pangmen-xianlu-unity-douyin-migration-plan.md: 《旁门仙路》移植到当前 Unity 工程并上抖音小游戏的迁移方案。盘点源 H5/当前工程、裁掉已废弃规则、给出配置/资源/存档/平台/阶段计划/验收/风险；基线 v0.2.73，目标 Unity WebGL + TTSDK。已进入实施：P1 配置层（xlsx→Lua、`PangMenConfig`、`PangMenShape`、fengari 测试）完成，P2 离线模拟完成（Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Market/Codex/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster/Plot/Guide/Idle 已落，H5 oracle 比对通过），P3 纵切片进行中（Storage/Game 启动服务、序章/大厅/选关/准备/战斗五窗与模型已落，战斗窗含 HUD/摇杆/建造升级/结算，`PangMenBattleBoard` 负责地图渲染），P4 全系统进行中（挂机窗口 `PangMenIdle`、师父问答窗口 `PangMenMaster`、图鉴窗口 `PangMenCodex`、设置窗口 `PangMenSettings`、坊市/储物袋共用窗口 `PangMenMarket` 与模型已落）；§11 记录 UI 一致性约定（H5 480→750 换算、`PangMenUiKit` 与预制体生成器、center-box/sheet 两类弹窗、大厅 Toast、其余窗口按 H5 类名逐窗重排）。
+pangmen-h5-ui-spec.md: 《旁门仙路》H5 → Unity UI 对照表。按窗口列出 H5 CSS 像素/颜色与 Unity 设计像素（×1.5625 到 750 宽）、节点命名与绑定路径、生成器归属，供逐窗重排与回归走查当唯一视觉基准；也记录字体缺字（`✓`→`√`）、弹窗 center-box/sheet 分类等已知差异。
+
+pangmen-xianlu-unity-douyin-migration-plan.md: 《旁门仙路》移植到当前 Unity 工程并上抖音小游戏的迁移方案。盘点源 H5/当前工程、裁掉已废弃规则、给出配置/资源/存档/平台/阶段计划/验收/风险；基线 v0.2.73，目标 Unity WebGL + TTSDK。已进入实施：P1 配置层（xlsx→Lua、`PangMenConfig`、`PangMenShape`、fengari 测试）完成，P2 离线模拟完成（Emitter/Time/Json/Bit/Rng/MarketRoll/Profile/StorageBag/Market/Codex/Settlement/ReadyRoom/Map/Commands/Room/BuildingFunctions/Battle/AI/Monster/Plot/Guide/Idle 已落，H5 oracle 比对通过），P3 纵切片进行中（Storage/Game 启动服务、序章/大厅/选关/准备/战斗五窗与模型已落，战斗窗含 HUD/摇杆/建造升级/结算，`PangMenBattleBoard` 负责地图渲染），P4 全系统进行中（挂机窗口 `PangMenIdle`、师父问答窗口 `PangMenMaster`、图鉴窗口 `PangMenCodex`、设置窗口 `PangMenSettings`、坊市/储物袋共用窗口 `PangMenMarket` 与模型已落）；§11 记录 UI 一致性约定（H5 480→750 换算、`PangMenUiKit` 与按窗拆分后的六个预制体生成器、`PangMenH5ArtImporter` 导底图、center-box/sheet 两类弹窗、大厅 Toast、窗口栈三处运行期修正：PangMen 窗口跳过引导门禁 / 进战斗隐藏而非销毁大厅 / 大厅 `SetChildActive` 改名，以及全链路走查结论与遗留差异）。
 
 STG/: 空目录（仅含 `.DS_Store`），用途待定。
 
