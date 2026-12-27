@@ -1115,8 +1115,8 @@ local uiProfile = PangMenProfile.New(cfg, PangMenProfile.newMemoryStorage(), {
 local uiPlot = PangMenPlot.New(cfg, uiProfile)
 local uiIdle = PangMenIdle.New(cfg, uiProfile)
 local lobby0 = PangMenLobbyModel.snapshot(cfg, uiProfile, uiIdle)
-eq({ lobby0.name, lobby0.realmText, lobby0.daoText, lobby0.canStart, lobby0.jobText },
-    { '你', '尚未选择职业', '道行：0/60', false, '职业：—' }, 'lobby snapshot before job')
+eq({ lobby0.name, lobby0.realmText, lobby0.daoText, lobby0.hasJob, lobby0.jobSide },
+    { '你', '尚未选择职业', '道行：0/60', false, '' }, 'lobby snapshot before job')
 local storyCards = PangMenStoryModel.jobCards(cfg)
 eq({ #storyCards, storyCards[1].name, storyCards[1].isDefault, storyCards[2].name },
     { 2, '石佛道', true, '蛊道' }, 'story job cards')
@@ -1125,8 +1125,8 @@ local choiceSpeaker, choiceText = PangMenStoryModel.choiceTip(uiPlot)
 eq({ choiceSpeaker, choiceText ~= '' }, { '？？', true }, 'story choice tip')
 eq(uiProfile:chooseFirstJob(100001).ok, true, 'story choose first job')
 local lobby1 = PangMenLobbyModel.snapshot(cfg, uiProfile, uiIdle)
-eq({ lobby1.realmText, lobby1.jobText, lobby1.canStart },
-    { '凡人 · 0 级', '职业：石佛道', true }, 'lobby snapshot after job')
+eq({ lobby1.realmText, lobby1.jobName, lobby1.hasJob },
+    { '凡人 · 0 级', '石佛道', true }, 'lobby snapshot after job')
 eq({ lobby1.idleText:find('1 灵石', 1, true) ~= nil, lobby1.idleText:find('2 道行', 1, true) ~= nil },
     { true, true }, 'lobby idle summary')
 local levelRows = PangMenLevelsModel.rows(cfg, uiProfile)
@@ -1138,7 +1138,7 @@ eq({ breakRows[1].kind, breakRows[1].levelId, breakRows[1].name },
     { 'break', 30001, '境界突破' }, 'levels breakthrough row')
 local ready0 = PangMenReadyModel.snapshot(cfg, 40001)
 eq({ ready0.found, ready0.levelText, ready0.modeText },
-    { true, '黄粱-1', '黄粱幻境 · 黄粱-1' }, 'ready snapshot')
+    { true, '', '黄粱幻境 · 黄粱-1' }, 'ready snapshot')
 eq(PangMenReadyModel.snapshot(cfg, 99999).found, false, 'ready missing level')
 
 print(string.format('PASS %d, FAIL %d', pass, fail))

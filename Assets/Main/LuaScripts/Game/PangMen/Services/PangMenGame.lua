@@ -93,7 +93,8 @@ end
 function PangMenGame:OpenLobby()
     UIManager:GetInstance():OpenWindow(UIWindowNames.PangMenLobby, true)
     -- 隐藏期间大厅不跑 Update，重返大厅时补一次刷新（战斗结算后的灵石/道行、职业栏要立刻更新）
-    local window = UIManager:GetInstance().windows[UIWindowNames.PangMenLobby]
+    local manager = UIManager:GetInstance()
+    local window = manager and manager.windows and manager.windows[UIWindowNames.PangMenLobby]
     if window and window.InstanceRequest and window.InstanceRequest.isDone
             and window.View and window.View.RefreshView then
         window.View:RefreshView()
@@ -110,7 +111,7 @@ end
 -- 返回大厅时 OpenLobby 的 OpenWindow 命中"已存在窗口"分支，会重新 SetActive(true)
 function PangMenGame:SetLobbyVisible(visible)
     local manager = UIManager:GetInstance()
-    local window = manager.windows and manager.windows[UIWindowNames.PangMenLobby]
+    local window = manager and manager.windows and manager.windows[UIWindowNames.PangMenLobby]
     local view = window and window.View
     if not view or not view.gameObject then
         return
