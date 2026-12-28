@@ -217,7 +217,9 @@ Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然�
   GameAgentLog.cs         统一日志出口（Verbose 开关、token 掩码；Verbose 只读内存镜像，连接线程不碰 EditorPrefs）
   GameAgentObserve.cs     observe 分发、Lua 快照富化、归一化 rect、遮挡过滤（与 click 选点同源）、100ms 节流缓存、seq 分配、seq→digest 历史〔M2/M3〕
   GameAgentAct.cs         act 分发 + 契约前置 7 步 + click 执行 + 回执组装 + 回执延后一帧 + effects 收集〔M3/M4〕
-  GameAgentInput.cs       选点（中心优先 / 显式 point / 被挡采样）+ 射线命中校验 + ExecuteEvents 注入 + direct 兜底〔M3〕（input/set/drag 待 M5）
+  GameAgentInput.cs       选点（中心优先 / 显式 point / 被挡采样）+ 射线命中校验 + ExecuteEvents 注入 + direct 兜底 + 屏幕点射线查询〔M3/M5〕
+  GameAgentFieldAct.cs    input / set 写入 + 回读校验 + 值未变补发回调（noop）+ 密码框拒绝〔M5〕
+  GameAgentDrag.cs        drag 状态机（pointerDown → beginDrag → 逐帧 OnDrag → endDrag/pointerUp）、scroll/gesture 模式、中止带完成比例〔M5〕
   GameAgentPolicy.cs      风险分级 + gm 闸 + `ProjectSettings/game-agent-policy.json` deny 规则〔M3〕
   GameAgentEvents.cs      桥侧事件环（512 条 / 1MB / 单条 ≤4KB）、Lua 增量拉取、`logMessageReceived` 并入、`events` 方法、`CollectSince / CollectEffects`〔M4〕
   GameAgentWait.cs        `wait` 四条件（stable / node / event / ms）逐帧判定、延迟响应、超时附快照、暂停即回 GAME_PAUSED〔M4〕
@@ -445,6 +447,16 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 2. 派发 `pointerDown`（from 命中对象）→ 按 `durationMs`（默认 300ms，上限 3000ms）**逐帧插值** `IDragHandler.OnDrag`（每帧更新 `ped.position`、`delta`，由 `EditorApplication.update` 泵驱动）→ `pointerUp` / `IEndDragHandler`。
 3. 滚动列表优先用 `ScrollRect` 语义（`normalizedPosition` 变化 + `onValueChanged`），手势型玩法走真实拖拽事件；两者在回执里标 `mode: "scroll" | "gesture"`。
 4. 中途目标被销毁 / 失活、或 Editor 被暂停 → 中止并回 `GAME_ERROR` / `GAME_PAUSED`（附已完成比例）。
+
+**M5 落地补充（实现时踩到的三件事）**
+
+1. `input` / `set` 不走指针注入：直接写原生组件的值，由组件自己派发 `onValueChanged` / `onEndEdit`。
+   因此回执 `bypassUi` 恒为 `true`——与玩家点击走的是同一段组件代码，但不是同一段输入通路，别把它读成「与玩家完全同通路」。
+2. Unity 的 `InputField.SetText` / `Toggle.isOn` / `Dropdown.Set` 在**值未变时会静默早退**，不派发回调。
+   桥统一补发一次并回执标 `noop: true`，否则「写入成功但监听者没反应」会被误判成桥坏了。
+3. `ScrollRect.OnBeginDrag / OnDrag` 读的是 `eventData.position` 与 `eventData.pressEventCamera`，
+   而 `pressEventCamera` 由 `pointerPressRaycast.module` 推导——起点射线结果必须原样挂到 `PointerEventData` 上，
+   自己造一个空 `RaycastResult` 会让滚动列表一帧都不动。滑条同理（`Slider.OnDrag` 用 `pressEventCamera` 换算本地坐标）。
 
 ### 5.5 invoke（自定义动作：Lua 出计划，桥执行）
 

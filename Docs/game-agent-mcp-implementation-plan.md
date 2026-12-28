@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；下一步 M5 其余动词 + 测试夹具。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿，M2/M3/M4 回归均 pass）；下一步 M6 Pack 与自定义能力。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -268,6 +268,15 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 
 
 ## 7. M5 其余动词 + 测试夹具（3–4 人日）
+
+**落地结果（已完成）**：`m5-verbs-verdict.json` = `{"pass":true,"failures":0}`，`verbs-smoke.mjs` 29 项全绿；同轮复跑 M2（21+2 项）、M3（23 项）、M4（26 项）回归均 `pass: true`。
+
+- T5.0 夹具：`Assets/Editor/GameAgent/Spikes/M5FixtureBuilder.cs` 用 `UnityEngine.UI.DefaultControls` 生成 `Assets/Main/Prefabs/UI/Demo/DemoAgentFixture.prefab`（输入框 `characterLimit=8` / 密码框 / Toggle / Slider / Dropdown / ScrollRect 长列表 20 个同名兄弟 `Item` / 置灰按钮 / 长按按钮 / Echo），Lua 侧 `Config.lua` + `DemoAgentFixtureView.lua`，登记 `UIWindowNames.lua` / `UIConfig.lua`（仅此一处业务侧改动）。**夹具只含原生 UGUI 控件、不绑业务 Lua 组件**，observe 走 UGUI 补扫路径；回调证据靠 View 推 `gameplay.fixture` 事件进事件环（原生 Text 节点不进 controls，读不到文本）。
+- T5.1 / T5.2 字段类动作：`GameAgentFieldAct.cs`。写入后一律回读，不一致回 `GAME_ERROR`；值未变时 Unity 会静默早退，桥补发一次回调并标 `noop: true`；密码框一律 `POLICY_DENIED`；滑条越界 `INVALID_ARGS`（不做静默钳制）。这两个动词走组件 API 而非指针注入，回执 `bypassUi` 恒为 true。
+- T5.3 拖拽：`GameAgentDrag.cs`。派发顺序照 `StandaloneInputModule` 的拖拽分支走（pointerDown → `pointerDrag` + beginDrag → 逐帧 `OnDrag` → endDrag → pointerUp），由主线程泵逐帧推进；回执标 `mode: scroll | gesture`；Editor 暂停 → `GAME_PAUSED`、目标销毁 / 失活 → `GAME_ERROR`，两者都带完成比例。
+- 动词参数按契约读 `params.verbParams.<verb>.<key>`，同时兼容 M3 客户端的顶层写法（`params.point`）。
+- 顺带修的两处 provider 缺陷：补扫分支原先把「没有 `interactable` 属性」（ScrollRect / Scrollbar）误判成置灰；原生控件原先不带 `value` / `editable` / 密码标记。补扫现在给 input / toggle / slider / dropdown / scroll 补值与状态，`digest` 也因此对原生控件的值变化敏感。滑条在 `KindMap` 里补认 `ui.drag`（拖手柄是玩家最常见用法）。
+- 未覆盖：虚拟列表（`UILoopListView2` 等）与 T5.4 的 cell 键、页签 / `UIScrollPage` 的 `select`，留到 M6 与夹具二期；Dropdown 的 `select` 走直接赋值而非「展开后点选项」，回执 `hint` 已如实说明。
 
 | # | 任务 | 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
