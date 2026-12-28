@@ -13,7 +13,8 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node test/gateway-regress.mjs"
+    "test": "node test/gateway-regress.mjs",
+    "gate": "node scripts/structure-gate.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

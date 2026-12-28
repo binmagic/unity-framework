@@ -989,8 +989,9 @@ public class GameAgentProtocolTests
     [Test]
     public void Dispatch_UnimplementedMethodReturnsUnsupported()
     {
+        // observe 自 M2 起已实现；screenshot 留到 M9 T9.1，当前按契约如实回 UNSUPPORTED。
         GameAgentRequest request = GameAgentProtocol.ParseRequest(
-            "{\"id\":1,\"method\":\"observe\",\"params\":{\"view\":\"screen\"}}");
+            "{\"id\":1,\"method\":\"screenshot\"}");
 
         string response;
         bool close;
@@ -1003,11 +1004,13 @@ public class GameAgentProtocolTests
     [Test]
     public void Dispatch_ActionMethodRejectedWhenPaused()
     {
+        // act 的暂停校验在 GameAgentAct 管线第 6 步（先给节点/可见性等预条件诊断）；
+        // Dispatch 层用 invoke 验证「非只读动作方法在暂停时直接回 GAME_PAUSED」。
         FakeContext context = NewContext();
         context.IsPaused = true;
 
         GameAgentRequest request = GameAgentProtocol.ParseRequest(
-            "{\"id\":1,\"method\":\"act\",\"params\":{\"verb\":\"click\"}}");
+            "{\"id\":1,\"method\":\"invoke\",\"params\":{\"id\":\"pack.noop\"}}");
 
         string response;
         bool close;

@@ -363,6 +363,10 @@ async function main() {
     check('请求速率限流生效（maxRequestsPerSecond=1）',
       !rateObs1.isError && rateObs2.isError && rateObs2.text.includes('请求速率超限'),
       `${rateObs1.isError}/${rateObs2.isError} ${rateObs2.text.slice(0, 140)}`);
+    // T8.2 令牌桶：速率 1/s，等 1.1s 后应补回 1 个令牌，不会永久锁死。
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const rateObs3 = await call(g6.client, 'game_observe', { view: 'screen' });
+    check('令牌桶按速率补充（1.1s 后恢复）', !rateObs3.isError, rateObs3.text.slice(0, 140));
 
     // ================= G4：桥被占用 =================
     const g4 = await startGateway(projectMain, 'busy');
