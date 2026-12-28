@@ -1,0 +1,490 @@
+/**
+ * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep
+ * [OUTPUT]: 对外提供 PlatformBuildRunner：菜单 Build/Platform/* 与批处理入口 BuildFromCommandLine(-buildTargetKey ...)
+ * [POS]: 配置驱动多平台打包的唯一入口：校验配置与集合 → 快照并应用宏/PlayerSettings → 分派 IBuildStep → 产物校验与 manifest → 还原设置
+ * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
+ */
+#if UNITY_EDITOR
+#pragma warning disable 0618 // 校验旧 TapTapBuildInfo.asset 与单一配置源的一致性
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+public static class PlatformBuildRunner
+{
+    private const string ManifestFileName = "build-manifest.json";
+
+    [MenuItem("Build/Platform/1. 校验 7 档位配置")]
+    public static void MenuValidateConfig()
+    {
+        BuildTargetCatalog catalog = BuildTargetCatalog.LoadOrDefault();
+        StringBuilder sb = new StringBuilder();
+        sb.AppendLine("配置源: " + (File.Exists(BuildTargetCatalog.DefaultAssetPath) ? BuildTargetCatalog.DefaultAssetPath : "内存默认（尚未生成资产）"));
+        foreach (BuildTargetConfig c in catalog.targets)
+        {
+            List<string> problems = ValidateConfig(c, false);
+            string status = (c.ready && problems.Count == 0) ? "[READY] " : "[BLOCK] ";
+            sb.AppendLine(status + c.targetKey + " | " + c.packageSet + " | " + c.displayName);
+            foreach (string p in problems) sb.AppendLine("        - " + p);
+            if (!c.ready && !string.IsNullOrEmpty(c.blockers)) sb.AppendLine("        - " + c.blockers);
+        }
+        string text = sb.ToString();
+        Debug.Log("[PlatformBuildRunner] 配置校验\n" + text);
+        EditorUtility.DisplayDialog("7 档位配置校验", text, "确定");
+    }
+
+    [MenuItem("Build/Platform/2. 生成/刷新 BuildTargets.asset")]
+    public static void MenuCreateCatalog()
+    {
+        BuildTargetCatalog.SaveDefaultCatalog();
+    }
+
+    [MenuItem("Build/Platform/3. 按配置构建 Default 档位（当前 taptap_minigame）")]
+    public static void MenuBuildDefault()
+    {
+        BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetCatalog.DefaultKey);
+        BuildContext context;
+        List<string> problems = Build(config, null, null, null, false, out context);
+        if (problems.Count > 0)
+        {
+            Debug.LogError("[PlatformBuildRunner] 构建失败:\n- " + string.Join("\n- ", problems.ToArray()));
+            EditorUtility.DisplayDialog("构建失败", string.Join("\n", problems.ToArray()), "确定");
+            return;
+        }
+        EditorUtility.DisplayDialog("构建完成",
+            config.targetKey + " 构建完成\n" + context.ManifestPath + "\n\n" +
+            string.Join("\n", context.Messages.ToArray()), "确定");
+    }
+
+    // ===== 批处理入口 =====
+
+    /// <summary>
+    /// 批处理入口：-buildTargetKey &lt;key&gt; [-configPath &lt;asset&gt;] [-appId &lt;id&gt;]
+    /// [-outputDir &lt;dir&gt;] [-buildVersion &lt;x.y.z&gt;] [-validateOnly]
+    /// 注意：不能用 -version（Unity 内置参数，会打印版本后直接退出）
+    /// </summary>
+    public static void BuildFromCommandLine()
+    {
+        int code = 0;
+        try
+        {
+            string keyArg = GetArgValue("-buildTargetKey");
+            string configPath = GetArgValue("-configPath");
+            if (string.IsNullOrEmpty(keyArg))
+            {
+                Debug.LogError("[PlatformBuildRunner] 缺少 -buildTargetKey，拒绝静默回落到默认档位；请显式指定 7 档之一");
+                code = 1;
+                return;
+            }
+            BuildTargetKey key = ParseKey(keyArg);
+            if (key == BuildTargetKey.None)
+            {
+                Debug.LogError("[PlatformBuildRunner] 未知 -buildTargetKey: " + keyArg + "，拒绝静默回落到默认档位");
+                code = 1;
+                return;
+            }
+
+            BuildTargetCatalog catalog = LoadCatalog(configPath);
+            BuildTargetConfig config = catalog.Find(key);
+            if (config == null)
+            {
+                Debug.LogError("[PlatformBuildRunner] 配置中找不到档位: " + key);
+                code = 1;
+                return;
+            }
+
+            // 命令行覆盖只作用于内存副本
+            config = config.Clone();
+            string appIdOverride = GetArgValue("-appId");
+            string versionOverride = GetArgValue("-buildVersion");
+            string outputOverride = GetArgValue("-outputDir");
+            bool validateOnly = HasArg("-validateOnly");
+            if (!string.IsNullOrEmpty(appIdOverride)) config.appId = appIdOverride;
+            if (!string.IsNullOrEmpty(versionOverride)) config.appVersion = versionOverride;
+            if (!string.IsNullOrEmpty(outputOverride)) config.outputDir = outputOverride;
+
+            BuildContext context;
+            List<string> problems = Build(config, appIdOverride, versionOverride, outputOverride, validateOnly, out context);
+            if (problems.Count > 0)
+            {
+                Debug.LogError("[PlatformBuildRunner] 失败:\n- " + string.Join("\n- ", problems.ToArray()));
+                code = 1;
+            }
+            else
+            {
+                Debug.Log("[PlatformBuildRunner] 成功" + (validateOnly ? "（仅校验）" : "") +
+                          " key=" + config.targetKey + " packageSet=" + config.packageSet);
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[PlatformBuildRunner] 异常: " + e);
+            code = 1;
+        }
+        finally
+        {
+            if (Application.isBatchMode) EditorApplication.Exit(code);
+        }
+    }
+
+    /// <summary>统一构建流程；返回空列表 = 成功</summary>
+    public static List<string> Build(
+        BuildTargetConfig config, string appIdOverride, string versionOverride,
+        string outputDirOverride, bool validateOnly, out BuildContext context)
+    {
+        context = BuildContext.Create(config, appIdOverride, versionOverride, outputDirOverride);
+
+        // 命令行覆盖只作用于内存副本；校验必须针对覆盖后的最终配置
+        BuildTargetConfig effective = config.Clone();
+        effective.appId = context.AppId;
+        effective.appVersion = context.AppVersion;
+        effective.outputDir = context.OutputDir;
+        List<string> problems = ValidateConfig(effective, true);
+        if (problems.Count > 0) return problems;
+        context.Config = effective;
+
+        IBuildStep step = ResolveStep(effective.targetKey);
+        if (step == null)
+        {
+            problems.Add("档位 " + effective.targetKey + " 尚无 IBuildStep 实现" +
+                         (string.IsNullOrEmpty(effective.blockers) ? "" : "：" + effective.blockers));
+            return problems;
+        }
+
+        SettingsSnapshot snapshot = SettingsSnapshot.Capture();
+        try
+        {
+            problems = ApplySettings(effective);
+            if (problems.Count > 0) return problems;
+
+            if (validateOnly)
+            {
+                context.Messages.Add("[validateOnly] 配置 / 集合 / 宏 / 步骤均已就绪，未执行构建");
+                return new List<string>();
+            }
+
+            problems = step.Execute(effective, context);
+            if (problems.Count > 0) return problems;
+
+            WriteManifest(effective, context, step.Name);
+            return new List<string>();
+        }
+        finally
+        {
+            snapshot.Restore();
+        }
+    }
+
+    // ===== 校验 =====
+
+    private static List<string> ValidateConfig(BuildTargetConfig config, bool requireReady)
+    {
+        List<string> problems = new List<string>();
+        if (config == null) { problems.Add("配置为空"); return problems; }
+        problems.AddRange(config.Validate());
+
+        if (requireReady && !config.ready)
+        {
+            problems.Add("档位 " + config.targetKey + " 尚未就绪，禁止构建" +
+                         (string.IsNullOrEmpty(config.blockers) ? "" : "：" + config.blockers));
+        }
+
+        string checkSet = config.packageSet == "taptap_app" ? "base" : config.packageSet;
+        List<string> setProblems = PackageSetValidator.ValidateFor(checkSet);
+        if (setProblems.Count > 0)
+        {
+            problems.Add("Package 集合不匹配（当前 " + PackageSetValidator.DetectCurrent() + "，需要 " +
+                         config.packageSet + "）: " + string.Join("; ", setProblems.ToArray()));
+        }
+
+        if (config.targetKey == BuildTargetKey.TapTapMiniGame && FindType("TapTapMiniGame.TapTapUtil") == null)
+        {
+            problems.Add("找不到 TapTapMiniGame.TapTapUtil（com.taptap.minigame 未安装或未完成导入）");
+        }
+
+        // 单一事实源守卫：旧 TapTapBuildInfo.asset 若存在，其 appId 必须与配置源一致，否则拒绝构建
+        if (config.targetKey == BuildTargetKey.TapTapMiniGame && File.Exists(TapTapBuildInfo.DefaultAssetPath))
+        {
+            TapTapBuildInfo legacy = AssetDatabase.LoadAssetAtPath<TapTapBuildInfo>(TapTapBuildInfo.DefaultAssetPath);
+            if (legacy != null && !string.IsNullOrEmpty(legacy.appId) && legacy.appId != config.appId)
+            {
+                problems.Add("旧配置源 " + TapTapBuildInfo.DefaultAssetPath + " 的 appId=" + legacy.appId +
+                             " 与单一配置源 appId=" + config.appId + " 不一致（请统一，勿保留双源）");
+            }
+        }
+        return problems;
+    }
+
+    private static IBuildStep ResolveStep(BuildTargetKey key)
+    {
+        switch (key)
+        {
+            case BuildTargetKey.TapTapMiniGame: return new TapTapMiniGameStep();
+            default: return null;
+        }
+    }
+
+    // ===== PlayerSettings 快照与应用 =====
+
+    /// <summary>磁盘文件快照：覆盖插件直接写盘、不受 PlayerSettings API 管辖的配置资产</summary>
+    private sealed class FileSnapshot
+    {
+        public string Path;
+        public string Text;
+        public bool Existed;
+
+        public static FileSnapshot Capture(string path)
+        {
+            FileSnapshot s = new FileSnapshot();
+            s.Path = path;
+            s.Existed = File.Exists(path);
+            if (s.Existed)
+            {
+                try { s.Text = File.ReadAllText(path); }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[PlatformBuildRunner] 文件快照读取失败 " + path + ": " + e.Message);
+                    return null;
+                }
+            }
+            return s;
+        }
+
+        public void Restore()
+        {
+            if (string.IsNullOrEmpty(Path)) return;
+            if (Existed)
+            {
+                string current = File.Exists(Path) ? File.ReadAllText(Path) : null;
+                if (current == Text) return;
+                File.WriteAllText(Path, Text, new UTF8Encoding(false));
+                AssetDatabase.ImportAsset(Path, ImportAssetOptions.ForceUpdate);
+                Debug.Log("[PlatformBuildRunner] 文件快照已还原: " + Path);
+            }
+            else if (File.Exists(Path))
+            {
+                File.Delete(Path);
+                AssetDatabase.Refresh();
+                Debug.Log("[PlatformBuildRunner] 已移除构建新生成的配置资产: " + Path);
+            }
+        }
+    }
+
+    private sealed class SettingsSnapshot
+    {
+        public string WebGLDefines;
+        public string AndroidDefines;
+        public string IosDefines;
+        public string ProductName;
+        public string BundleVersion;
+        public string AndroidIdentifier;
+        public string IosIdentifier;
+        public FileSnapshot PluginConfig;
+
+        public static SettingsSnapshot Capture()
+        {
+            SettingsSnapshot s = new SettingsSnapshot();
+            s.WebGLDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.WebGL) ?? "";
+            s.AndroidDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.Android) ?? "";
+            s.IosDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.iOS) ?? "";
+            s.ProductName = PlayerSettings.productName ?? "";
+            s.BundleVersion = PlayerSettings.bundleVersion ?? "";
+            s.AndroidIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android) ?? "";
+            s.IosIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.iOS) ?? "";
+            s.PluginConfig = FileSnapshot.Capture(TapTapMiniGameBuilder.ConfigAssetPath);
+            return s;
+        }
+
+        public void Restore()
+        {
+            RestoreDefines(BuildTargetGroup.WebGL, WebGLDefines);
+            RestoreDefines(BuildTargetGroup.Android, AndroidDefines);
+            RestoreDefines(BuildTargetGroup.iOS, IosDefines);
+            if (!string.IsNullOrEmpty(ProductName) && (PlayerSettings.productName ?? "") != ProductName)
+                PlayerSettings.productName = ProductName;
+            if (!string.IsNullOrEmpty(BundleVersion) && (PlayerSettings.bundleVersion ?? "") != BundleVersion)
+                PlayerSettings.bundleVersion = BundleVersion;
+            RestoreIdentifier(BuildTargetGroup.Android, AndroidIdentifier);
+            RestoreIdentifier(BuildTargetGroup.iOS, IosIdentifier);
+            AssetDatabase.SaveAssets();
+            if (PluginConfig != null) PluginConfig.Restore();
+            Debug.Log("[PlatformBuildRunner] PlayerSettings / 插件配置快照已还原");
+        }
+
+        private static void RestoreDefines(BuildTargetGroup group, string value)
+        {
+            if ((PlayerSettings.GetScriptingDefineSymbolsForGroup(group) ?? "") == value) return;
+            PlayerSettings.SetScriptingDefineSymbolsForGroup(group, value);
+        }
+
+        private static void RestoreIdentifier(BuildTargetGroup group, string value)
+        {
+            if ((PlayerSettings.GetApplicationIdentifier(group) ?? "") == value) return;
+            PlayerSettings.SetApplicationIdentifier(group, value);
+        }
+    }
+
+    private static BuildTargetGroup GetBuildTargetGroup(string buildTargetName)
+    {
+        string t = (buildTargetName ?? "").Trim();
+        if (t == "Android" || t == "Android+iOS") return BuildTargetGroup.Android;
+        if (t == "iOS") return BuildTargetGroup.iOS;
+        return BuildTargetGroup.WebGL;
+    }
+
+    private static List<string> ApplySettings(BuildTargetConfig config)
+    {
+        List<string> problems = new List<string>();
+        BuildTargetGroup group = GetBuildTargetGroup(config.buildTargetName);
+        string current = PlayerSettings.GetScriptingDefineSymbolsForGroup(group) ?? "";
+        List<string> symbols = new List<string>();
+        HashSet<string> configured = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(config.defineSymbols))
+        {
+            foreach (string raw in config.defineSymbols.Split(';'))
+            {
+                string s = raw.Trim();
+                if (s.Length > 0) configured.Add(s);
+            }
+        }
+        foreach (string raw in current.Split(';'))
+        {
+            string s = raw.Trim();
+            if (s.Length == 0 || configured.Contains(s)) continue;
+            symbols.Add(s);
+        }
+        foreach (string s in configured) symbols.Add(s);
+        PlayerSettings.SetScriptingDefineSymbolsForGroup(group, string.Join(";", symbols.ToArray()));
+
+        if (!string.IsNullOrEmpty(config.bundleId))
+        {
+            if (config.buildTargetName == "Android" || config.buildTargetName == "Android+iOS")
+                PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, config.bundleId);
+            if (config.buildTargetName == "iOS" || config.buildTargetName == "Android+iOS")
+                PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.iOS, config.bundleId);
+        }
+        if (!string.IsNullOrEmpty(config.productName))
+            PlayerSettings.productName = config.productName;
+
+        AssetDatabase.SaveAssets();
+        Debug.Log("[PlatformBuildRunner] 已应用 " + group + " 宏: " +
+                  PlayerSettings.GetScriptingDefineSymbolsForGroup(group));
+        return problems;
+    }
+
+    // ===== Manifest =====
+
+    private static void WriteManifest(BuildTargetConfig config, BuildContext context, string stepName)
+    {
+        BuildManifest m = new BuildManifest();
+        m.targetKey = config.targetKey.ToString();
+        m.displayName = config.displayName;
+        m.packageSet = config.packageSet;
+        m.appId = context.AppId ?? "";
+        m.developerId = config.developerId ?? "";
+        m.appVersion = context.AppVersion ?? "";
+        m.outputDir = Path.GetFullPath(context.OutputDir);
+        m.startedAtUtc = context.StartedAtUtc;
+        m.finishedAtUtc = DateTime.UtcNow.ToString("o");
+        m.uploadScript = config.uploadScript ?? "";
+        m.stepName = stepName;
+        m.result = "SUCCESS";
+
+        List<string> artifacts = new List<string>();
+        string[] names = { "game.zip", "game_wasm_split.zip" };
+        foreach (string name in names)
+        {
+            string path = Path.Combine(m.outputDir, name);
+            if (File.Exists(path))
+                artifacts.Add(name + "|" + new FileInfo(path).Length + "|" + Sha256Hex(path));
+        }
+        m.artifacts = artifacts.ToArray();
+        m.messages = context.Messages.ToArray();
+
+        context.ManifestPath = Path.Combine(m.outputDir, ManifestFileName);
+        Directory.CreateDirectory(m.outputDir);
+        File.WriteAllText(context.ManifestPath, JsonUtility.ToJson(m, true), new UTF8Encoding(false));
+        Debug.Log("[PlatformBuildRunner] manifest 已写入 " + context.ManifestPath);
+    }
+
+    private static string Sha256Hex(string path)
+    {
+        using (FileStream fs = File.OpenRead(path))
+        using (SHA256 sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(fs);
+            StringBuilder sb = new StringBuilder(hash.Length * 2);
+            foreach (byte b in hash) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
+    // ===== 工具 =====
+
+    private static BuildTargetCatalog LoadCatalog(string configPath)
+    {
+        if (string.IsNullOrEmpty(configPath)) return BuildTargetCatalog.LoadOrDefault();
+        BuildTargetCatalog asset = AssetDatabase.LoadAssetAtPath<BuildTargetCatalog>(configPath);
+        if (asset == null) throw new FileNotFoundException("找不到配置资产: " + configPath);
+        return asset;
+    }
+
+    private static BuildTargetKey ParseKey(string arg)
+    {
+        if (string.IsNullOrEmpty(arg)) return BuildTargetKey.None;
+        BuildTargetKey key;
+        if (Enum.TryParse<BuildTargetKey>(arg, true, out key)) return key;
+
+        // 规范化下划线/连字符后按枚举名匹配：wechat_minigame -> WeChatMiniGame
+        string normalized = arg.Replace("_", "").Replace("-", "").ToLowerInvariant();
+        foreach (string name in Enum.GetNames(typeof(BuildTargetKey)))
+        {
+            if (name.ToLowerInvariant() == normalized)
+                return (BuildTargetKey)Enum.Parse(typeof(BuildTargetKey), name);
+        }
+
+        switch (normalized)
+        {
+            case "android": return BuildTargetKey.AndroidOfficial;
+            case "ios": return BuildTargetKey.IOSOfficial;
+            case "wechat": return BuildTargetKey.WeChatMiniGame;
+            case "douyin": return BuildTargetKey.DouyinMiniGame;
+            case "4399": return BuildTargetKey.MiniGame4399;
+            default: return BuildTargetKey.None;
+        }
+    }
+
+    private static string GetArgValue(string name)
+    {
+        string[] args = Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == name) return args[i + 1];
+        }
+        return null;
+    }
+
+    private static bool HasArg(string name)
+    {
+        foreach (string arg in Environment.GetCommandLineArgs())
+        {
+            if (arg == name) return true;
+        }
+        return false;
+    }
+
+    private static Type FindType(string fullName)
+    {
+        foreach (System.Reflection.Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type t = asm.GetType(fullName, false);
+            if (t != null) return t;
+        }
+        return null;
+    }
+}
+#endif

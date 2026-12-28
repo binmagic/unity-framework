@@ -1,16 +1,19 @@
 /**
  * [INPUT]: 依赖 UnityEditor/UnityEngine
  * [OUTPUT]: 对外提供 TapTapBuildInfo(ScriptableObject)：TapTap 小游戏导出配置（AppID/CDN/导出目录/方向/内存/调试项）与 ApplyDefineSymbols()/ClearDefineSymbols()
- * [POS]: Editor 侧 TapTap 构建 Profile，被 TapTapMiniGameBuilder 读取并写入 Assets/TapTapMiniGame/Editor/MiniGameConfig.asset；字段名与插件 TJProjectConf/CompileOptions 对齐
+ * [POS]: 已弃用的旧 TapTap 构建 Profile；单一配置源已迁移至 BuildTargets.asset / PlatformBuildRunner，本类仅保留旧菜单兼容
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
+#pragma warning disable 0618 // 旧入口兼容：本文件内保留 TapTapBuildInfo 引用
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>TapTap 小游戏构建 Profile（对应 taptap_implementation_plan.md T2.1）</summary>
-[CreateAssetMenu(menuName = "MiniGame/TapTap Build Info", fileName = "TapTapBuildInfo")]
+/// <summary>TapTap 小游戏旧构建 Profile（对应 taptap_implementation_plan.md T2.1；已弃用，勿新建资产）</summary>
+[Obsolete("单一配置源已迁移到 BuildTargets.asset / PlatformBuildRunner；此类仅保留旧菜单兼容", false)]
+[CreateAssetMenu(menuName = "MiniGame/TapTap Build Info (Deprecated)", fileName = "TapTapBuildInfo")]
 public sealed class TapTapBuildInfo : ScriptableObject
 {
     public const string DefaultAssetPath = "Assets/Editor/PlatformBuild/TapTapBuildInfo.asset";
@@ -48,9 +51,10 @@ public sealed class TapTapBuildInfo : ScriptableObject
     public bool developBuild = false;
     public bool scriptDebugging = false;
 
-    /// <summary>优先读工程内 Profile 资产；没有则返回一份内存默认值（不写盘）</summary>
+    /// <summary>优先读工程内 Profile 资产；没有则返回一份内存默认值（不写盘）。已弃用：请走 BuildTargets.asset</summary>
     public static TapTapBuildInfo LoadOrDefault()
     {
+        Debug.LogWarning("[TapTapBuildInfo] 旧配置源 LoadOrDefault() 已弃用，请以 BuildTargets.asset / PlatformBuildRunner 为单一事实源");
         TapTapBuildInfo info = AssetDatabase.LoadAssetAtPath<TapTapBuildInfo>(DefaultAssetPath);
         if (info == null)
         {
@@ -88,6 +92,7 @@ public sealed class TapTapBuildInfo : ScriptableObject
 
     private static void SetWebGLDefines(bool enable)
     {
+        Debug.LogWarning("[TapTapBuildInfo] 旧宏入口 ApplyDefineSymbols/ClearDefineSymbols 已弃用，请走 PlatformBuildRunner 的宏快照与应用");
         string current = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.WebGL);
         List<string> list = new List<string>();
         if (!string.IsNullOrEmpty(current))

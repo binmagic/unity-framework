@@ -5,6 +5,7 @@
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
+#pragma warning disable 0618 // 旧入口兼容：单一配置源已迁移至 BuildTargets.asset
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -159,6 +160,7 @@ public static class TapTapMiniGameBuilder
     /// <summary>批处理入口：校验 → 写配置 → 调插件导出 → 产物校验；失败时 batchmode 退出码非 0</summary>
     public static void BuildAll()
     {
+        Debug.LogWarning("[TapTapMiniGameBuilder] BuildAll 旧入口（读 TapTapBuildInfo）已弃用，请改用 PlatformBuildRunner -buildTargetKey taptap_minigame（单一配置源 BuildTargets.asset）");
         int code = 0;
         try
         {
@@ -205,16 +207,23 @@ public static class TapTapMiniGameBuilder
         }
     }
 
-    /// <summary>批处理入口：只校验已有产物（-tapTapArtifactDir &lt;dir&gt;）</summary>
+    /// <summary>批处理入口：只校验已有产物（-tapTapArtifactDir &lt;dir&gt;）。旧入口，请优先走 PlatformBuildRunner</summary>
     public static void ValidateArtifact()
+    {
+        Debug.LogWarning("[TapTapMiniGameBuilder] ValidateArtifact 旧入口读取 TapTapBuildInfo.LoadOrDefault()，请改用 PlatformBuildRunner -buildTargetKey taptap_minigame 按配置源校验");
+        TapTapBuildInfo info = TapTapBuildInfo.LoadOrDefault();
+        string dir = GetArgValue("-tapTapArtifactDir");
+        ValidateArtifactBatch(dir, info.orientation, info.cdn);
+    }
+
+    /// <summary>按显式参数校验已有产物，不依赖旧 Profile 资产</summary>
+    public static void ValidateArtifactBatch(string dir, int expectedOrientation, string cdn)
     {
         int code = 0;
         try
         {
-            string dir = GetArgValue("-tapTapArtifactDir");
-            if (string.IsNullOrEmpty(dir)) dir = ResolveDst(TapTapBuildInfo.LoadOrDefault().dst);
-            TapTapBuildInfo info = TapTapBuildInfo.LoadOrDefault();
-            TapTapArtifactReport report = TapTapArtifactValidator.Validate(dir, info.orientation, info.cdn);
+            if (string.IsNullOrEmpty(dir)) dir = ResolveDst(DefaultOutputRoot);
+            TapTapArtifactReport report = TapTapArtifactValidator.Validate(dir, expectedOrientation, cdn);
             Debug.Log("[TapTapMiniGameBuilder] ValidateArtifact " + dir + "\n" + report.Summary());
             if (!report.Ok) code = 1;
         }

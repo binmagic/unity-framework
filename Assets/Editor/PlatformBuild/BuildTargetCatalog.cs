@@ -1,0 +1,148 @@
+/**
+ * [INPUT]: 依赖 BuildTargetConfig（7 档位数据模型）与 UnityEditor/UnityEngine
+ * [OUTPUT]: 对外提供 BuildTargetCatalog(ScriptableObject)：LoadOrDefault() / Find(key) / CreateDefaultCatalog() / SaveDefaultCatalog()
+ * [POS]: 配置驱动打包的单一配置源资产（Assets/Editor/PlatformBuild/BuildTargets.asset），由 PlatformBuildRunner 读取
+ * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
+ */
+#if UNITY_EDITOR
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+[CreateAssetMenu(menuName = "MiniGame/Build Targets", fileName = "BuildTargets")]
+public sealed class BuildTargetCatalog : ScriptableObject
+{
+    public const string DefaultAssetPath = "Assets/Editor/PlatformBuild/BuildTargets.asset";
+    public const BuildTargetKey DefaultKey = BuildTargetKey.TapTapMiniGame;
+
+    public List<BuildTargetConfig> targets = new List<BuildTargetConfig>();
+
+    public BuildTargetConfig Find(BuildTargetKey key)
+    {
+        if (targets == null) return null;
+        foreach (BuildTargetConfig c in targets)
+        {
+            if (c != null && c.targetKey == key) return c;
+        }
+        return null;
+    }
+
+    /// <summary>优先读工程内配置资产；不存在时返回内存默认 7 档（不写盘）</summary>
+    public static BuildTargetCatalog LoadOrDefault()
+    {
+        BuildTargetCatalog asset = AssetDatabase.LoadAssetAtPath<BuildTargetCatalog>(DefaultAssetPath);
+        return asset != null ? asset : CreateDefaultCatalog();
+    }
+
+    /// <summary>按 Docs/platform_build_config_design.md §3.3 构造 7 档位初始配置</summary>
+    public static BuildTargetCatalog CreateDefaultCatalog()
+    {
+        BuildTargetCatalog catalog = CreateInstance<BuildTargetCatalog>();
+        catalog.targets = new List<BuildTargetConfig>();
+
+        // 1. Android 官方包
+        BuildTargetConfig android = NewConfig(
+            BuildTargetKey.AndroidOfficial, RuntimeKind.Android, ClientForm.APK, DistributionChannel.Official,
+            "Android 官方包", "Android", "base", "", false,
+            "缺包名 / 发布 keystore / 原生构建器");
+        android.appVersion = "0.1.0";
+        catalog.targets.Add(android);
+
+        // 2. iOS 官方包
+        BuildTargetConfig ios = NewConfig(
+            BuildTargetKey.IOSOfficial, RuntimeKind.IOS, ClientForm.IPA, DistributionChannel.Official,
+            "iOS 官方包", "iOS", "base", "", false,
+            "缺 Bundle ID / Apple 签名 / 原生构建器");
+        ios.appVersion = "0.1.0";
+        catalog.targets.Add(ios);
+
+        // 3. TapTap 平台游戏（原生 APK/IPA 上架 TapTap 渠道）
+        BuildTargetConfig tapTapApp = NewConfig(
+            BuildTargetKey.TapTapApp, RuntimeKind.Android, ClientForm.APK, DistributionChannel.TapTap,
+            "TapTap 平台游戏（原生包）", "Android+iOS", "taptap_app", "TAPTAP_APP", false,
+            "需另接 TapSDK Unity 插件、核实渠道 AppID、原生签名与渠道参数");
+        tapTapApp.appId = "1224861"; // 与 TapTap 小游戏共用渠道，商店 AppID 待核实
+        tapTapApp.appVersion = "0.1.0";
+        catalog.targets.Add(tapTapApp);
+
+        // 4. 微信小游戏
+        BuildTargetConfig wechat = NewConfig(
+            BuildTargetKey.WeChatMiniGame, RuntimeKind.WeChatMiniGame, ClientForm.MiniGame, DistributionChannel.WeChat,
+            "微信小游戏", "WebGL", "wechat", "WECHAT_MINIGAME;MINIGAME", false,
+            "P0: WebGL 基线缺自定义 XLua C 扩展源码；WeChatMiniGameBuilder 需改走官方转换工具");
+        catalog.targets.Add(wechat);
+
+        // 5. 抖音小游戏
+        BuildTargetConfig douyin = NewConfig(
+            BuildTargetKey.DouyinMiniGame, RuntimeKind.DouyinMiniGame, ClientForm.MiniGame, DistributionChannel.Douyin,
+            "抖音小游戏", "WebGL", "douyin", "DOUYIN_MINIGAME;MINIGAME", false,
+            "TTSDK/BGDT (.unitypackage) 未安装；P0: WebGL 基线链接失败");
+        catalog.targets.Add(douyin);
+
+        // 6. TapTap 小游戏（第一档，已打通）
+        BuildTargetConfig tapTapMini = NewConfig(
+            BuildTargetKey.TapTapMiniGame, RuntimeKind.TapTapMiniGame, ClientForm.MiniGame, DistributionChannel.TapTap,
+            "TapTap 小游戏", "WebGL", "taptap", "TAPTAP_MINIGAME;MINIGAME", true, "");
+        tapTapMini.appId = "1224861";
+        tapTapMini.developerId = "583342";
+        tapTapMini.appVersion = "0.1.0";
+        tapTapMini.orientation = 0;
+        tapTapMini.outputDir = "../TapTapBuild";
+        tapTapMini.uploadScript = "Tools/taptap_upload.sh";
+        tapTapMini.taptapAssetLoadType = 1;
+        tapTapMini.taptapMemorySize = 496;
+        tapTapMini.taptapCompressDataPackage = false;
+        tapTapMini.taptapDevelopBuild = false;
+        tapTapMini.taptapScriptDebugging = false;
+        catalog.targets.Add(tapTapMini);
+
+        // 7. 4399 小游戏（只做架构）
+        BuildTargetConfig mini4399 = NewConfig(
+            BuildTargetKey.MiniGame4399, RuntimeKind.MiniGame4399, ClientForm.MiniGame, DistributionChannel.MiniGame4399,
+            "4399 小游戏", "WebGL", "4399", "MINIGAME_4399;MINIGAME", false,
+            "按当前口径只做架构，不拿 DHMiniSDK 文件；P0: WebGL 基线链接失败");
+        catalog.targets.Add(mini4399);
+
+        return catalog;
+    }
+
+    /// <summary>生成并保存 BuildTargets.asset（已存在则只校验不覆盖）</summary>
+    public static BuildTargetCatalog SaveDefaultCatalog()
+    {
+        BuildTargetCatalog existing = AssetDatabase.LoadAssetAtPath<BuildTargetCatalog>(DefaultAssetPath);
+        if (existing != null)
+        {
+            Debug.Log("[BuildTargetCatalog] 资产已存在，跳过生成: " + DefaultAssetPath);
+            return existing;
+        }
+
+        BuildTargetCatalog catalog = CreateDefaultCatalog();
+        AssetDatabase.CreateAsset(catalog, DefaultAssetPath);
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
+        Debug.Log("[BuildTargetCatalog] 已生成 7 档位配置资产: " + DefaultAssetPath);
+        return catalog;
+    }
+
+    private static BuildTargetConfig NewConfig(
+        BuildTargetKey key, RuntimeKind runtime, ClientForm form, DistributionChannel channel,
+        string displayName, string buildTargetName, string packageSet, string defines,
+        bool ready, string blockers)
+    {
+        BuildTargetConfig c = new BuildTargetConfig();
+        c.targetKey = key;
+        c.runtimeKind = runtime;
+        c.clientForm = form;
+        c.distributionChannel = channel;
+        c.displayName = displayName;
+        c.ready = ready;
+        c.blockers = blockers ?? "";
+        c.buildTargetName = buildTargetName;
+        c.packageSet = packageSet;
+        c.defineSymbols = defines ?? "";
+        c.appVersion = "0.1.0";
+        c.orientation = 0;
+        return c;
+    }
+}
+#endif

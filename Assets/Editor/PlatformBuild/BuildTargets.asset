@@ -1,0 +1,214 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 810b3cc9805a14caba72bfe20ed88fc4, type: 3}
+  m_Name: BuildTargets
+  m_EditorClassIdentifier: 
+  targets:
+  - targetKey: 1
+    runtimeKind: 1
+    clientForm: 1
+    distributionChannel: 0
+    displayName: "Android \u5B98\u65B9\u5305"
+    ready: 0
+    blockers: "\u7F3A\u5305\u540D / \u53D1\u5E03 keystore / \u539F\u751F\u6784\u5EFA\u5668"
+    buildTargetName: Android
+    packageSet: base
+    defineSymbols: 
+    appId: 
+    developerId: 
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: 
+    uploadScript: 
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
+  - targetKey: 2
+    runtimeKind: 2
+    clientForm: 2
+    distributionChannel: 0
+    displayName: "iOS \u5B98\u65B9\u5305"
+    ready: 0
+    blockers: "\u7F3A Bundle ID / Apple \u7B7E\u540D / \u539F\u751F\u6784\u5EFA\u5668"
+    buildTargetName: iOS
+    packageSet: base
+    defineSymbols: 
+    appId: 
+    developerId: 
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: 
+    uploadScript: 
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
+  - targetKey: 3
+    runtimeKind: 1
+    clientForm: 1
+    distributionChannel: 3
+    displayName: "TapTap \u5E73\u53F0\u6E38\u620F\uFF08\u539F\u751F\u5305\uFF09"
+    ready: 0
+    blockers: "\u9700\u53E6\u63A5 TapSDK Unity \u63D2\u4EF6\u3001\u6838\u5B9E\u6E20\u9053
+      AppID\u3001\u539F\u751F\u7B7E\u540D\u4E0E\u6E20\u9053\u53C2\u6570"
+    buildTargetName: Android+iOS
+    packageSet: taptap_app
+    defineSymbols: TAPTAP_APP
+    appId: 1224861
+    developerId: 
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: 
+    uploadScript: 
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
+  - targetKey: 4
+    runtimeKind: 10
+    clientForm: 0
+    distributionChannel: 1
+    displayName: "\u5FAE\u4FE1\u5C0F\u6E38\u620F"
+    ready: 0
+    blockers: "P0: WebGL \u57FA\u7EBF\u7F3A\u81EA\u5B9A\u4E49 XLua C \u6269\u5C55\u6E90\u7801\uFF1BWeChatMiniGameBuilder
+      \u9700\u6539\u8D70\u5B98\u65B9\u8F6C\u6362\u5DE5\u5177"
+    buildTargetName: WebGL
+    packageSet: wechat
+    defineSymbols: WECHAT_MINIGAME;MINIGAME
+    appId: 
+    developerId: 
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: 
+    uploadScript: 
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
+  - targetKey: 5
+    runtimeKind: 11
+    clientForm: 0
+    distributionChannel: 2
+    displayName: "\u6296\u97F3\u5C0F\u6E38\u620F"
+    ready: 0
+    blockers: "TTSDK/BGDT (.unitypackage) \u672A\u5B89\u88C5\uFF1BP0: WebGL \u57FA\u7EBF\u94FE\u63A5\u5931\u8D25"
+    buildTargetName: WebGL
+    packageSet: douyin
+    defineSymbols: DOUYIN_MINIGAME;MINIGAME
+    appId: 
+    developerId: 
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: 
+    uploadScript: 
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
+  - targetKey: 6
+    runtimeKind: 12
+    clientForm: 0
+    distributionChannel: 3
+    displayName: "TapTap \u5C0F\u6E38\u620F"
+    ready: 1
+    blockers: 
+    buildTargetName: WebGL
+    packageSet: taptap
+    defineSymbols: TAPTAP_MINIGAME;MINIGAME
+    appId: 1224861
+    developerId: 583342
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: ../TapTapBuild
+    uploadScript: Tools/taptap_upload.sh
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
+  - targetKey: 7
+    runtimeKind: 13
+    clientForm: 0
+    distributionChannel: 4
+    displayName: "4399 \u5C0F\u6E38\u620F"
+    ready: 0
+    blockers: "\u6309\u5F53\u524D\u53E3\u5F84\u53EA\u505A\u67B6\u6784\uFF0C\u4E0D\u62FF
+      DHMiniSDK \u6587\u4EF6\uFF1BP0: WebGL \u57FA\u7EBF\u94FE\u63A5\u5931\u8D25"
+    buildTargetName: WebGL
+    packageSet: 4399
+    defineSymbols: MINIGAME_4399;MINIGAME
+    appId: 
+    developerId: 
+    appVersion: 0.1.0
+    bundleId: 
+    productName: 
+    orientation: 0
+    outputDir: 
+    uploadScript: 
+    taptapAssetLoadType: 1
+    taptapCdn: 
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription: 
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName: 
+    androidKeyaliasName: 
+    iosTeamId: 
