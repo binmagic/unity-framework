@@ -531,7 +531,9 @@ async function run(conn) {
   }
 
   // ---- 参数与能力边界 ----
-  const unsupported = await conn.request('act', { verb: 'input', node: quickBtn });
+  // M5 起 input / set / drag 都已实现，「未实现动词」只能拿一个桥不认识的 verb 来验。
+  // （早先这里用 verb=input 期望 UNSUPPORTED，M5 之后它会变成 INVALID_ARGS——那是环境变了，不是桥坏了。）
+  const unsupported = await conn.request('act', { verb: 'swipe', node: quickBtn });
   result.unsupportedVerb = errorCode(unsupported) === 'UNSUPPORTED';
   notes.push('unsupported verb => ' + JSON.stringify(unsupported).slice(0, 200));
 

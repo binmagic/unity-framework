@@ -444,7 +444,7 @@ public static class M3ActHarness
         Check(Flag(result, "readOnlyWhilePaused"), "暂停时只读 observe 仍可用");
         Check(Flag(result, "idempotentReplay"), "requestId 幂等重放且不重复注入");
         Check(Flag(result, "policyDenied"), "策略 deny 命中回 POLICY_DENIED");
-        Check(Flag(result, "unsupportedVerb"), "未实现 verb 回 UNSUPPORTED");
+        Check(Flag(result, "unsupportedVerb"), "桥不认识的 verb 回 UNSUPPORTED");
         Check(Flag(result, "invalidArgs"), "缺 node 回 INVALID_ARGS");
         Check(Flag(result, "aliasNotRegistered"), "@alias 未注册回 NODE_NOT_FOUND");
 
