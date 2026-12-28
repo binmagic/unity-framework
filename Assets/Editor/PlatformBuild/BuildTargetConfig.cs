@@ -1,6 +1,8 @@
 /**
- * [INPUT]: 依赖 UnityEngine/UnityEditor；字段语义对齐 Docs/platform_build_config_design.md §3 与 minigame_plan.md §1.1
- * [OUTPUT]: 对外提供 BuildTargetKey / RuntimeKind / ClientForm / DistributionChannel 枚举与 BuildTargetConfig（单档位配置条目）+ ToTapTapBuildInfo()
+ * [INPUT]: 依赖 UnityEngine/UnityEditor；字段语义对齐 Docs/platform_build_config_design.md §3 与 minigame_plan.md §1.1；
+ *          4399 段字段名对齐官方 dh-mini-sdk-for-4399-2.0.1.d.ts 的 Options（docs.open.17m3.com/v2/client/4399minigame/init.html）
+ * [OUTPUT]: 对外提供 BuildTargetKey / RuntimeKind / ClientForm / DistributionChannel 枚举与 BuildTargetConfig（单档位配置条目）
+ *          + ToTapTapBuildInfo() / ToMiniGame4399BuildInfo()
  * [POS]: 配置驱动打包的单一档位数据模型，由 BuildTargetCatalog 持有，供 PlatformBuildRunner 与各 IBuildStep 读取；不含任何密钥
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -8,6 +10,7 @@
 #pragma warning disable 0618 // 兼容旧 TapTapBuildInfo 类型映射
 using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
 
 public enum BuildTargetKey
@@ -101,6 +104,35 @@ public sealed class BuildTargetConfig
     public string androidKeyaliasName = "";
     public string iosTeamId = "";
 
+    // ===== 4399 小游戏专属（映射到 MiniGame4399BuildInfo，字段名与官方 d.ts 的 Options 一致） =====
+    // 依据：docs.open.17m3.com/v2/client/4399minigame/init.html 与 dh-mini-sdk-for-4399-2.0.1.d.ts
+
+    [Header("4399 小游戏专属（DHMiniSDK 注入参数）")]
+    [Tooltip("与产物 dh-mini-sdk-for-4399-x.x.x.js 一致的版本号；官方最新为 2.0.1（2026-11-25）")]
+    public string m4399SdkVersion = "2.0.1";
+    [Tooltip("4399 官方单文件 SDK（Assets 下任意位置）；构建时拷贝到 game.js 同级")]
+    public UnityEngine.Object m4399SdkFile;
+    [Tooltip("游戏在 4399 侧的 AppID（4399 开放平台后台获取）")]
+    public string m4399GameAppId = "";
+    [Tooltip("游戏在 SDK 开放平台侧的 AppID（向 SDK 开放平台索要，与 gameAppId 是两个不同实体）")]
+    public string m4399AppId = "";
+    [Tooltip("游戏应用包名，如 com.example.abc")]
+    public string m4399PackageName = "";
+    [Tooltip("游戏渠道包ID，官方默认固定 3556")]
+    public int m4399Channel = 3556;
+    [Tooltip("推广主渠道ID，官方默认固定 101446")]
+    public int m4399MainChannel = 101446;
+    [Tooltip("推广次渠道ID，官方默认固定 101447")]
+    public int m4399SecondChannel = 101447;
+    [Tooltip("是否开启心跳上报（开启后 SDK 每分钟发一条心跳）")]
+    public bool m4399HeartbeatEnable = true;
+
+    [Header("4399 requests 服务接口地址（由运营/发行提供，须同时加入 4399 后台 request 合法域名）")]
+    public string m4399ReqLogin = "";
+    public string m4399ReqPay = "";
+    public string m4399ReqLog = "";
+    public string m4399ReqErrorLog = "";
+
     /// <summary>配置合法性校验；返回全部问题（空列表 = 通过）</summary>
     public List<string> Validate()
     {
@@ -124,6 +156,28 @@ public sealed class BuildTargetConfig
             if (packageSet != "taptap") errors.Add("taptap_minigame.packageSet 必须是 taptap");
             if (buildTargetName != "WebGL") errors.Add("taptap_minigame.buildTargetName 必须是 WebGL");
         }
+
+        if (targetKey == BuildTargetKey.MiniGame4399)
+        {
+            // 官方 d.ts 的 Options 除 heartbeatEnable 外全部必填，缺任何一项 SDK 初始化即失败
+            if (string.IsNullOrEmpty(m4399SdkVersion)) errors.Add("m4399SdkVersion 为空");
+            if (m4399SdkFile == null) errors.Add("m4399SdkFile 未指定（需 4399 官方单文件 SDK dh-mini-sdk-for-4399-x.x.x.js）");
+            if (string.IsNullOrEmpty(m4399GameAppId)) errors.Add("m4399GameAppId 为空（4399 开放平台后台获取）");
+            if (string.IsNullOrEmpty(m4399AppId)) errors.Add("m4399AppId 为空（向 SDK 开放平台索要，与 gameAppId 是两个不同实体）");
+            if (string.IsNullOrEmpty(m4399PackageName)) errors.Add("m4399PackageName 为空");
+            if (string.IsNullOrEmpty(m4399ReqLogin)) errors.Add("m4399ReqLogin 为空（requests.login，须由运营提供）");
+            if (string.IsNullOrEmpty(m4399ReqPay)) errors.Add("m4399ReqPay 为空（requests.pay，须由运营提供）");
+            if (string.IsNullOrEmpty(m4399ReqLog)) errors.Add("m4399ReqLog 为空（requests.log，须由运营提供）");
+            if (string.IsNullOrEmpty(m4399ReqErrorLog)) errors.Add("m4399ReqErrorLog 为空（requests.errorLog，须由运营提供）");
+            if (packageSet != "4399") errors.Add("minigame_4399.packageSet 必须是 4399");
+            if (buildTargetName != "WebGL") errors.Add("minigame_4399.buildTargetName 必须是 WebGL");
+            // gameAppId 与 appId 是两个不同实体（4399 侧 vs SDK 开放平台侧），填成同一个必然是配置错误
+            if (!string.IsNullOrEmpty(m4399GameAppId) && m4399GameAppId == m4399AppId)
+                errors.Add("m4399GameAppId 与 m4399AppId 相同（" + m4399GameAppId + "）；两者分属 4399 侧与 SDK 开放平台侧，是不同实体");
+            // 4399 档位不得沿用 TapTap 小游戏 AppID（同理，属不同商店实体）
+            if (!string.IsNullOrEmpty(m4399AppId) && m4399AppId == appId)
+                errors.Add("m4399AppId 与档位通用 appId 相同（" + m4399AppId + "）；4399 与 TapTap 是不同商店实体，请分别填写");
+        }
         return errors;
     }
 
@@ -142,6 +196,30 @@ public sealed class BuildTargetConfig
         info.dst = outputDir ?? "";
         info.developBuild = taptapDevelopBuild;
         info.scriptDebugging = taptapScriptDebugging;
+        return info;
+    }
+
+    /// <summary>
+    /// 映射到 4399 构建 Profile（内存实例，不写 MiniGame4399BuildInfo.asset）。
+    /// 单一事实源是本配置；MiniGame4399BuildInfo 仅作为 MiniGame4399Builder 的参数载体。
+    /// </summary>
+    public MiniGame4399BuildInfo ToMiniGame4399BuildInfo()
+    {
+        MiniGame4399BuildInfo info = ScriptableObject.CreateInstance<MiniGame4399BuildInfo>();
+        info.dhMiniSdkVersion = m4399SdkVersion ?? "";
+        info.dhMiniSdkFile = m4399SdkFile as DefaultAsset;
+        info.gameAppId = m4399GameAppId ?? "";
+        info.appId = m4399AppId ?? "";
+        info.appVersion = string.IsNullOrEmpty(appVersion) ? Application.version : appVersion;
+        info.packageName = m4399PackageName ?? "";
+        info.channel = m4399Channel;
+        info.mainChannel = m4399MainChannel;
+        info.secondChannel = m4399SecondChannel;
+        info.heartbeatEnable = m4399HeartbeatEnable;
+        info.reqLogin = m4399ReqLogin ?? "";
+        info.reqPay = m4399ReqPay ?? "";
+        info.reqLog = m4399ReqLog ?? "";
+        info.reqErrorLog = m4399ReqErrorLog ?? "";
         return info;
     }
 
@@ -177,6 +255,19 @@ public sealed class BuildTargetConfig
         c.androidKeystoreName = androidKeystoreName;
         c.androidKeyaliasName = androidKeyaliasName;
         c.iosTeamId = iosTeamId;
+        c.m4399SdkVersion = m4399SdkVersion;
+        c.m4399SdkFile = m4399SdkFile;
+        c.m4399GameAppId = m4399GameAppId;
+        c.m4399AppId = m4399AppId;
+        c.m4399PackageName = m4399PackageName;
+        c.m4399Channel = m4399Channel;
+        c.m4399MainChannel = m4399MainChannel;
+        c.m4399SecondChannel = m4399SecondChannel;
+        c.m4399HeartbeatEnable = m4399HeartbeatEnable;
+        c.m4399ReqLogin = m4399ReqLogin;
+        c.m4399ReqPay = m4399ReqPay;
+        c.m4399ReqLog = m4399ReqLog;
+        c.m4399ReqErrorLog = m4399ReqErrorLog;
         return c;
     }
 

@@ -41,6 +41,32 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
   - targetKey: 2
     runtimeKind: 2
     clientForm: 2
@@ -69,6 +95,32 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
   - targetKey: 3
     runtimeKind: 1
     clientForm: 1
@@ -98,6 +150,32 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
   - targetKey: 4
     runtimeKind: 10
     clientForm: 0
@@ -127,6 +205,32 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
   - targetKey: 5
     runtimeKind: 11
     clientForm: 0
@@ -155,6 +259,32 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
   - targetKey: 6
     runtimeKind: 12
     clientForm: 0
@@ -183,6 +313,32 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
   - targetKey: 7
     runtimeKind: 13
     clientForm: 0
@@ -212,3 +368,29 @@ MonoBehaviour:
     androidKeystoreName: 
     androidKeyaliasName: 
     iosTeamId: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId: 
+    m4399AppId: 
+    m4399PackageName: 
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin: 
+    m4399ReqPay: 
+    m4399ReqLog: 
+    m4399ReqErrorLog: 

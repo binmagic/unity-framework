@@ -43,6 +43,10 @@ KNOWN_FIELDS = {
     "taptapAssetLoadType", "taptapCdn", "taptapMemorySize", "taptapCompressDataPackage",
     "taptapBuildDescription", "taptapDevelopBuild", "taptapScriptDebugging",
     "androidKeystoreName", "androidKeyaliasName", "iosTeamId",
+    # 4399 小游戏段（字段名对齐官方 dh-mini-sdk-for-4399-2.0.1.d.ts 的 Options）
+    "m4399SdkVersion", "m4399SdkFile", "m4399GameAppId", "m4399AppId", "m4399PackageName",
+    "m4399Channel", "m4399MainChannel", "m4399SecondChannel", "m4399HeartbeatEnable",
+    "m4399ReqLogin", "m4399ReqPay", "m4399ReqLog", "m4399ReqErrorLog",
 }
 
 

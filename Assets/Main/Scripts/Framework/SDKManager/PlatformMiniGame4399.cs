@@ -158,16 +158,29 @@ public class PlatformMiniGame4399 : IPlatformNative
             return;
         }
 
-        // 4399 login 回调可能是 {code:0, data:{...}} 或直接是 data
+        // 官方 login 的 success 回调返回 {code, data, message}：code 为 0 表示成功，data 为用户信息。
+        // 注意 jslib 的 success/fail 是按回调名分流的，但官方 success 仍可能带非 0 code
+        // （文档：「接口响应状态码，此处为 0，表示登录成功」），所以这里必须显式判 code，不能只信 ok。
         JsonData info = data;
-        if (data.ContainsKey("data") && data["data"] != null && data["data"].IsObject)
+        if (data.ContainsKey("code"))
         {
-            if (data.ContainsKey("code") && Str(data, "code") != "0")
+            // code 是 number，LitJson ToString 后为 "0"；用字符串比较可同时兼容 number 0 与 string "0"
+            string code = Str(data, "code");
+            if (code.Length > 0 && code != "0")
             {
-                SendLoginError(NormalizeError(Str(data, "code"), data), isBind);
+                SendLoginError(NormalizeError(code, data), isBind);
                 return;
             }
+        }
+        if (data.ContainsKey("data") && data["data"] != null && data["data"].IsObject)
+        {
             info = data["data"];
+        }
+        else if (!data.ContainsKey("accountId"))
+        {
+            // 既没有 data 包装、顶层也不是用户信息：结构不符合官方契约，拒绝而不是当成功处理
+            SendLoginError("MINIGAME4399_LOGIN_BAD_SHAPE", isBind);
+            return;
         }
 
         string accountId = Str(info, "accountId");
@@ -252,6 +265,26 @@ public class PlatformMiniGame4399 : IPlatformNative
         try { if (!string.IsNullOrEmpty(json)) payload = JsonMapper.ToObject(json); }
         catch (Exception e) { Log.Warning("[PlatformMiniGame4399] Pay 参数不是合法 JSON：{0}", e.Message); }
 
+        // 官方 PayOptions 必填项：itemId / itemName / itemPrice / rate（dh-mini-sdk-for-4399-2.0.1.d.ts）。
+        // 缺项时 SDK 侧行为未定义，这里前置拦下并回失败回调，避免静默无响应。
+        string missing = "";
+        foreach (string key in new[] { "itemId", "itemName", "itemPrice", "rate" })
+        {
+            if (!payload.ContainsKey(key) || payload[key] == null || Str(payload, key).Length == 0)
+                missing += (missing.Length == 0 ? "" : ",") + key;
+        }
+        if (missing.Length > 0)
+        {
+            Log.Error("[PlatformMiniGame4399] Pay 缺少官方必填字段：{0}（itemPrice 单位为分，rate 为游戏币兑换汇率）", missing);
+            JsonData fail = new JsonData();
+            fail["code"] = "-1";
+            fail["error"] = "MINIGAME4399_PAY_MISSING_FIELDS:" + missing;
+            fail["memo"] = payload.ContainsKey("memo") ? Str(payload, "memo") : "";
+            fail["data"] = null;
+            GameEntry.Sdk.SendDataToGame("onPurchaseCallback", fail.ToJson());
+            return;
+        }
+
         Call("pay", payload, (ok, data, err) =>
         {
             JsonData result = new JsonData();
@@ -275,16 +308,26 @@ public class PlatformMiniGame4399 : IPlatformNative
 
     // ===== 4399 角色上报（4399 必接）=====
 
-    /// <summary>上报角色信息。type 用 RoleReport* 常量；extra 可放 PAY_SUCCESS 的 itemId/itemName/orderId/orderPrice 等</summary>
+    /// <summary>
+    /// 上报角色信息。type 用 RoleReport* 常量；extra 放 PAY_SUCCESS 的 itemId/itemName/orderId/orderPrice 等。
+    /// 官方 UploadRoleInfoOptions 必填：type / areaId / areaName / roleId / roleName / roleLevel；
+    /// type 为 PAY_SUCCESS 时额外必填 itemId / itemName / orderId / orderPrice（单位为分）。
+    /// </summary>
     public void UploadRoleInfo(string type, string roleId, string roleName, int roleLevel, JsonData extra = null)
     {
         JsonData payload = new JsonData();
         payload["type"] = type;
         payload["areaId"] = "1";
-        payload["areaName"] = "1";
-        payload["roleId"] = string.IsNullOrEmpty(roleId) ? UID : roleId;
-        payload["roleName"] = string.IsNullOrEmpty(roleName) ? DisplayName : roleName;
+        // 官方示例 areaName 为 "1区"（大区名称），不是大区ID；两者填成同一个值会让后台报表难以区分
+        payload["areaName"] = "1区";
+        // roleId / roleName 官方允许在无角色概念时回退 accountId；当前无角色体系，回退顺序保持 UID → accountId
+        payload["roleId"] = string.IsNullOrEmpty(roleId)
+            ? (string.IsNullOrEmpty(UID) ? AccountId : UID) : roleId;
+        payload["roleName"] = string.IsNullOrEmpty(roleName)
+            ? (string.IsNullOrEmpty(DisplayName) ? AccountId : DisplayName) : roleName;
         payload["roleLevel"] = roleLevel;
+        // 注意：官方 d.ts 的 UploadRoleInfoOptions **没有** accountId 字段，多传可能被服务端忽略或拒收；
+        // 保留是为了兼容旧后台口径，需真机核对后决定是否移除。
         if (!string.IsNullOrEmpty(AccountId)) payload["accountId"] = AccountId;
 
         if (extra != null)
@@ -293,21 +336,41 @@ public class PlatformMiniGame4399 : IPlatformNative
                 payload[k] = extra[k];
         }
 
+        // PAY_SUCCESS 的四个字段是官方必填，缺项时前置拦下（上报失败不该影响游戏主流程）
+        if (type == RoleReportPaySuccess)
+        {
+            string missing = "";
+            foreach (string key in new[] { "itemId", "itemName", "orderId", "orderPrice" })
+            {
+                if (!payload.ContainsKey(key) || payload[key] == null || Str(payload, key).Length == 0)
+                    missing += (missing.Length == 0 ? "" : ",") + key;
+            }
+            if (missing.Length > 0)
+            {
+                Log.Error("[PlatformMiniGame4399] uploadRoleInfo(PAY_SUCCESS) 缺少官方必填字段：{0}（orderPrice 单位为分）", missing);
+                return;
+            }
+        }
+
         Call("uploadRoleInfo", payload, (ok, data, err) =>
         {
             if (!ok) Log.Warning("[PlatformMiniGame4399] uploadRoleInfo({0}) 失败：{1}", type, err ?? "");
         });
     }
 
-    public void TrackEvent(string eventName, JsonData extra = null)
+    /// <summary>
+    /// 数据统计上报。官方签名为位置参数 <c>trackEvent(eventId, eventParams)</c>。
+    /// eventId 取值：<c>"custom"</c>（自定义事件，eventParams 必含 eventName + extendParamJson）
+    /// 或 <c>"六位数字::XXX"</c>（流程日志，eventParams 必含 logLevel("d"/"e") + logContent）。
+    /// 2.0.1 起官方已移除 callback，故本方法拿不到上报结果。
+    /// </summary>
+    public void TrackEvent(string eventId, JsonData eventParams = null)
     {
+        // jslib 的 dh_call("trackEvent") 按 { eventId, eventParams } 解包后按位置参数调用 SDK；
+        // 不能把 eventId 混进 eventParams，否则 SDK 会把整个对象当成 eventId。
         JsonData payload = new JsonData();
-        payload["eventName"] = eventName;
-        if (extra != null)
-        {
-            foreach (string k in extra.Keys)
-                payload[k] = extra[k];
-        }
+        payload["eventId"] = eventId;
+        payload["eventParams"] = eventParams != null ? eventParams : new JsonData();
         Call("trackEvent", payload, null);
     }
 

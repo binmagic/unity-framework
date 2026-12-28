@@ -429,6 +429,27 @@ public static class PlatformBuildRunner
             }
         }
 
+        // 单一事实源守卫：旧 MiniGame4399BuildInfo.asset 若存在，其关键字段必须与配置源一致，否则拒绝构建。
+        // 与 TapTap 同理——不允许双源并存，否则改配置源不生效时无从发现。
+        if (config.targetKey == BuildTargetKey.MiniGame4399)
+        {
+            MiniGame4399BuildInfo legacy = AssetDatabase.LoadAssetAtPath<MiniGame4399BuildInfo>(
+                MiniGame4399BuildInfo.DefaultAssetPath);
+            if (legacy != null)
+            {
+                if (!string.IsNullOrEmpty(legacy.gameAppId) && legacy.gameAppId != config.m4399GameAppId)
+                {
+                    problems.Add("旧配置源 " + MiniGame4399BuildInfo.DefaultAssetPath + " 的 gameAppId=" + legacy.gameAppId +
+                                 " 与单一配置源 m4399GameAppId=" + config.m4399GameAppId + " 不一致（请统一，勿保留双源）");
+                }
+                if (!string.IsNullOrEmpty(legacy.appId) && legacy.appId != config.m4399AppId)
+                {
+                    problems.Add("旧配置源 " + MiniGame4399BuildInfo.DefaultAssetPath + " 的 appId=" + legacy.appId +
+                                 " 与单一配置源 m4399AppId=" + config.m4399AppId + " 不一致（请统一，勿保留双源）");
+                }
+            }
+        }
+
         // taptap_app 渠道 AppID 尚未核实，禁止沿用小游戏 AppID（两者是不同实体）
         if (config.targetKey == BuildTargetKey.TapTapApp)
         {
@@ -447,6 +468,7 @@ public static class PlatformBuildRunner
         switch (key)
         {
             case BuildTargetKey.TapTapMiniGame: return new TapTapMiniGameStep();
+            case BuildTargetKey.MiniGame4399: return new MiniGame4399Step();
             default: return null;
         }
     }

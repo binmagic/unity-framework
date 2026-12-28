@@ -189,7 +189,13 @@ public static class MiniGame4399Builder
         if (!gameJs.Contains(MarkerBegin))
             problems.Add("game.js 顶部缺少 DHMiniSDK 注入段（未执行注入？）");
         if (!gameJs.Contains("__DH_SDK__"))
-            problems.Add("game.js 未赋值 globalThis.__DH_SDK__");
+            problems.Add("game.js 未赋值 globalThis.__DH_SDK__（C# 侧 jslib 的 DH4399.sdk() 读不到句柄）");
+        if (!gameJs.Contains("_dhSdk"))
+            problems.Add("game.js 未赋值 globalThis._dhSdk（官方静态检测器的 SDK 别名，缺失会降级为待人工复核）");
+        if (!gameJs.Contains("DHMiniSDK ="))
+            problems.Add("game.js 未挂载 globalThis.DHMiniSDK 类（官方 Unity 适配模式要求）");
+        if (!gameJs.Contains("new DHMiniSDK("))
+            problems.Add("game.js 未执行 new DHMiniSDK(...)（必须最先初始化，否则心跳与埋点晚于 Unity 初始化）");
         if (gameJs.Contains(PlaceholderOptions) || gameJs.Contains(PlaceholderSdkFile))
             problems.Add("game.js 仍有未替换的占位符（__DH_SDK_OPTIONS__ / __DH_SDK_JS_FILE__）");
 

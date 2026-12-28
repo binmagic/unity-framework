@@ -1,7 +1,18 @@
 // ===== BEGIN DH MiniSDK (injected by MiniGame4399Builder; do not edit) =====
-// 4399 要求 DHMiniSDK 必须在 game.js 中最先初始化，且 __DH_SDK__ 供 Unity 侧读取。
+// 4399 要求 DHMiniSDK 必须在 game.js 中最先初始化（早于引擎导入与资源加载）。
+// 依据：https://docs.open.17m3.com/v2/client/4399minigame/init.html
+//
+// 官方 Unity 适配模式（dh-sdk-minigame-integrator/references/engine-patterns.md §1）：
+//   入口文件导入适配层 → 适配层导入 SDK → 挂 window.DHMiniSDK（类）+ 全局实例供 C# 经 jslib 桥接。
+//   静态验证须追完整链路：C# 业务方法 → C# helper → .jslib bridge → window._dhSdk.<api> → new DHMiniSDK
+// 本工程把「适配层」内联在此注入段：4399 无 Unity 包、game.js 由外部转换工具产出，不宜再拆独立文件。
 import DHMiniSDK from "./__DH_SDK_JS_FILE__";
 const __dhSdkOptions = __DH_SDK_OPTIONS__;
 const __dhSdkInstance = new DHMiniSDK(__dhSdkOptions);
+// 挂类：官方静态检测器以 window.DHMiniSDK 作为 SDK 识别依据之一
+globalThis.DHMiniSDK = DHMiniSDK;
+// 挂实例：C# 侧 MiniGame4399JsLib.jslib 的 DH4399.sdk() 读 window.__DH_SDK__；
+// 官方检测器同时识别 window._dhSdk，两个别名都挂，避免检测结果降级为「待人工复核」
 globalThis.__DH_SDK__ = __dhSdkInstance;
+globalThis._dhSdk = __dhSdkInstance;
 // ===== END DH MiniSDK =====

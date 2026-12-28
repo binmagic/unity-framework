@@ -81,8 +81,15 @@ var MiniGame4399JsLib = {
     },
 
     // ===== 方法调用（异步响应进队列）=====
-    // method: login / pay / share / uploadRoleInfo / trackEvent ...
+    // method: login / pay / share / getUserInfo / uploadRoleInfo / trackEvent ...
     // payloadJson: 方法参数对象；success/fail 由本层接管，不要传
+    //
+    // 签名依据官方 dh-mini-sdk-for-4399-2.0.1.d.ts，四类形态必须分开处理，不能一律按 options 对象调用：
+    //   1) login / pay / share / getUserInfo  -> sdk[m](options)，options 内含 success/fail/complete
+    //   2) uploadRoleInfo                     -> sdk.uploadRoleInfo(params, callback?)，回调无 success/fail 包装
+    //   3) trackEvent                         -> sdk.trackEvent(eventId, eventParams)，**位置参数**；
+    //                                             2.0.1 起已移除第三参 callback（2.0.0 有）
+    //   4) createRewardedVideoAd              -> 返回广告实例对象（非回调式），本层不支持
     dh_call: function (seq, method, payloadJson) {
         var m = UTF8ToString(method);
         var payload = {};
@@ -111,8 +118,23 @@ var MiniGame4399JsLib = {
         };
 
         try {
+            if (m === 'trackEvent') {
+                // 位置参数：payload = { eventId, eventParams }
+                // 官方约束：eventId 为 "custom" 或 "六位数字::XXX"；eventParams 必填字段随 eventId 类型变化
+                // （custom → eventName + extendParamJson；日志型 → logLevel("d"/"e") + logContent）
+                // 2.0.1 已移除 callback，故本层无法得知上报结果，直接回一条"已提交"。
+                var eventId = (payload && payload.eventId !== undefined && payload.eventId !== null)
+                    ? payload.eventId : '';
+                var eventParams = (payload && payload.eventParams) ? payload.eventParams : {};
+                sdk.trackEvent(eventId, eventParams);
+                finish(true, null, '');
+                return;
+            }
+
             if (m === 'uploadRoleInfo') {
-                // 4399 签名: uploadRoleInfo(params, callback)，回调无 success/fail 包装
+                // 官方签名: uploadRoleInfo(params, callback?)，回调无 success/fail 包装。
+                // 注意：回调返回格式官方文档与 d.ts 均未定义（d.ts 为 (result: any) => void），
+                // 这里按 "code 存在且非 0 视为失败" 处理属推测，需真机核对。
                 sdk.uploadRoleInfo(payload, function (res) {
                     if (res && res.code !== undefined && res.code !== 0) {
                         finish(false, res, 'upload_fail');
@@ -120,6 +142,14 @@ var MiniGame4399JsLib = {
                         finish(true, res, '');
                     }
                 });
+                return;
+            }
+
+            if (m === 'createRewardedVideoAd') {
+                // 返回广告实例对象（基础库过低时返回 undefined），不是回调式接口；
+                // 通用分支会把 success/fail 塞进 payload 并丢弃返回值，语义完全错位。
+                // 本期未接广告，显式回 unsupported，避免误用后静默失败。
+                DH4399.push({ seq: seq, method: m, ok: false, error: 'unsupported:returns_instance' });
                 return;
             }
 
