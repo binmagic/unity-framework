@@ -176,7 +176,7 @@ PlatformBuildRunner.BuildFromCommandLine()
 3. 收集退出码与 `build-manifest.json`，归档产物；失败立即停止后续目标。
 4. 批量结束时切回 `taptap` 集合（保证工作区回到当前主用档位）。
 
-> 插件副作用（`ProjectSettings.asset` 的 `webGL*`、TMP 字体、Sirenix meta、`XLuaGen/link.xml`、`UnityConnectSettings.asset`、`Assets/TJ-WASM-SDK-V2/`）按 [taptap_implementation_plan.md](./taptap_implementation_plan.md) 既定清单还原/gitignore；Runner 负责可 API 修改的宏与 PlayerSettings 快照，其余由编排脚本 `git checkout` 还原。
+> 插件副作用（`ProjectSettings.asset` 的 `webGL*`、TMP 字体、Sirenix meta、`XLuaGen/link.xml`、`UnityConnectSettings.asset`、`Assets/TJ-WASM-SDK-V2/`、`MiniGameConfig.asset`）按 [taptap_implementation_plan.md](./taptap_implementation_plan.md) 既定清单还原/gitignore；Runner 负责可 API 修改的宏/PlayerSettings 与 `MiniGameConfig.asset` 文本快照，其余由 `Tools/build_platform.sh` 在构建前后 `git status` 差集内按 `is_side_effect()` 白名单自动 `git checkout` 还原，白名单外新增脏文件打印告警。
 
 ---
 
@@ -200,15 +200,15 @@ PlatformBuildRunner.BuildFromCommandLine()
 
 ## 7. 风险与回退
 
-> 2026-12-28 按实际代码核对。「已落地」= 代码/脚本已有实现；「未落地」= 仅文档约定或纯人工，尚无自动兜底；「回退动作」= 出问题时可立即执行的具体动作。§5 中「其余由编排脚本 `git checkout` 还原」承诺目前未实现，以本节为准。
+> 2026-12-28 按实际代码核对，2026-12-28 16:20 更新落地状态（提交 `eeb7b4e`）。「已落地」= 代码/脚本已有实现；「未落地」= 仅文档约定或纯人工，尚无自动兜底；「回退动作」= 出问题时可立即执行的具体动作。
 
 | 风险 | 影响 | 已落地 | 未落地 | 回退动作 |
 |---|---|---|---|---|
-| 插件在批处理里写 `ProjectSettings.asset`、TMP 字体、Sirenix meta、`UnityConnectSettings.asset` 等，Runner 快照覆盖不全 | 工作区脏、串档、误提交 | `SettingsSnapshot` 快照/还原 WebGL 宏、`productName`、Android/iOS bundleId，在 `Build()` 的 `finally` 执行 | **漏了最关键一项**：`TapTapMiniGameBuilder.ApplyBuildInfo` 会 `SetDirty` + `SaveAssets` 写 git 跟踪的 `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset`（Appid/CDN/DST/Orientation/MemorySize/buildVersion/CompileOptions）；`UpdateWebGL2()`/`GetBuildOptions()` 的 WebGL 设置也未快照；`Tools/build_platform.sh` 无任何 `git` 还原与脏检查；Unity 崩溃/被 kill -9 时 `finally` 不执行 | 按既定清单 `git checkout -- ProjectSettings.asset ProjectSettings/UnityConnectSettings.asset Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` + TMP 字体 + Sirenix meta；后续在编排脚本加「构建前 `git status --porcelain` 快照 → 构建后 diff → 白名单外自动还原并报警」，`SettingsSnapshot` 同步覆盖 `MiniGameConfig.asset` 关键字段 |
-| 配置事实源 drift（现为三源：`BuildTargets.asset` / `TapTapBuildInfo.asset` / `MiniGameConfig.asset`） | 配置不一致、产物用错 AppID/版本 | `tapTapMiniGameStep` 用 `config.ToTapTapBuildInfo()` 生成内存实例，不写 `TapTapBuildInfo.asset` | `TapTapBuildInfo.asset` 实际不存在，`LoadOrDefault()` 返回内存默认（`appVersion=Application.version`），但 `ValidateArtifact()` 仍读它取 orientation/cdn；旧菜单 `Build/TapTap/*` 与 `BuildAll` 未禁用；`TapTapBuildInfo.ApplyDefineSymbols/ClearDefineSymbols` 与 Runner `ApplySettings` 两条写宏路径并存 | 统一以 `BuildTargets.asset` + `build-manifest.json` 为事实源；给 `TapTapBuildInfo` 标 `[Obsolete]`，旧菜单仅保留兼容并在调用时打印弃用告警；核对 manifest 的 `appId/appVersion` 与 `BuildTargets.asset` 一致后，以 manifest 为准重建 |
+| 插件在批处理里写 `ProjectSettings.asset`、TMP 字体、Sirenix meta、`UnityConnectSettings.asset` 等，Runner 快照覆盖不全 | 工作区脏、串档、误提交 | `SettingsSnapshot` 快照/还原 WebGL/Android/iOS 三组宏、`productName`、`bundleVersion`、Android/iOS bundleId，以及 `MiniGameConfig.asset` 整文件文本（`FileSnapshot`），在 `Build()` 的 `finally` 执行；`Tools/build_platform.sh` 每次 Unity 执行前后做 `git status` 差集，自动还原白名单副作用、告警白名单外新增脏文件（提交 `eeb7b4e`） | `UpdateWebGL2()`/`GetBuildOptions()` 的 WebGL 设置仍靠编排脚本白名单还原（非快照）；Unity 被 kill -9 时 C# `finally` 不执行，需靠编排脚本兜底 | 按既定清单 `git checkout -- ProjectSettings.asset ProjectSettings/UnityConnectSettings.asset Assets/TapTapMiniGame/Editor/MiniGameConfig.asset` + TMP 字体 + Sirenix meta；新增档位副作用先加进 `is_side_effect()` 白名单 |
+| 配置事实源 drift（现为三源：`BuildTargets.asset` / `TapTapBuildInfo.asset` / `MiniGameConfig.asset`） | 配置不一致、产物用错 AppID/版本 | `TapTapMiniGameStep` 用 `config.ToTapTapBuildInfo()` 生成内存实例；`TapTapBuildInfo` 已标 `[Obsolete]` 并在 `LoadOrDefault()`/`BuildAll()`/`ValidateArtifact()`/`SetWebGLDefines()` 打弃用告警；新增 `ValidateArtifactBatch(dir, orientation, cdn)` 按显式参数校验；Runner `ValidateConfig` 校验旧资产存在时 `appId` 必须与配置源一致（提交 `eeb7b4e`） | 旧菜单 `Build/TapTap/*`、`BuildAll()` 与 `ApplyDefineSymbols/ClearDefineSymbols` 仍保留兼容入口，未物理删除 | 统一以 `BuildTargets.asset` + `build-manifest.json` 为事实源；旧入口仅作兼容，出现一致性拦截时以配置源为准修正或移除旧资产 |
 | 7 档位提前建空记录导致误构建 | 出无效包 | `ValidateConfig(effective, true)` 在 `ready=false` 时直接拒绝并输出 blockers；`ResolveStep` 对未实现档位返回 null 形成双保险 | 无 | 确认 `BuildTargets.asset` 对应档位 `ready=false`，重跑 `-validateOnly` 应非 0 并打印 blockers；不要手改 `ready` 绕过 |
-| `targetKey` 解析失败静默回落默认档 | 拼错参数时安静打出 TapTap 包并可能上传错渠道 | `ParseKey` 支持下划线/连字符规范化后匹配枚举名 | `ParseKey` 返回 `None` 时 `BuildFromCommandLine` 回落到 `BuildTargetCatalog.DefaultKey`(taptap_minigame)，拼错 key 不会报错 | 删除 `None → DefaultKey` 回落，改为 `code=1` 直接失败；临时兜底：编排脚本先校验 `-buildTargetKey` 在 7 档白名单内 |
-| `BuildTargets.asset` 单一配置源未进版本库 | 资产丢失/误删即退回内存默认，appId 空、版本号回到 `Application.version` | 资产已由 `MenuCreateCatalog` 生成 7 档位，内容与 §3.3 一致 | 文件当前为未跟踪状态（`?? Assets/Editor/PlatformBuild/BuildTargets.asset`），尚未提交 | 立即提交该资产；回退时 `git checkout -- Assets/Editor/PlatformBuild/BuildTargets.asset` 或菜单 `Build/Platform/2. 生成/刷新 BuildTargets.asset`（仅资产不存在时生成） |
+| `targetKey` 解析失败静默回落默认档 | 拼错参数时安静打出 TapTap 包并可能上传错渠道 | `ParseKey` 支持下划线/连字符规范化后匹配枚举名；`BuildFromCommandLine` 对缺失/未知 key 直接 `code=1` 并打印明确错误，`build_platform.sh` 前置 7 档白名单校验（提交 `eeb7b4e`） | 无 | 已消除静默回落；CLI 报未知 key 时按提示改为 7 档之一 |
+| `BuildTargets.asset` 单一配置源未进版本库 | 资产丢失/误删即退回内存默认，appId 空、版本号回到 `Application.version` | 资产含 `.meta` 已随配置驱动打包整套代码提交 `eeb7b4e`，内容与 §3.3 一致 | 无 | `git checkout -- Assets/Editor/PlatformBuild/BuildTargets.asset`；若资产丢失再走菜单 `Build/Platform/2. 生成/刷新 BuildTargets.asset` |
 | TapTap 平台游戏（`taptap_app`）与小游戏共用 AppID 猜测有误 | 原生渠道参数错、上架失败 | 该档 `ready=false`，Runner 拦截 | 配置已预填 `appId="1224861"`（注释「商店 AppID 待核实」），易被当成事实；`Validate()` 未对 `TapTapApp` 做 appId 约束；§4 承诺的「检查 TapSDK 存在」未实现 | 清空 `taptap_app.appId` 并设 `Validate()` 要求该档 appId 非空且不等于小游戏 appId；启用前用 `taptap-cli identity list-games` 核实商店实体与 TapSDK 版本 |
 | 产物目录固定 `../TapTapBuild`，逐次覆盖 | 无历史版本可回退，故障后无法取回上一个可用包 | `build-manifest.json` 记录 targetKey/appId/version/时间/产物字节数与 sha256 | 输出目录无版本归档、manifest 被覆盖、无历史保留策略 | 构建前把旧 `../TapTapBuild` 归档为 `../TapTapBuild-<version>-<timestamp>/`，或改为按版本子目录输出；用 manifest 的 sha256 定位并取回对应归档包 |
 | 上传与构建产物脱钩 | 上传旧包 / 错版本 / 错 AppID | `taptap_upload.sh` 有 `--preflight`、`--dry-run`、`--yes` 门禁与三段版本号正则 | 上传脚本不校验 `build-manifest.json` 的 sha256，也不比对 `--app-id/--version` 与 manifest；`TapTapArtifactValidator` 不校验产物内 appid 是否等于配置 appId | 上传前先 `shasum -a 256 ../TapTapBuild/game.zip` 与 `build-manifest.json` 的 `artifacts` 逐一比对，并确认 appId/version；不一致立即停止并在 TapTap 后台删除已建开发版本（idempotency-key 见 `taptap_upload.sh`） |
@@ -217,7 +217,7 @@ PlatformBuildRunner.BuildFromCommandLine()
 
 **三个回退层**：① 配置回退（`BuildTargets.asset` 入 git，版本化可回滚）；② 工作区回退（编排脚本白名单还原 + 脏文件门禁，同时扩大 `SettingsSnapshot` 覆盖）；③ 产物回退（按版本归档 + manifest sha256 对账后才允许上传）。
 
-**建议落地顺序**：先做零/低风险四项——提交 `BuildTargets.asset`、`targetKey` 解析失败不再回落、`build_platform.sh` 脏检查与白名单还原、上传前 sha256/版本对账；再做 `MiniGameConfig.asset` 快照与产物版本归档；R1 符号体检作为微信/抖音/4399 三档解封的前置单列 P0。
+**落地状态**（2026-12-28，提交 `eeb7b4e`）：第 1、2、4、5 条的代码防线已落地并通过回归（编译 0 error；`taptap_minigame -validateOnly` 通过；缺失/未知 key 均 `exit=1` 且拒绝回落；编排脚本实测自动还原 1 个白名单副作用文件）。**剩余未落地**：第 7 条产物版本归档、第 8 条上传前 sha256/版本对账、第 9 条切集合失败回滚、第 10 条 R1 符号体检（作为微信/抖音/4399 三档解封的前置单列 P0）。
 
 ---
 
