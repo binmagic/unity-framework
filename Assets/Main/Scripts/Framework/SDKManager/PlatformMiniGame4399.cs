@@ -45,7 +45,7 @@ public class PlatformMiniGame4399 : IPlatformNative
     private static extern string dh_poll();
 
     [DllImport("__Internal")]
-    private static extern void dh_register_lifecycle();
+    private static extern int dh_register_lifecycle();
 
     public bool HasSignedIn { get; set; }
     public string UID { get; set; }
@@ -69,6 +69,7 @@ public class PlatformMiniGame4399 : IPlatformNative
     private string _payCode = "";
 
     private bool _initialized;
+    private bool _lifecycleBound;
     private string _sdkVersion = "";
     private string _libVersion = "";
 
@@ -96,10 +97,36 @@ public class PlatformMiniGame4399 : IPlatformNative
         if (!string.IsNullOrEmpty(_sdkVersion) && _sdkVersion != ExpectedSdkVersion)
             Log.Warning("[PlatformMiniGame4399] DHMiniSDK 版本不一致：产物为 {0}，预期 {1}，回调契约可能不匹配", _sdkVersion, ExpectedSdkVersion);
 
-        try { dh_register_lifecycle(); }
-        catch (Exception e) { Log.Warning("[PlatformMiniGame4399] 生命周期绑定失败：{0}", e.Message); }
+        TryBindLifecycle();
 
         GameEntry.Sdk.SendDataToGame("onSDKInit", "{\"1\":false}");
+    }
+
+    /// <summary>
+    /// 绑定 gamebox.onShow/onHide。InitPlatform 可能早于 gamebox 就绪，jslib 侧按 onShow/onHide
+    /// 分别记位、未绑上不置位，因此可以在 Tick 里安全重试（已绑的不会重复绑）。
+    /// 返回当前已绑定总数（0~2），2 = 全部绑完，停止重试。
+    /// </summary>
+    private void TryBindLifecycle()
+    {
+        if (_lifecycleBound) return;
+        try
+        {
+            int bound = dh_register_lifecycle();
+            if (bound >= 2)
+            {
+                _lifecycleBound = true;
+                Log.Info("[PlatformMiniGame4399] 生命周期已绑定（onShow + onHide）");
+            }
+            else if (bound > 0)
+            {
+                Log.Warning("[PlatformMiniGame4399] 生命周期部分绑定（{0}/2），继续重试", bound);
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warning("[PlatformMiniGame4399] 生命周期绑定失败：{0}", e.Message);
+        }
     }
 
     public void SignIn(string json)
@@ -317,6 +344,9 @@ public class PlatformMiniGame4399 : IPlatformNative
     public void Tick()
     {
         if (!_initialized) return;
+
+        // gamebox 可能晚于 InitPlatform 就绪，未绑完前每帧重试（已绑的不会重复绑）
+        TryBindLifecycle();
 
         try
         {

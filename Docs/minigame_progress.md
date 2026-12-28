@@ -37,7 +37,7 @@
 | 项 | 位置 | 说明 |
 |---|---|---|
 | Package 集合 | `Packages/minigame/manifest.4399.json` | = `base`，无任何小游戏 Unity 包 |
-| JS 桥接 | `Assets/Plugins/WebGL/MiniGame4399JsLib.jslib` | `dh_available / dh_get_version / dh_get_system_info / dh_call / dh_poll / dh_register_lifecycle`；响应走**队列 + 轮询**（现工程无 `SDKManager` 同名 GameObject，`SendMessage` 写法断链） |
+| JS 桥接 | `Assets/Plugins/WebGL/MiniGame4399JsLib.jslib` | `dh_available / dh_get_version / dh_get_system_info / dh_call / dh_poll / dh_register_lifecycle`；响应走**队列 + 轮询**（现工程无 `SDKManager` 同名 GameObject，`SendMessage` 写法断链）。12-28：`dh_register_lifecycle` 改为返回已绑定总数（0~2）并按 `onShow`/`onHide` 分别记位，支持 C# 侧重试（原实现绑定前就置标志位，`gamebox` 晚就绪则永不重绑） |
 | 平台实现 | `Assets/Main/Scripts/Framework/SDKManager/PlatformMiniGame4399.cs` | `IPlatformNative` 实现，宏 `UNITY_WEBGL && MINIGAME_4399`；`InitPlatform` 探测 `window.__DH_SDK__`，缺失即失败不静默游客 |
 | 平台能力 | 同上 | `SignIn`（login 探测，业务身份取 `openId`，`accountId` 另存）、`SignOut`（4399 无 logout，只清本地）、`UploadRoleInfo`（四个 type）、`TrackEvent`、`Pay`（透传，发货以服务端为准）、`GetDataFromNative`（版本/包名/deviceId）；`token/sign/code` 只存私有字段，不进日志与回调 |
 | 枚举与装配 | `IPlatformNative.cs` / `SDKManager.cs` | `GamePlatform`、`LoginPlatform` 补 `Douyin / TapTap / MiniGame4399`；`Initialize` 增加 `#elif UNITY_WEBGL && MINIGAME_4399`；`OnUpdate` 每帧 `Tick()` 轮询 |
@@ -204,7 +204,7 @@
 | 4399 支付 | 🟡 | 仅 `dh_call("pay")` 透传；未接服务端回调验签（`MD5(accountId+areaId+orderPrice+orderId+orderTimestamp+itemId+channelId+appkey)`）、未做幂等/补单 |
 | 4399 `uploadRoleInfo` 调用点 | 🟡 | API 已备（四个 type），**尚未接入玩家流程**（登录/建角/升级/支付后各上报一次） |
 | 4399 心跳 | 🟡 | `heartbeatEnable=true` 由注入参数下发；心跳实际是否发出未验证 |
-| 4399 生命周期事件 | 🟡 | jslib 转 `onMiniGame4399Lifecycle` 到 `SendDataToGame`，**无消费方**，未接 `IPlatformLifecycleListener`（该接口尚未建） |
+| 4399 生命周期事件 | ✅ 消费方已补齐（2026-12-28） | **原缺口**：`PlatformMiniGame4399` 已 `SendDataToGame("onMiniGame4399Lifecycle")`，但 `SDKManager.HandleEvent` 的 switch **无对应 case**，事件进 `m_Events` 队列后被 `OnUpdate` 末尾的 `Clear()` 静默丢弃（`onMiniGame4399SdkMissing` 同坑，SDK 未注入这种致命错误也只留一行日志）。**已落地**：新增 `MiniGameLifecycleDispatcher`（C#）+ `EventId.SDK_MiniGameLifecycle = 6136`（C#/Lua 双端）+ Lua `MiniGameManager` 订阅并广播 `MiniGameLifecycleHandle`、缓存 `IsInBackground()`；payload 契约 `{platform, event, pause}`，`event` 取值 `show`/`hide`/`sdkMissing`。**未建 `IPlatformLifecycleListener`**：判定为不需要——现有链路已能覆盖（`ApplicationLaunch.OnApplicationPause` 统一驱动 `GlobalData.isInBackGround` + Lua `GameMain.OnApplicationPause` + `APP_PAUSE`/`APP_RESUME` 埋点，Lua 侧经 `EventId` 广播），再加一层接口属过度设计。**顺带修 3 处缺陷**：①`ApplicationLaunch.OnApplicationPause` 加 `m_LastPauseState` 幂等（WebGL 下 Unity `visibilitychange` 与 `gamebox.onHide/onShow` 会对同一次切换各回调一次，否则 Lua 重复收到、埋点重复）；②`SDKManager.OnUpdate` 改为「锁内快照 + 锁外派发」（原实现边遍历 `Dictionary` 枚举器边回调 Lua，Lua 侧再 `SendDataToGame` 会让枚举器失效抛 `InvalidOperationException`，并连带丢掉本帧剩余事件）；③jslib `dh_register_lifecycle` 的 `lifecycleBound` 在**尝试绑定前**就置真 → `InitPlatform` 早于 `gamebox` 就绪时永不重绑、生命周期静默失效；改为按 `onShow`/`onHide` 分别记位、返回已绑定总数（0~2），C# 侧 `Tick` 里重试至绑完。编译 `exit=0`、0 error；Lua/jslib 语法通过。**未验证**：真机/模拟器运行时链路（4399 档位 `ready=false` 且无 SDK 文件） |
 | 4399 隐私授权 | ❌ | 4399 文档“隐私指引暂无说明”，先按自有弹窗兜底，待向对接人确认 |
 | WebSocket/SFS 网络适配 | 🟡 | `WebSocketNetProxy` 存在，但同样依赖 `SendMessage("SDKManager",...)`，且帧解析未验证 |
 | 资源加载 HTTP 化 | ❌ | 未开始 |

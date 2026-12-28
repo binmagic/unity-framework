@@ -3,14 +3,16 @@
 --          （Global.lua 加载）、rapidjson、CS.GameEntry.Sdk 的 SendDataToNative/GetDataFromNative
 --          （MG_* 命令串，services_design §3）、配置表 minigame_ad_config（services_design §6）
 -- [OUTPUT]: 对外提供 MiniGameManager 类：统一服务层唯一 Lua 入口。Init 订阅 SDK_MiniGameService 并广播
---          "MiniGameServiceHandle"；广告薄封装（AdRewardPrepare/AdRewardShow/AdBanner*/AdInterstitialShow，
---          reqId 自增 + pending 回调表）；同步读 GetCaps/IsAdRewardReady/GetLastResult；
---          配置读取 GetAdConfig/GetAdUnitId/IsAdEnabled（caps × minigame_ad_config 双重判定）；
+--          "MiniGameServiceHandle"；同时订阅 SDK_MiniGameLifecycle（平台 gamebox.onShow/onHide / sdkMissing）
+--          并广播 "MiniGameLifecycleHandle"、缓存 IsInBackground；广告薄封装（AdRewardPrepare/AdRewardShow/
+--          AdBanner*/AdInterstitialShow，reqId 自增 + pending 回调表）；同步读 GetCaps/IsAdRewardReady/GetLastResult；
+--          配置读取 GetAdConfig/GetAdUnitId/IsAdEnabled（caps × minigame_ad_config 双重判定）;
 --          RequestRewardAd 一站式编排（启用检查→未就绪先 prepare→show→ended==true 埋点 ad_reward_grant→回调）；
 --          GetAdErrorDesc 错误码→通用降级文案（业务侧不再各自维护映射）
 -- [POS]: DataCenter 模块的小游戏统一服务层管理器（D11：本期只接广告；云存档/排行榜/成就预留），
 --        注册于 DataCenter.Managers（懒加载单例）；GameMain.Start 点火 Init（启动即订阅，先于任何服务调用）
--- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md；命令/键/payload 契约与 Docs/minigame_services_design.md §3 一致
+-- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md；命令/键/payload 契约与 Docs/minigame_services_design.md §3 一致；
+--        生命周期 payload 契约 {platform, event, pause} 与 C# MiniGameLifecycleDispatcher 一致（改契约两边同改）
 --]]
 
 ---@class MiniGameManager
@@ -26,11 +28,16 @@ local function __init(self)
     self.caps = nil         -- MG_CAPS 解析缓存
     self.adConfigCache = {} -- adType → {unitId, enabled} | false（查无此行）
     self.serviceHandler = nil
+    self.lifecycleHandler = nil
+    self.isInBackground = false -- 最近一次平台生命周期状态（hide=true）
 end
 
 local function __delete(self)
     if self.isInit and self.serviceHandler then
         EventManager:GetInstance():RemoveListener(EventId.SDK_MiniGameService, self.serviceHandler)
+    end
+    if self.isInit and self.lifecycleHandler then
+        EventManager:GetInstance():RemoveListener(EventId.SDK_MiniGameLifecycle, self.lifecycleHandler)
     end
     self.isInit = nil
     self.reqIdSeq = nil
@@ -38,6 +45,8 @@ local function __delete(self)
     self.caps = nil
     self.adConfigCache = nil
     self.serviceHandler = nil
+    self.lifecycleHandler = nil
+    self.isInBackground = nil
 end
 
 --- 启动即订阅（GameMain.Start 调，先于任何服务调用；幂等）
@@ -50,8 +59,46 @@ local function Init(self)
     end
     EventManager:GetInstance():AddListener(EventId.SDK_MiniGameService, self.serviceHandler)
 
+    -- 平台生命周期（gamebox.onShow/onHide / sdkMissing），C# 侧 MiniGameLifecycleDispatcher 已
+    -- 转发到 ApplicationLaunch 的前后台链路，这里只做业务广播，不再重复驱动 pause
+    self.lifecycleHandler = function(payloadJson)
+        self:OnLifecycleEvent(payloadJson)
+    end
+    EventManager:GetInstance():AddListener(EventId.SDK_MiniGameLifecycle, self.lifecycleHandler)
+
     self:RefreshCaps()
     Logger.Log("[MiniGameManager] Init, caps = " .. tostring(Sdk:GetDataFromNative("MG_CAPS", "")))
+end
+
+--- 平台生命周期回传入口：payload {platform, event, pause} → 缓存状态 + 广播 "MiniGameLifecycleHandle"
+--- event 取值：show / hide / sdkMissing（sdkMissing 时 pause 恒为 false，仅表示 SDK 未注入）
+local function OnLifecycleEvent(self, payloadJson)
+    if type(payloadJson) ~= "string" or payloadJson == "" then return end
+    local ok, payload = pcall(rapidjson.decode, payloadJson)
+    if not ok or type(payload) ~= "table" then
+        Logger.LogError("[MiniGameManager] OnLifecycleEvent 解析失败: " .. tostring(payloadJson))
+        return
+    end
+
+    local evt = payload.event
+    if evt ~= "show" and evt ~= "hide" and evt ~= "sdkMissing" then
+        Logger.LogError("[MiniGameManager] 未知生命周期事件: " .. tostring(evt))
+        return
+    end
+
+    if evt == "sdkMissing" then
+        -- 致命：SDK 未注入，登录/支付/上报均不可用。业务侧应据此阻断而非静默降级
+        Logger.LogError("[MiniGameManager] 平台 SDK 缺失: " .. tostring(payload.platform))
+    else
+        self.isInBackground = (evt == "hide")
+    end
+
+    EventManager:GetInstance():Broadcast("MiniGameLifecycleHandle", payload)
+end
+
+--- 最近一次平台生命周期是否为后台（hide）；未收到过事件时为 false
+local function IsInBackground(self)
+    return self.isInBackground == true
 end
 
 --- C# 回传事件入口：payload JSON → pending 回调 + 广播 "MiniGameServiceHandle"（UI 订阅此消息）
@@ -258,6 +305,8 @@ MiniGameManager.__init = __init
 MiniGameManager.__delete = __delete
 MiniGameManager.Init = Init
 MiniGameManager.OnServiceEvent = OnServiceEvent
+MiniGameManager.OnLifecycleEvent = OnLifecycleEvent
+MiniGameManager.IsInBackground = IsInBackground
 MiniGameManager.RefreshCaps = RefreshCaps
 MiniGameManager.GetCaps = GetCaps
 MiniGameManager.IsAdRewardReady = IsAdRewardReady

@@ -7,7 +7,8 @@ var MiniGame4399JsLib = {
         queue: [],
         resultPtr: 0,
         resultCap: 0,
-        lifecycleBound: false,
+        showBound: false,
+        hideBound: false,
 
         sdk: function () {
             try {
@@ -144,18 +145,24 @@ var MiniGame4399JsLib = {
     },
 
     // ===== 生命周期 =====
-    // gamebox.onShow / onHide 存在时绑定，事件以 seq=0 + event 字段入队
+    // gamebox.onShow / onHide 存在时绑定，事件以 seq=0 + event 字段入队。
+    // 注意：InitPlatform 可能在 gamebox 就绪之前执行，必须允许重试——只有真正绑上才置位，
+    // 否则标志位一旦置真就永不重绑，生命周期会静默失效（消费方 C# MiniGameLifecycleDispatcher 收不到事件）。
+    // 返回当前已绑定总数（0~2），C# 侧据此判断是否还需要在 Tick 里继续重试。
     dh_register_lifecycle: function () {
-        if (DH4399.lifecycleBound) { return; }
-        DH4399.lifecycleBound = true;
         try {
-            if (typeof gamebox !== 'undefined' && gamebox && typeof gamebox.onShow === 'function') {
-                gamebox.onShow(function () { DH4399.push({ seq: 0, event: 'show' }); });
-            }
-            if (typeof gamebox !== 'undefined' && gamebox && typeof gamebox.onHide === 'function') {
-                gamebox.onHide(function () { DH4399.push({ seq: 0, event: 'hide' }); });
+            if (typeof gamebox !== 'undefined' && gamebox) {
+                if (!DH4399.showBound && typeof gamebox.onShow === 'function') {
+                    gamebox.onShow(function () { DH4399.push({ seq: 0, event: 'show' }); });
+                    DH4399.showBound = true;
+                }
+                if (!DH4399.hideBound && typeof gamebox.onHide === 'function') {
+                    gamebox.onHide(function () { DH4399.push({ seq: 0, event: 'hide' }); });
+                    DH4399.hideBound = true;
+                }
             }
         } catch (e) { }
+        return (DH4399.showBound ? 1 : 0) + (DH4399.hideBound ? 1 : 0);
     }
 };
 

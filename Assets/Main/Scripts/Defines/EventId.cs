@@ -1222,6 +1222,7 @@ public enum EventId
     SDK_PermissionRecv = 6046, // SDK返回Permission
 	SU_TimeOfDayChange = 6060, //天气时间改变
 	SDK_MiniGameService = 6135, //小游戏统一服务层回传（MiniGameServices → Lua MiniGameManager，services_design §3.5）
+	SDK_MiniGameLifecycle = 6136, //小游戏平台生命周期回传（gamebox.onShow/onHide → MiniGameLifecycleDispatcher → Lua MiniGameManager）
 	HideZendeskWindow = 9001,
 }
 

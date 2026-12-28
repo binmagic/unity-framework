@@ -458,10 +458,24 @@ public class ApplicationLaunch : MonoBehaviour
         InitGame();
     }
 
+    /// <summary>上一次已派发的前后台状态（null = 尚未派发过）；用于去重，见 OnApplicationPause</summary>
+    private bool? m_LastPauseState;
+
     public void OnApplicationPause(bool pause)
     {
         if (isInitDone == false)
             return;
+
+        // 幂等：WebGL 下 Unity 自身的 visibilitychange 与小游戏平台 gamebox.onHide/onShow
+        // 可能对同一次前后台切换各回调一次（MiniGameLifecycleDispatcher 会转发平台事件到本方法）。
+        // 状态未变化时直接返回，避免 Lua 重复收到、APP_PAUSE/APP_RESUME 重复埋点。
+        if (m_LastPauseState.HasValue && m_LastPauseState.Value == pause)
+        {
+            Log.Info("OnApplicationPause 状态未变化（{0}），跳过重复派发", pause);
+            return;
+        }
+        m_LastPauseState = pause;
+
         if (GameEntry.GlobalData != null)
         {
             GameEntry.GlobalData.isInBackGround = pause;

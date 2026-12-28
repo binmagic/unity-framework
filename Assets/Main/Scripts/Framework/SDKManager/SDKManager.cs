@@ -470,16 +470,30 @@ public class SDKManager : IGameController
 #endif
         // 统一服务层帧驱动（mock 延迟队列 / 未来 4399 广告 jslib 轮询）
         MiniGameServices.Tick();
+
+        // 先在锁内快照并清空，再在锁外派发：HandleEvent 会回调 Lua（onMiniGameService /
+        // onMiniGame4399Lifecycle → ApplicationLaunch → Lua OnApplicationPause），Lua 侧可能
+        // 再次 SendDataToGame。若边遍历枚举器边派发，新增 key 会让 Dictionary 枚举器失效抛
+        // InvalidOperationException，且该异常会连带丢掉本帧剩余事件。
+        List<KeyValuePair<string, string>> pending = null;
         lock (m_Events)
         {
-            Dictionary<string, List<string>>.Enumerator enumerator = m_Events.GetEnumerator();
-            while (enumerator.MoveNext())
+            if (m_Events.Count > 0)
             {
-                for (int i = 0; i < enumerator.Current.Value.Count; ++i)
-                    HandleEvent(enumerator.Current.Key, enumerator.Current.Value[i]);
+                pending = new List<KeyValuePair<string, string>>();
+                foreach (KeyValuePair<string, List<string>> kv in m_Events)
+                {
+                    for (int i = 0; i < kv.Value.Count; ++i)
+                        pending.Add(new KeyValuePair<string, string>(kv.Key, kv.Value[i]));
+                }
+                m_Events.Clear();
             }
+        }
 
-            m_Events.Clear();
+        if (pending == null) return;
+        for (int i = 0; i < pending.Count; ++i)
+        {
+            HandleEvent(pending[i].Key, pending[i].Value);
         }
     }
 
@@ -548,6 +562,21 @@ public class SDKManager : IGameController
                         // 统一服务层回传 → Lua MiniGameManager（启动即订阅；GameEntry.Event 为
                         // AllowNoHandler|AllowMultiHandler，无 C# handler 不抛异常，无条件 DispatchCSEvent 到 Lua）
                         GameEntry.Event.Fire(EventId.SDK_MiniGameService, data);
+                    }
+                    break;
+                case "onMiniGame4399Lifecycle":
+                    {
+                        // 4399 gamebox.onShow/onHide → 复用现有前后台链路 + Fire 给 Lua。
+                        // 此前无 case，事件进 m_Events 后被 OnUpdate 末尾的 Clear() 静默丢弃。
+                        MiniGameLifecycleDispatcher.Handle("4399", data);
+                    }
+                    break;
+                case "onMiniGame4399SdkMissing":
+                    {
+                        // 致命错误：window.__DH_SDK__ 不存在（game.js 未注入 DHMiniSDK 或注入顺序有误）。
+                        // 平台层已 Log.Error；这里必须留显式 case，否则同样被 Clear() 静默丢弃，
+                        // 且后续登录会走到「静默游客」分支——按口径 4399 不允许静默降级。
+                        MiniGameLifecycleDispatcher.HandleSdkMissing("4399", data);
                     }
                     break;
                 case "PermissionRecv":
