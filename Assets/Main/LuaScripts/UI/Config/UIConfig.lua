@@ -17,6 +17,9 @@ local UIConfig = {
 	[UIWindowNames.DemoQuick] = "UI.Demo.DemoQuick.Config",
 	[UIWindowNames.DemoSecond] = "UI.Demo.DemoSecond.Config",
 
+	-- game-mcp M5 动词验收夹具（只在开发态由验收执行器打开）
+	[UIWindowNames.DemoAgentFixture] = "UI.Demo.DemoAgentFixture.Config",
+
 	-- 通用消息提示条（UIUtil.ShowTips 依赖）
 	[UIWindowNames.UICommonMessageBar] = "UI.UICommonMessageBar.Config",
 	-- [识图生成] 以下由工具维护
