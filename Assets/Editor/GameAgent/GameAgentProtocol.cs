@@ -501,11 +501,11 @@ public static class GameAgentProtocol
             return;
         }
 
-        // M4 提供 hello / ping / observe / events / wait / act(click)；其余动词自 M5 起、Pack 能力自 M6 起。
+        // M5 提供 hello / ping / observe / events / wait / act(click/input/set/drag)；Pack 能力自 M6 起。
         response = BuildErrorResponse(request.Id, GameAgentFault.Create(
             "UNSUPPORTED",
             "桥尚未实现 method: " + request.Method,
-            "当前里程碑（M4 事件与等待）提供 hello / ping / observe / events / wait / act(click)；input/set/drag 自 M5 起、Pack 能力自 M6 起"));
+            "当前里程碑（M5 动词）提供 hello / ping / observe / events / wait / act(click/input/set/drag)；query / invoke / manifest / describe / screenshot 自 M6 起"));
     }
 
     private static string DispatchHello(GameAgentRequest request, IGameAgentContext context, out bool closeConnection)

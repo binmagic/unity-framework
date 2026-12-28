@@ -432,13 +432,16 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
                     -- 原生组件的可用态
                     local unity = node.probe.kinds[nativeKey]
                     if unity ~= nil then
+                        -- interactable 只有 Selectable 系才有；ScrollRect / Scrollbar 上取它
+                        -- 要么抛错、要么悄悄返回 nil——nil 必须继续退到 enabled，
+                        -- 否则会把「没有 interactable 属性」误判成「置灰」（M5 拖滚动列表就是这么挂的）。
                         local okI, interactable = pcall(function() return unity.interactable end)
-                        if okI then
-                            state.enabled = interactable == true
+                        if okI and type(interactable) == "boolean" then
+                            state.enabled = interactable
                         else
                             local okE, enabled = pcall(function() return unity.enabled end)
-                            if okE then
-                                state.enabled = enabled == true
+                            if okE and type(enabled) == "boolean" then
+                                state.enabled = enabled
                             end
                         end
                         if nativeKey == "toggle" then
@@ -451,6 +454,62 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
                     else
                         -- 仅 IPointerClickHandler
                         state.enabled = state.visible
+                    end
+
+                    -- 值 / 可编辑 / 密码框：补扫分支原先只给可用态。
+                    -- 没有 value 就没法验收 input / set / drag 的「写入后回读」，
+                    -- 没有密码标记桥侧也无从判断该不该 POLICY_DENIED。
+                    local value = nil
+                    local tags = {}
+                    if type(entry.tags) == "table" then
+                        for i = 1, #entry.tags do
+                            table.insert(tags, entry.tags[i])
+                        end
+                    end
+
+                    local hint = nil
+
+                    if unity ~= nil then
+                        if nativeKey == "input" or nativeKey == "tmpInput" then
+                            local okT, text = pcall(function() return unity.text end)
+                            if okT and type(text) == "string" then
+                                value = text
+                            end
+
+                            local okR, readOnly = pcall(function() return unity.readOnly end)
+                            if okR then
+                                state.editable = (state.enabled ~= false) and (readOnly ~= true)
+                            end
+
+                            if KindMap.IsPassword(unity) then
+                                table.insert(tags, "password")
+                                hint = "密码框：写入一律 POLICY_DENIED"
+                            end
+                        elseif nativeKey == "toggle" then
+                            local okO, isOn = pcall(function() return unity.isOn end)
+                            if okO then
+                                value = isOn == true
+                            end
+                        elseif nativeKey == "slider" then
+                            local okV, v = pcall(function() return unity.value end)
+                            if okV and type(v) == "number" then
+                                value = v
+                            end
+                        elseif nativeKey == "dropdown" or nativeKey == "tmpDropdown" then
+                            local okV, v = pcall(function() return unity.value end)
+                            if okV and type(v) == "number" then
+                                value = v
+                            end
+                        elseif nativeKey == "scroll" then
+                            local okP, pos = pcall(function() return unity.normalizedPosition end)
+                            if okP and pos ~= nil then
+                                local okX, x = pcall(function() return pos.x end)
+                                local okY, y = pcall(function() return pos.y end)
+                                if okX and okY then
+                                    value = { x = x, y = y }
+                                end
+                            end
+                        end
                     end
 
                     local labelText = node.probe.hasText and node.probe.text or nil
@@ -466,7 +525,7 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
                         actions = entry.actions or {},
                         window = windowEntry.name,
                         layer = windowEntry.layer,
-                        tags = entry.tags or {},
+                        tags = tags,
                         -- 桥侧按 InstanceID 取 GameObject 算 rect，必须给 gameObject 的 id（transform 的 id 取不到 GameObject）
                         instanceId = node.goInstanceId or id,
                         source = "ugui",
@@ -475,6 +534,14 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
                         depth = node.depth,
                         activeInHierarchy = node.activeInHierarchy == true,
                     }
+
+                    if value ~= nil then
+                        control.value = value
+                    end
+
+                    if hint ~= nil then
+                        control.hint = hint
+                    end
 
                     table.insert(result.supplemental, control)
                     result.stats.supplementalHits = result.stats.supplementalHits + 1

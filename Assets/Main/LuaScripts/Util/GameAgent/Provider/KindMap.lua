@@ -205,7 +205,7 @@ local MAP = {
     -- 交互：滑条
     UISlider = {
         kind = "slider",
-        actions = { "ui.set" },
+        actions = { "ui.set", "ui.drag" },
         readState = stateOfUnity("unity_uislider"),
         readValue = function(cmp)
             local unity = cmp.unity_uislider
@@ -390,6 +390,9 @@ function GameAgentKindMap.Of(className)
     return MAP[className]
 end
 
+--- 原生输入框是否为密码框（补扫分支用，避免在 ControlProvider 里再实现一遍）。
+GameAgentKindMap.IsPassword = isPassword
+
 --- 组件类名是否已登记。
 function GameAgentKindMap.IsKnown(className)
     return GameAgentKindMap.Of(className) ~= nil
@@ -403,7 +406,8 @@ end
 local NATIVE_KIND = {
     button = { kind = "button", actions = { "ui.click" } },
     toggle = { kind = "toggle", actions = { "ui.set" } },
-    slider = { kind = "slider", actions = { "ui.set" } },
+    -- 滑条除了赋值也能拖：拖手柄是玩家最常见的用法，drag 必须被认领。
+    slider = { kind = "slider", actions = { "ui.set", "ui.drag" } },
     input = { kind = "input", actions = { "ui.input", "ui.clear" } },
     tmpInput = { kind = "input", actions = { "ui.input", "ui.clear" } },
     dropdown = { kind = "select", actions = { "ui.set" } },

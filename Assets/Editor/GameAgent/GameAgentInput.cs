@@ -474,6 +474,48 @@ public static class GameAgentInput
         return candidateCache;
     }
 
+    /// <summary>
+    /// 在屏幕点做一次射线，返回首个命中。
+    /// 射线不可信（异常 / 熔断）或什么都没打到时返回 false——调用方必须按「打不到」处理，
+    /// 不能把不可信的射线当成「命中了别的东西」。
+    /// </summary>
+    public static bool TryRaycastFirst(Vector2 screenPoint, out RaycastResult first)
+    {
+        first = default(RaycastResult);
+
+        EventSystem es = EventSystem.current;
+        if (es == null)
+        {
+            return false;
+        }
+
+        PointerEventData ped = new PointerEventData(es) { position = screenPoint };
+        if (!SafeRaycastAll(es, ped) || RaycastResults.Count == 0)
+        {
+            return false;
+        }
+
+        first = RaycastResults[0];
+        return true;
+    }
+
+    /// <summary>节点自身或祖先上是否有 ScrollRect（决定 drag 回执标 scroll 还是 gesture）。</summary>
+    public static ScrollRect FindScrollRect(GameObject go)
+    {
+        if (go == null)
+        {
+            return null;
+        }
+
+        ScrollRect scroll = go.GetComponent<ScrollRect>();
+        if (scroll != null)
+        {
+            return scroll;
+        }
+
+        return go.GetComponentInParent<ScrollRect>();
+    }
+
     /// <summary>对象的层级路径（根/子/孙），用于回执里描述命中与遮挡者。</summary>
     public static string PathOf(Transform transform)
     {
