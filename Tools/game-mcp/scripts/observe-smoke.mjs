@@ -383,10 +383,11 @@ async function runRound1(conn) {
   result.missingWindow = errorCode(missingWindow) === 'NODE_NOT_FOUND';
   notes.push('missing window => ' + JSON.stringify(missingWindow).slice(0, 200));
 
-  // M4 起 events / wait 已实现；这里改用仍未实现的方法（query 自 M6 起）验证 UNSUPPORTED 语义。
-  const unimplemented = await conn.request('query', { id: 'core.session' });
+  // M6 起 query / manifest / describe / invoke 全部实现；仍未实现的只剩 screenshot（M9 起），
+  // 用它验证 UNSUPPORTED 语义。
+  const unimplemented = await conn.request('screenshot', {});
   result.unimplemented = errorCode(unimplemented) === 'UNSUPPORTED' && jsonRpcCode(unimplemented) === -32000;
-  notes.push('query => ' + JSON.stringify(unimplemented).slice(0, 200));
+  notes.push('screenshot => ' + JSON.stringify(unimplemented).slice(0, 200));
 
   return snap;
 }

@@ -459,7 +459,7 @@ public static class M4EventsHarness
         Check(Flag(result, "waitPaused"), "Editor 暂停时 wait 立即回 GAME_PAUSED（不空等）");
         Check(Flag(result, "waitInvalidArgs"), "wait 参数错回 INVALID_ARGS");
         Check(Flag(result, "eventsWhilePaused"), "暂停时只读 events 仍可用");
-        Check(Flag(result, "queryStillUnsupported"), "未实现的 query 仍回 UNSUPPORTED");
+        Check(Flag(result, "screenshotStillUnsupported"), "未实现的 screenshot 仍回 UNSUPPORTED");
 
         GameAgentJson errorNode = result["error"];
         string nodeError = errorNode == null ? null : errorNode.AsString(null);

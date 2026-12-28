@@ -75,7 +75,7 @@ const result = {
   waitPaused: false,
   waitInvalidArgs: false,
   eventsWhilePaused: false,
-  queryStillUnsupported: false,
+  screenshotStillUnsupported: false,
   error: '',
 };
 
@@ -706,9 +706,10 @@ async function run(conn) {
   notes.push('wait invalid => ' + JSON.stringify({ badUntil: errorCode(badUntil), badMs: errorCode(badMs), badNode: errorCode(badNode) }));
 
   // ---- 未实现方法仍回 UNSUPPORTED ----
-  const query = await conn.request('query', { id: 'core.session' });
-  result.queryStillUnsupported = errorCode(query) === 'UNSUPPORTED';
-  notes.push('query => ' + JSON.stringify(query).slice(0, 200));
+  // M6 起 query / manifest / describe / invoke 都已实现，仍未实现的只剩 screenshot（M9 起）。
+  const screenshot = await conn.request('screenshot', {});
+  result.screenshotStillUnsupported = errorCode(screenshot) === 'UNSUPPORTED';
+  notes.push('screenshot => ' + JSON.stringify(screenshot).slice(0, 200));
 
   // ---- Editor 暂停：wait 立即 GAME_PAUSED，只读 events 仍可用 ----
   await controlRequest(pauseRequestPath, pauseAckPath, '暂停');
