@@ -13,6 +13,7 @@ local ControlProvider = require "Util.GameAgent.Provider.ControlProvider"
 local NodeId = require "Util.GameAgent.Provider.NodeId"
 local Digest = require "Util.GameAgent.Provider.Digest"
 local Json = require "Util.GameAgent.Provider.Json"
+local Registry = require "Util.GameAgent.Registry"
 
 local GameAgentSnapshot = {}
 
@@ -28,6 +29,71 @@ GameAgentSnapshot.TREE_MAX_NODES = 400
 
 --- node 视图父子链层数。
 GameAgentSnapshot.NODE_CHAIN_DEPTH = 3
+
+--------------------------------------------------------------------------------
+-- Pack 提供的三段（flow / gameplay / hints）
+--------------------------------------------------------------------------------
+
+--- 取 flow。Pack 未注册状态机时 state / machine 为 nil——这是合法状态，不是错误。
+-- 每次取快照都重新问一遍：状态机可能在两帧之间变过，缓存会让 digest 对 flow 变化失敏。
+local function packFlow()
+    local provider = Registry.StateProvider
+    if provider == nil then
+        return { state = nil, machine = nil }
+    end
+
+    local ok, result = pcall(provider)
+    if not ok or type(result) ~= "table" then
+        -- 提供者抛错不能拖垮整份快照：flow 留空，错误由 core.flow 查询暴露。
+        return { state = nil, machine = nil }
+    end
+
+    return {
+        state = result.state,
+        machine = result.machine,
+        sinceSeq = result.sinceSeq,
+    }
+end
+
+--- 取 gameplay 摘要（契约 Snapshot.gameplay）。未注册返回 nil（字段缺失）。
+local function packGameplay()
+    local provider = Registry.SummaryProvider
+    if provider == nil then
+        return nil
+    end
+
+    local ok, result = pcall(provider)
+    if not ok or type(result) ~= "table" then
+        return nil
+    end
+    return result
+end
+
+--- 取 hints（契约 Snapshot.hints）。未注册返回空数组。
+local function packHints()
+    local provider = Registry.HintsProvider
+    if provider == nil then
+        return Json.Array({})
+    end
+
+    local ok, result = pcall(provider)
+    if not ok or type(result) ~= "table" then
+        return Json.Array({})
+    end
+
+    local out = {}
+    for i = 1, #result do
+        local h = result[i]
+        if type(h) == "table" and type(h.text) == "string" and h.text ~= "" then
+            out[#out + 1] = {
+                kind = h.kind or "notice",
+                text = h.text,
+                target = h.target,
+            }
+        end
+    end
+    return Json.Array(out)
+end
 
 --------------------------------------------------------------------------------
 -- 窗口描述
@@ -154,6 +220,12 @@ local function toContractControl(c)
 
     if c.label ~= nil then
         out.label = c.label
+    end
+    -- alias 由 Pack 的别名表反查（契约 Control.alias）。nodeId 会随预制体改版变化，
+    -- Agent 记 @名字 比记 nodeId 稳。
+    local alias = Registry.AliasOf(c.id)
+    if alias ~= nil then
+        out.alias = alias
     end
     if c.value ~= nil then
         out.value = c.value
@@ -310,14 +382,15 @@ function GameAgentSnapshot.Screen(opts)
         controls[i] = toContractControl(clipped[i])
     end
 
-    local flow = { state = nil, machine = nil }
+    local flow = packFlow()
 
     return {
         schema = "gap/1",
         flow = flow,
         windows = Json.Array(base.windows),
         controls = Json.Array(controls),
-        hints = Json.Array({}),
+        hints = packHints(),
+        gameplay = packGameplay(),
         flags = base.flags,
         truncated = truncated or Json.Null(),
         digest = computeDigest(flow, base.windows, base.allControls, base.flags),
@@ -373,14 +446,15 @@ function GameAgentSnapshot.Window(windowName, opts)
         controls[i] = toContractControl(clipped[i])
     end
 
-    local flow = { state = nil, machine = nil }
+    local flow = packFlow()
 
     return {
         schema = "gap/1",
         flow = flow,
         windows = Json.Array(base.windows),
         controls = Json.Array(controls),
-        hints = Json.Array({}),
+        hints = packHints(),
+        gameplay = packGameplay(),
         flags = base.flags,
         truncated = truncated or Json.Null(),
         digest = computeDigest(flow, base.windows, base.allControls, base.flags),
@@ -449,14 +523,14 @@ function GameAgentSnapshot.Node(nodeId, opts)
         end
     end
 
-    local flow = { state = nil, machine = nil }
+    local flow = packFlow()
 
     return {
         schema = "gap/1",
         flow = flow,
         windows = Json.Array(base.windows),
         controls = Json.Array({ control }),
-        hints = Json.Array({}),
+        hints = packHints(),
         flags = base.flags,
         truncated = Json.Null(),
         digest = computeDigest(flow, base.windows, base.allControls, base.flags),
@@ -570,7 +644,7 @@ end
 function GameAgentSnapshot.Diff(previous, opts)
     local base = collectBase(opts)
 
-    local flow = { state = nil, machine = nil }
+    local flow = packFlow()
     local current = {
         flow = flow,
         windows = Json.Array(base.windows),
@@ -585,7 +659,7 @@ function GameAgentSnapshot.Diff(previous, opts)
             flow = current.flow,
             windows = Json.Array(base.windows),
             controls = Json.Array({}),
-            hints = Json.Array({}),
+            hints = packHints(),
             flags = base.flags,
             truncated = Json.Null(),
             digest = current.digest,
@@ -680,7 +754,7 @@ function GameAgentSnapshot.Diff(previous, opts)
         flow = current.flow,
         windows = Json.Array(base.windows),
         controls = Json.Array({}),
-        hints = Json.Array({}),
+        hints = packHints(),
         flags = base.flags,
         truncated = Json.Null(),
         digest = current.digest,

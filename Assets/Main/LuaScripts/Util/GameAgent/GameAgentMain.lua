@@ -1,18 +1,24 @@
 --[[
  * [INPUT]: 依赖 Provider/Json、Provider/Snapshot、Provider/WindowProvider、Provider/ControlProvider、
- *          Provider/NodeId、Provider/Tree、Provider/KindMap、Provider/Digest、Provider/EventBuffer
+ *          Provider/NodeId、Provider/Tree、Provider/KindMap、Provider/Digest、Provider/EventBuffer、
+ *          Schema、Registry、Plan、CoreQueries
  * [OUTPUT]: 对外提供全局表 GameAgent（Hello / Observe / Resolve / Manifest / Describe / Query /
  *          DrainEvents / PushEvent / Plan / Evaluate / Policy），每个入口 xpcall 包裹，错误统一 Logger.LogError 并回 GAME_ERROR
- * [POS]: game-mcp M2 的 Lua provider 入口。桥通过 Env.Global.GetInPath<LuaFunction>("GameAgent.Observe") 调用
+ * [POS]: game-mcp 的 Lua provider 入口。桥通过 Env.Global.GetInPath<LuaFunction>("GameAgent.Observe") 调用
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
  * 约定（契约 luaProvider）：参数与返回值一律 JSON 字符串；nil 表示无结果。
- * M2 范围：Observe / Resolve / Hello 已实现；Manifest / Describe / Query / Plan / Evaluate / Policy
- * 返回 UNSUPPORTED 占位（M6 Pack 落地后补齐）。
- * M3 新增：NodeIdOfInstance（遮挡者回执）、DirectClick（无指针 handler 时的 direct 兜底）。
- * M4 新增：DrainEvents 真实实现（事件环 Lua 半边）、PushEvent（Pack / 测试写入事件）。
+ * M6 起 Manifest / Describe / Query / Plan / Evaluate 全部真实实现（不再是 UNSUPPORTED 占位）：
+ *   - 内建 core.* 查询由 CoreQueries 注册；
+ *   - Pack 能力由 Registry 承载，Pack 文件在首次需要时懒加载（ensurePack）；
+ *   - @alias 经 Registry 别名表解析，observe / act / wait 都能用。
+ *
+ * 加载顺序有讲究：core.* 必须先于 Pack 注册（Pack 不许占 core. 前缀，但重复 id 要能报出来），
+ * 且 Pack 加载失败不能拖垮只读路径——observe 在 Pack 坏掉时仍要能用。
+ *
  * TestOpenWindow / TestCloseWindow / TestSetStopClicking / TestSetInteractable / TestSetRectSize /
- * TestRaiseError / TestShowTips / TestEventStats / TestDebugToast / SelfCheck / Reset
+ * TestRaiseError / TestShowTips / TestEventStats / TestDebugToast / TestRegister / TestRegisterFixture /
+ * TestUnregister / TestSwapHints / SelfCheck / Reset
  * 仅供验收 harness 使用，不进协议、不进 manifest。
  * TestDebugToast 是诊断钩子：toast 轮询抓不到时，用它看窗口在不在 / 就绪否 / 路径解析到哪一步断的。
 --]]
@@ -26,6 +32,10 @@ local Tree = require "Util.GameAgent.Provider.Tree"
 local KindMap = require "Util.GameAgent.Provider.KindMap"
 local Digest = require "Util.GameAgent.Provider.Digest"
 local EventBuffer = require "Util.GameAgent.Provider.EventBuffer"
+local Schema = require "Util.GameAgent.Schema"
+local Registry = require "Util.GameAgent.Registry"
+local Plan = require "Util.GameAgent.Plan"
+local CoreQueries = require "Util.GameAgent.CoreQueries"
 
 local GameAgent = {}
 
@@ -33,6 +43,21 @@ GameAgent.GAP_VERSION = "1.0.0"
 
 --- 上一次 observe 的快照（供 diff 视图做基线）。
 local lastSnapshot = nil
+
+--- 内建 core.* 是否已注册。
+local coreRegistered = false
+
+--- Pack 加载状态：nil 未尝试 / true 成功 / false 失败。
+local packLoadState = nil
+local packLoadError = nil
+
+--- Pack 模块路径（契约未规定；Pack 是可选的，缺失不算错误）。
+local PACK_MODULE = "Util.GameAgent.Pack.LianLianPack"
+
+--- TestSwapHints 的还原现场（只在验收窗口期内非 nil）。
+local originalHintsProvider = nil
+local hintsSwapped = false
+
 
 --------------------------------------------------------------------------------
 -- 错误封装
@@ -109,19 +134,90 @@ end
 GameAgent.IsUiReady = isUiReady
 
 --------------------------------------------------------------------------------
+-- 启动：内建 core.* 与 Pack
+--------------------------------------------------------------------------------
+
+--- 注册内建 core.* 查询（幂等）。
+local function ensureCore()
+    if coreRegistered then
+        return
+    end
+    CoreQueries.Register()
+    coreRegistered = true
+end
+
+--- 懒加载 Pack。失败只记错、不抛——只读路径（observe / query）不能被坏 Pack 拖垮。
+-- @return boolean ok, string|nil error
+local function ensurePack()
+    if packLoadState ~= nil then
+        return packLoadState, packLoadError
+    end
+
+    ensureCore()
+
+    -- Pack 是可选的：模块不存在不算错误（换游戏时可能还没写 Pack）。
+    local okRequire, module = pcall(require, PACK_MODULE)
+    if not okRequire then
+        local message = tostring(module)
+        if string.find(message, "module '" .. PACK_MODULE .. "' not found", 1, true) ~= nil then
+            packLoadState = true
+            packLoadError = nil
+            return true, nil
+        end
+
+        packLoadState = false
+        packLoadError = message
+        if Logger ~= nil then
+            pcall(function() Logger.LogError("[GameAgent] Pack 加载失败: " .. message) end)
+        end
+        return false, message
+    end
+
+    -- Pack 模块可以只 return 一个注册函数，也可以直接在 require 时注册完。
+    if type(module) == "function" then
+        local okCall, err = pcall(module, Registry)
+        if not okCall then
+            packLoadState = false
+            packLoadError = tostring(err)
+            if Logger ~= nil then
+                pcall(function() Logger.LogError("[GameAgent] Pack 注册失败: " .. tostring(err)) end)
+            end
+            return false, packLoadError
+        end
+    end
+
+    packLoadState = true
+    packLoadError = nil
+    return true, nil
+end
+
+GameAgent.EnsurePack = ensurePack
+
+--------------------------------------------------------------------------------
 -- Hello
 --------------------------------------------------------------------------------
 
 --- game 元信息、capabilities、Pack 概览。
 function GameAgent.Hello()
     return guard("Hello", function()
+        ensureCore()
+        local packOk, packErr = ensurePack()
+
         local capabilities = Json.Array({
             "observe", "query", "events", "act", "invoke", "wait", "manifest", "describe", "screenshot",
         })
 
         local pack = Json.Object({
-            registered = false,
-            note = "M2 阶段 Pack 未接入（M6 落地）；flow / gameplay / hints 均为空",
+            registered = packOk == true,
+            module = PACK_MODULE,
+            queries = #Registry.Ids("queries"),
+            actions = #Registry.Ids("actions"),
+            aliases = #Registry.Ids("aliases"),
+            playbooks = #Registry.Ids("playbooks"),
+            states = #Registry.Ids("states"),
+            events = #Registry.Ids("events"),
+            errors = Json.Array(Registry.Errors),
+            loadError = packErr or Json.Null(),
         })
 
         return okJson(Json.Object({
@@ -165,6 +261,20 @@ function GameAgent.Observe(view, argsJson)
         local v = view
         if v == nil or v == "" then
             v = "screen"
+        end
+
+        ensureCore()
+        ensurePack()
+
+        -- @alias 在这里统一换成 nodeId：observe / act / wait 的 node 视图都走本入口，
+        -- 在这一处解析，下游（Snapshot / 桥侧前置管线）就都只认 nodeId。
+        if type(args.node) == "string" and string.sub(args.node, 1, 1) == "@" then
+            local resolved = Registry.ResolveAlias(args.node)
+            if resolved == nil then
+                return errorJson("NODE_NOT_FOUND", "别名未注册: " .. tostring(args.node),
+                    "用 game_manifest(section=aliases) 看已注册别名，或用 observe 拿 nodeId")
+            end
+            args.node = resolved
         end
 
         if v == "diff" then
@@ -218,10 +328,20 @@ function GameAgent.Resolve(nodeIdOrAlias)
             return errorJson("BRIDGE_UNREACHABLE", "UI 环境未就绪", "提示用户进入 Play 模式")
         end
 
-        -- M2 无 alias 表（M6 Pack 落地），@alias 一律 NODE_NOT_FOUND
+        ensureCore()
+        ensurePack()
+
+        -- @alias：经 Registry 别名表换成 nodeId。后续流程只认 nodeId，
+        -- 这样别名改动不需要桥侧知道（技术实现 §4.1「由 Pack 的 alias 屏蔽」）。
+        local aliasUsed = nil
         if string.sub(nodeIdOrAlias, 1, 1) == "@" then
-            return errorJson("NODE_NOT_FOUND", "别名未注册: " .. nodeIdOrAlias,
-                "M2 阶段无 alias 表；用 observe 拿 nodeId")
+            local resolved = Registry.ResolveAlias(nodeIdOrAlias)
+            if resolved == nil then
+                return errorJson("NODE_NOT_FOUND", "别名未注册: " .. nodeIdOrAlias,
+                    "用 game_manifest(section=aliases) 看已注册别名，或用 observe 拿 nodeId")
+            end
+            aliasUsed = nodeIdOrAlias
+            nodeIdOrAlias = resolved
         end
 
         local windowName, path, cellKey, parseErr = NodeId.Parse(nodeIdOrAlias)
@@ -384,32 +504,258 @@ function GameAgent.Resolve(nodeIdOrAlias)
 end
 
 --------------------------------------------------------------------------------
--- 占位入口（M6 落地）
+-- Manifest / Describe（T6.6）
 --------------------------------------------------------------------------------
 
-local function unsupported(name, milestone)
-    return errorJson("UNSUPPORTED", name .. " 尚未实现",
-        "当前里程碑（M4 事件与等待）不提供该能力；" .. milestone)
+--- 声明的 id。别名表用 alias 字段存名字（RegisterAlias(alias, nodeId, title)），
+-- 直接读 decl.id 会让 manifest 的 aliases 段整段没有 id——Agent 拿到一串没有名字的条目。
+local function entryId(decl)
+    return decl.id or decl.alias
+end
+
+--- 把一条声明转成 manifest 条目（默认只回 id + 一句话）。
+local function manifestEntry(kind, decl)
+    return {
+        id = entryId(decl),
+        kind = kind,
+        title = decl.title,
+        summary = decl.summary or Json.Null(),
+    }
+end
+
+--- 把一条声明转成 describe 详情（含 params schema、risk、availableIn、examples）。
+local function describeEntry(kind, decl)
+    local out = {
+        id = entryId(decl),
+        kind = kind,
+        title = decl.title,
+        summary = decl.summary or Json.Null(),
+    }
+
+    if decl.params ~= nil then
+        out.params = Json.Array(Schema.Describe(decl.params))
+    else
+        out.params = Json.Array({})
+    end
+
+    if decl.result ~= nil then
+        out.result = decl.result
+    end
+    if decl.cost ~= nil then
+        out.cost = decl.cost
+    end
+    if decl.risk ~= nil then
+        out.risk = decl.risk
+    end
+    if decl.availableIn ~= nil then
+        out.availableIn = decl.availableIn
+    end
+    if decl.bypassUi ~= nil then
+        out.bypassUi = decl.bypassUi
+    end
+    if decl.examples ~= nil then
+        out.examples = Json.Array(decl.examples)
+    end
+    if decl.steps ~= nil then
+        out.steps = Json.Array(decl.steps)
+    end
+    if decl.nodeId ~= nil then
+        out.nodeId = decl.nodeId
+    end
+    if decl.data ~= nil then
+        out.data = decl.data
+    end
+
+    -- action 的执行形态（macro / handler）。out.kind 是 describe 的种类名（"action"），
+    -- 不补这一段，Agent 分不清 steps 是「待执行的声明」还是「已经在 Lua 里跑完了」。
+    if kind == "action" and type(decl.kind) == "string" then
+        out.execKind = decl.kind
+    end
+
+    return out
 end
 
 --- 能力目录。
-function GameAgent.Manifest(section)
+-- @param section string  all | queries | actions | playbooks | states | events | aliases
+-- @param detail boolean|nil  true 才带 schema
+function GameAgent.Manifest(section, detail)
     return guard("Manifest", function()
-        return unsupported("Manifest", "M6 Pack 落地后提供")
+        ensureCore()
+        ensurePack()
+
+        local sec = section
+        if sec == nil or sec == "" then
+            sec = "all"
+        end
+
+        local known = {
+            all = true, queries = true, actions = true, playbooks = true,
+            states = true, events = true, aliases = true,
+        }
+        if not known[sec] then
+            return errorJson("INVALID_ARGS", "未知 section: " .. tostring(sec),
+                "section 取 all | queries | actions | playbooks | states | events | aliases")
+        end
+
+        local wantDetail = detail == true
+        local function collect(sectionName, kind, tbl)
+            if sec ~= "all" and sec ~= sectionName then
+                return {}
+            end
+            local ids = {}
+            for id in pairs(tbl) do
+                ids[#ids + 1] = id
+            end
+            table.sort(ids)
+
+            local out = {}
+            for i = 1, #ids do
+                local decl = tbl[ids[i]]
+                out[i] = wantDetail and describeEntry(kind, decl) or manifestEntry(kind, decl)
+            end
+            return out
+        end
+
+        return okJson(Json.Object({
+            section = sec,
+            detail = wantDetail,
+            queries = Json.Array(collect("queries", "query", Registry.Queries)),
+            actions = Json.Array(collect("actions", "action", Registry.Actions)),
+            playbooks = Json.Array(collect("playbooks", "playbook", Registry.Playbooks)),
+            states = Json.Array(collect("states", "state", Registry.States)),
+            events = Json.Array(collect("events", "event", Registry.EventTypes)),
+            aliases = Json.Array(collect("aliases", "alias", Registry.Aliases)),
+            -- gm 未开启时，gm.* 不进 manifest（也不可调）：T8.1 的「不可见也不可调」。
+            allowGm = Registry.AllowGm,
+            errors = Json.Array(Registry.Errors),
+        }))
     end)
 end
 
 --- 单项详情。
+-- @param kind string  query | action | alias | playbook | state | event
+-- @param id string
 function GameAgent.Describe(kind, id)
     return guard("Describe", function()
-        return unsupported("Describe", "M6 Pack 落地后提供")
+        ensureCore()
+        ensurePack()
+
+        if type(kind) ~= "string" or kind == "" then
+            return errorJson("INVALID_ARGS", "缺少 kind",
+                "kind 取 query | action | alias | playbook | state | event")
+        end
+        if type(id) ~= "string" or id == "" then
+            return errorJson("INVALID_ARGS", "缺少 id", "用 game_manifest 枚举可用 id")
+        end
+
+        local decl = Registry.Get(kind, id)
+        if decl == nil then
+            local sectionOf = {
+                query = "queries",
+                action = "actions",
+                alias = "aliases",
+                playbook = "playbooks",
+                state = "states",
+                event = "events",
+            }
+            return errorJson("NODE_NOT_FOUND", "未注册: " .. kind .. " " .. id,
+                "用 game_manifest(section=" .. tostring(sectionOf[kind] or "all") .. ") 枚举")
+        end
+
+        -- gm 未开启时不可见也不可调（与 manifest 一致）。
+        if string.sub(id, 1, 3) == "gm." and not Registry.AllowGm then
+            return errorJson("POLICY_DENIED", "gm 能力未开启: " .. id,
+                "gm 只能由用户在菜单 Tools/Game Agent 里打开；报告用户，不绕过")
+        end
+
+        return okJson(Json.Object(describeEntry(kind, decl)))
     end)
 end
 
+--------------------------------------------------------------------------------
+-- Query（T6.3）
+--------------------------------------------------------------------------------
+
+--- 执行一次查询（内部用：Query 入口与 Plan 的 query.check 共用同一套校验与执行）。
+-- @return table|nil data, string|nil code, string|nil message
+-- 错误用 code 返回而不是靠消息前缀反推：中文前缀按字节切会切错
+-- （"参数不符" 是 12 字节，string.sub(err,1,9) 只拿到 "参数不"，永远匹配不上）。
+local function runQuery(id, args)
+    if type(id) ~= "string" or id == "" then
+        return nil, "INVALID_ARGS", "缺少 id"
+    end
+
+    local decl = Registry.Queries[id]
+    if decl == nil then
+        -- 未注册 id 必须回明确错误，不能回空数据：空数据会让 Agent 以为「查到了，就是没有」。
+        return nil, "NODE_NOT_FOUND", "查询未注册: " .. id
+    end
+
+    local normalized, fault = Schema.Validate(decl.params, args)
+    if fault ~= nil then
+        return nil, "INVALID_ARGS", "参数不符: " .. tostring(fault.message) ..
+            (fault.hint ~= nil and ("（" .. tostring(fault.hint) .. "）") or "")
+    end
+
+    local ok, result = pcall(decl.fn, normalized or {})
+    if not ok then
+        return nil, "GAME_ERROR", "查询执行失败: " .. tostring(result)
+    end
+
+    return result, nil, nil
+end
+
 --- 只读查询。
+-- @param id string
+-- @param argsJson string|nil
 function GameAgent.Query(id, argsJson)
     return guard("Query", function()
-        return unsupported("Query", "M6 Pack 落地后提供")
+        ensureCore()
+        ensurePack()
+
+        if type(id) ~= "string" or id == "" then
+            return errorJson("INVALID_ARGS", "缺少 id", "id 形如 core.session / <pack>.<name>")
+        end
+
+        -- gm 未开启时不可调。
+        if string.sub(id, 1, 3) == "gm." and not Registry.AllowGm then
+            return errorJson("POLICY_DENIED", "gm 能力未开启: " .. id,
+                "gm 只能由用户在菜单 Tools/Game Agent 里打开；报告用户，不绕过")
+        end
+
+        local args = nil
+        if type(argsJson) == "string" and argsJson ~= "" then
+            local decoded, err = Json.Decode(argsJson)
+            if decoded == nil then
+                return errorJson("INVALID_ARGS", "argsJson 解析失败: " .. tostring(err), nil)
+            end
+            args = decoded
+        end
+
+        -- 契约 query.params 分三层：id / params（查询自己的参数）/ cursor + limit（桥侧分页）。
+        -- 只有 params 参与 schema 校验：把 cursor / limit 一起塞进校验输入，
+        -- core.logs 这种自己声明了 limit 的查询就会把桥侧分页参数当成自己的参数，
+        -- 传 limit=10 想分页，结果被当成「只要 10 条日志」。
+        local queryArgs = nil
+        if type(args) == "table" and args.params ~= nil and not Json.IsNull(args.params) then
+            if type(args.params) ~= "table" then
+                return errorJson("INVALID_ARGS", "params 必须是对象",
+                    "查询自己的参数放 params；分页用顶层的 cursor / limit")
+            end
+            queryArgs = args.params
+        end
+
+        local data, errCode, errMessage = runQuery(id, queryArgs)
+        if data == nil then
+            return errorJson(errCode or "GAME_ERROR", tostring(errMessage),
+                "用 game_manifest(section=queries) 看已注册查询；用 game_describe 看参数")
+        end
+
+        -- atSeq 由桥侧补（Lua 不知道桥的全局 seq），这里只出 data。
+        return okJson(Json.Object({
+            data = data,
+            truncated = Json.Null(),
+        }))
     end)
 end
 
@@ -447,29 +793,124 @@ function GameAgent.PushEvent(eventType, dataJson)
     end)
 end
 
---- 自定义动作计划。
+--------------------------------------------------------------------------------
+-- Plan / Evaluate（T6.4）
+--------------------------------------------------------------------------------
+
+--- 自定义动作计划。Lua 出计划，桥逐步执行（技术实现 §5.5）。
+-- @param id string  action id
+-- @param argsJson string|nil  动作参数
+-- @param dryRun boolean|nil
 function GameAgent.Plan(id, argsJson, dryRun)
     return guard("Plan", function()
-        return unsupported("Plan", "M6 Pack 落地后提供")
+        ensureCore()
+        ensurePack()
+
+        if type(id) ~= "string" or id == "" then
+            return errorJson("INVALID_ARGS", "缺少 id", "id 形如 <命名空间>.<名字>")
+        end
+
+        -- gm 未开启时不可调（与 manifest / describe / query 一致）。
+        if string.sub(id, 1, 3) == "gm." and not Registry.AllowGm then
+            return errorJson("POLICY_DENIED", "gm 能力未开启: " .. id,
+                "gm 只能由用户在菜单 Tools/Game Agent 里打开；报告用户，不绕过")
+        end
+
+        local action = Registry.Actions[id]
+        if action == nil then
+            return errorJson("NODE_NOT_FOUND", "动作未注册: " .. id,
+                "用 game_manifest(section=actions) 看已注册的动作")
+        end
+
+        local args = nil
+        if type(argsJson) == "string" and argsJson ~= "" then
+            local decoded, err = Json.Decode(argsJson)
+            if decoded == nil then
+                return errorJson("INVALID_ARGS", "argsJson 解析失败: " .. tostring(err), nil)
+            end
+            args = decoded
+        end
+
+        -- 参数按 action 声明的 schema 校验：缺参 / 类型错 / 越界都在这里回 INVALID_ARGS，
+        -- 不留到桥执行某一步时才炸（那时错误信息已经混在「第 N 步失败」里，很难定位）。
+        local normalized, fault = Schema.Validate(action.params, args)
+        if fault ~= nil then
+            return errorJson("INVALID_ARGS", tostring(fault.message),
+                fault.hint or "用 game_describe(kind=action, id=" .. id .. ") 看参数")
+        end
+
+        local plan, code, message, hint = Plan.Build(id, normalized, dryRun == true)
+        if plan == nil then
+            return errorJson(code or "GAME_ERROR", message or "生成计划失败", hint)
+        end
+
+        return okJson(Json.Object(plan))
     end)
 end
 
---- macro 非注入步骤判定。
+--- macro 非注入步骤判定 / 执行（flow.expect / query.check / emit）。
+-- @param stepJson string  已代入参数的步骤
+-- @param stateJson string|nil  桥侧给的状态摘要
 function GameAgent.Evaluate(stepJson, stateJson)
     return guard("Evaluate", function()
-        return unsupported("Evaluate", "M6 Pack 落地后提供")
+        ensureCore()
+        ensurePack()
+
+        if type(stepJson) ~= "string" or stepJson == "" then
+            return errorJson("INVALID_ARGS", "stepJson 不能为空", nil)
+        end
+
+        local step, err = Json.Decode(stepJson)
+        if step == nil then
+            return errorJson("INVALID_ARGS", "stepJson 解析失败: " .. tostring(err), nil)
+        end
+
+        local state = nil
+        if type(stateJson) == "string" and stateJson ~= "" then
+            local decoded, stateErr = Json.Decode(stateJson)
+            if decoded == nil then
+                return errorJson("INVALID_ARGS", "stateJson 解析失败: " .. tostring(stateErr), nil)
+            end
+            state = decoded
+        end
+
+        local outcome = Plan.Evaluate(step, state, runQuery, function(eventType, data)
+            return EventBuffer.Push(eventType, data)
+        end)
+
+        return okJson(Json.Object({
+            ok = outcome.ok == true,
+            code = outcome.code or Json.Null(),
+            message = outcome.message or Json.Null(),
+            hint = outcome.hint or Json.Null(),
+            data = outcome.data or Json.Null(),
+        }))
     end)
+end
+
+--------------------------------------------------------------------------------
+-- Policy / gm 闸
+--------------------------------------------------------------------------------
+
+--- 桥侧告知 allowGm 状态（菜单 Tools/Game Agent 的开关）。只影响 gm.* 的注册与可见性。
+function GameAgent.SetAllowGm(allow)
+    Registry.AllowGm = allow == true
+    return okJson(Json.Object({ allowGm = Registry.AllowGm }))
 end
 
 --- Pack 声明的策略段。
 function GameAgent.Policy()
     return guard("Policy", function()
+        ensureCore()
+        ensurePack()
+
+        local policy = Registry.Policy
         return okJson(Json.Object({
-            denyActions = Json.Array({}),
-            denyRisk = Json.Array({}),
-            denyNodes = Json.Array({}),
-            allowGm = false,
-            requireConfirmRisk = Json.Array({}),
+            denyActions = Json.Array(policy.denyActions or {}),
+            denyRisk = Json.Array(policy.denyRisk or {}),
+            denyNodes = Json.Array(policy.denyNodes or {}),
+            allowGm = Registry.AllowGm,
+            requireConfirmRisk = Json.Array(policy.requireConfirmRisk or {}),
             maxStepsPerMinute = 120,
         }))
     end)
@@ -732,9 +1173,12 @@ end
 -- 诊断
 --------------------------------------------------------------------------------
 
---- provider 自检：映射表完备性、补扫命中、缓存状态。
+--- provider 自检：映射表完备性、补扫命中、缓存状态、注册表状态。
 function GameAgent.SelfCheck()
     return guard("SelfCheck", function()
+        ensureCore()
+        local packOk, packErr = ensurePack()
+
         local windowEntries = WindowProvider.Collect()
         local collected = ControlProvider.CollectAll(windowEntries, { includeLabels = true })
 
@@ -749,7 +1193,177 @@ function GameAgent.SelfCheck()
             unknownClasses = Json.Array(collected.unknownClasses),
             kindMapClasses = Json.Array(KindMap.AllClassNames),
             nodeIdCacheSize = NodeId.CacheSize(),
+            pack = Json.Object({
+                loaded = packOk == true,
+                loadError = packErr or Json.Null(),
+                queries = #Registry.Ids("queries"),
+                actions = #Registry.Ids("actions"),
+                aliases = #Registry.Ids("aliases"),
+                playbooks = #Registry.Ids("playbooks"),
+                states = #Registry.Ids("states"),
+                events = #Registry.Ids("events"),
+                registryErrors = Json.Array(Registry.Errors),
+                allowGm = Registry.AllowGm,
+            }),
         }))
+    end)
+end
+
+--- 仅供验收 harness 使用：试注册一条 query / action / alias，回注册期是否报错。
+-- 非法注册必须「在注册时就报错」，不能等到调用才失败（T6.1 验收点）。
+-- 注册失败会往 Registry.Errors 追加一条，这里跑完还原，避免污染 manifest 的 errors 段。
+-- @param kind string  query | action | alias
+-- @param declJson string  声明（alias 传 { alias, nodeId, title }）
+function GameAgent.TestRegister(kind, declJson)
+    return guard("TestRegister", function()
+        ensureCore()
+        ensurePack()
+
+        if type(declJson) ~= "string" or declJson == "" then
+            return errorJson("INVALID_ARGS", "declJson 不能为空", nil)
+        end
+
+        local decl, err = Json.Decode(declJson)
+        if decl == nil then
+            return errorJson("INVALID_ARGS", "declJson 解析失败: " .. tostring(err), nil)
+        end
+
+        local before = #Registry.Errors
+        local ok, regErr = pcall(function()
+            if kind == "query" then
+                Registry.RegisterQuery(decl)
+            elseif kind == "action" then
+                Registry.RegisterAction(decl)
+            elseif kind == "alias" then
+                Registry.RegisterAlias(decl.alias, decl.nodeId, decl.title)
+            else
+                error("未知 kind: " .. tostring(kind))
+            end
+        end)
+
+        -- 还原错误列表：验收不该在 manifest 里留下痕迹。
+        for i = #Registry.Errors, before + 1, -1 do
+            Registry.Errors[i] = nil
+        end
+
+        return okJson(Json.Object({
+            accepted = ok,
+            error = ok and Json.Null() or tostring(regErr),
+        }))
+    end)
+end
+
+--- 仅供验收 harness 使用：注册一条验收专用能力（跑完用 TestUnregister 清掉）。
+-- 这些能力只存在于验收窗口期，不进 Pack、不进文档，也不该被 manifest 当成正式能力。
+-- @param kind string  arrayQuery | placeholderAction | failMacro
+-- @param id string
+function GameAgent.TestRegisterFixture(kind, id)
+    return guard("TestRegisterFixture", function()
+        ensureCore()
+        ensurePack()
+
+        if type(id) ~= "string" or id == "" then
+            return errorJson("INVALID_ARGS", "id 不能为空", nil)
+        end
+
+        if kind == "arrayQuery" then
+            -- 返回纯数组：桥侧只对「data 是数组」的查询做 cursor / limit 分页，
+            -- 内建的 core.* 全都回对象，不给夹具就永远验不到分页那一段。
+            Registry.RegisterQuery({
+                id = id,
+                title = "验收用：定长数组",
+                summary = "返回 500 个整数，用于验证桥侧数组分页与 truncated",
+                fn = function()
+                    local out = {}
+                    for i = 1, 500 do
+                        out[i] = i
+                    end
+                    return Json.Array(out)
+                end,
+            })
+        elseif kind == "placeholderAction" then
+            -- steps 引用了 params 里没有的占位：必须在 Plan 阶段就回 INVALID_ARGS，
+            -- 而不是把 "{{missingNode}}" 当成 nodeId 丢给桥（那会变成一个莫名其妙的 NODE_NOT_FOUND）。
+            Registry.RegisterAction({
+                id = id,
+                title = "验收用：占位缺参数",
+                summary = "steps 引用未声明的占位，用于验证 Plan 阶段报错",
+                risk = "safe",
+                steps = {
+                    { kind = "ui.click", node = "{{missingNode}}" },
+                },
+            })
+        elseif kind == "failMacro" then
+            -- 第 0 步点一个未注册别名必然失败；第 1 步的 emit 绝不能被执行（失败即停）。
+            Registry.RegisterAction({
+                id = id,
+                title = "验收用：首步必失败",
+                summary = "第 0 步必然失败，用于验证失败即停与 steps[] 回执",
+                risk = "state_changing",
+                steps = {
+                    { kind = "ui.click", node = "@nav.__not_registered__" },
+                    { kind = "emit", type = "gameplay.demo", data = { tag = "should-not-run" } },
+                },
+            })
+        else
+            return errorJson("INVALID_ARGS", "未知 fixture: " .. tostring(kind),
+                "kind 取 arrayQuery | placeholderAction | failMacro")
+        end
+
+        return okJson(Json.Object({ registered = id, kind = kind }))
+    end)
+end
+
+--- 仅供验收 harness 使用：注销一条能力（把 TestRegisterFixture 注册的夹具清掉）。
+function GameAgent.TestUnregister(kind, id)
+    return guard("TestUnregister", function()
+        if type(id) ~= "string" or id == "" then
+            return errorJson("INVALID_ARGS", "id 不能为空", nil)
+        end
+
+        local removed = false
+        if kind == "query" then
+            removed = Registry.Queries[id] ~= nil
+            Registry.Queries[id] = nil
+        elseif kind == "action" then
+            removed = Registry.Actions[id] ~= nil
+            Registry.Actions[id] = nil
+        else
+            return errorJson("INVALID_ARGS", "未知 kind: " .. tostring(kind), "kind 取 query | action")
+        end
+
+        return okJson(Json.Object({ removed = removed, id = id }))
+    end)
+end
+
+--- 仅供验收 harness 使用：临时把 hints 提供者换成探针（marker 为空则还原）。
+-- Pack 的 hints 提供者在本工程恒返回空数组（引导是存根），
+-- 「空数组」和「没接上提供者」在快照里长得一模一样——不换探针就没法证明
+-- 快照的 hints 段真的走的是 Pack 的提供者。
+function GameAgent.TestSwapHints(marker)
+    return guard("TestSwapHints", function()
+        ensureCore()
+        ensurePack()
+
+        if marker == nil or marker == "" then
+            if hintsSwapped then
+                Registry.HintsProvider = originalHintsProvider
+                originalHintsProvider = nil
+                hintsSwapped = false
+            end
+            return okJson(Json.Object({ swapped = false }))
+        end
+
+        if not hintsSwapped then
+            originalHintsProvider = Registry.HintsProvider
+            hintsSwapped = true
+        end
+
+        Registry.HintsProvider = function()
+            return { { kind = "blocking", text = marker, target = "probe" } }
+        end
+
+        return okJson(Json.Object({ swapped = true, marker = marker }))
     end)
 end
 
@@ -868,7 +1482,14 @@ end
 function GameAgent.Reset()
     NodeId.ClearCache()
     EventBuffer.Reset()
+    Registry.Reset()
     lastSnapshot = nil
+    -- 注册表清了，core.* 与 Pack 都要重新注册；下次入口调用时由 ensure* 重新拉起。
+    coreRegistered = false
+    packLoadState = nil
+    packLoadError = nil
+    originalHintsProvider = nil
+    hintsSwapped = false
     return okJson(Json.Object({ reset = true }))
 end
 

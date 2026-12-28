@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentLog
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentQuery、GameAgentInvoke、GameAgentLog
  * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
  * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -330,6 +330,8 @@ public static class GameAgentPump
             GameAgentAct.Reset();
             GameAgentEvents.Reset();
             GameAgentWait.Reset();
+            GameAgentInvoke.Reset();
+            GameAgentQuery.Reset();
             GameAgentSession.Cleanup();
             return;
         }
@@ -373,6 +375,8 @@ public static class GameAgentPump
         GameAgentAct.Reset();
         GameAgentEvents.Reset();
         GameAgentWait.Reset();
+        GameAgentInvoke.Reset();
+        GameAgentQuery.Reset();
         GameAgentSession.Cleanup();
 
         Idempotency.Clear();
@@ -492,6 +496,17 @@ public static class GameAgentPump
             GameAgentLog.Error("wait 推进异常: " + e.Message);
         }
 
+        // invoke 放在 act / wait 之后：它的每一步都要用 act / wait 的原语，
+        // 回调只记录结果，下一步由这里启动（避免在 act 的 Tick 里重入 Pending 列表）。
+        try
+        {
+            GameAgentInvoke.Tick();
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("invoke 推进异常: " + e.Message);
+        }
+
         if (Queue.IsEmpty)
         {
             return;
@@ -555,9 +570,9 @@ public static class GameAgentPump
     private static void ProcessCore(GameAgentConnection connection, GameAgentRequest request)
     {
         // 1) deadline：过期直接回 TIMEOUT，不执行。
-        //    wait 例外：它自己的 timeoutMs 才是收敛上限，队列 deadline 只管「排队多久还没轮到」，
+        //    wait / invoke 例外：它们自己的 timeoutMs 才是收敛上限，队列 deadline 只管「排队多久还没轮到」，
         //    用 5s 的默认 deadline 去砍一个 timeoutMs=60000 的等待会直接误杀。
-        if (request != null && request.EnqueuedTicks != 0 && request.Method != "wait")
+        if (request != null && request.EnqueuedTicks != 0 && request.Method != "wait" && request.Method != "invoke")
         {
             double waitedMs = ElapsedMs(request.EnqueuedTicks, System.Diagnostics.Stopwatch.GetTimestamp());
             if (waitedMs > request.DeadlineMs)
@@ -597,7 +612,7 @@ public static class GameAgentPump
         // act 的回执延后到下一帧泵、wait 的响应延后到条件收敛或超时：
         // 延迟响应也要进幂等缓存，否则同 requestId 重试会重复注入 / 重复等待。
         Action<string> deferredSend = null;
-        if (request != null && (request.Method == "act" || request.Method == "wait"))
+        if (request != null && (request.Method == "act" || request.Method == "wait" || request.Method == "invoke"))
         {
             string key = idempotencyKey;
             GameAgentConnection target = connection;

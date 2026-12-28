@@ -361,11 +361,11 @@ public static class GameAgentAct
             return true;
         }
 
+        // @alias 不在这里拦：Lua 的 Observe 入口已经把它换成 nodeId（别名表在 Registry）。
+        // 这里只记下原始别名，回执里原样回给 Agent。
         if (node.StartsWith("@", StringComparison.Ordinal))
         {
-            fault = GameAgentFault.Create("NODE_NOT_FOUND", "别名未注册: " + node,
-                "M6 Pack 落地后支持 @alias；先用 game_observe 拿 nodeId");
-            return false;
+            prepared.Alias = node;
         }
 
         // ---- 1) 解析 + 存在性 ----
@@ -383,6 +383,14 @@ public static class GameAgentAct
             fault = GameAgentFault.Create("NODE_NOT_FOUND", "当前界面不存在此控件: " + node,
                 "重新 game_observe，用 filter 找");
             return false;
+        }
+
+        // 别名解析后，回执与后续 direct 兜底都必须用真实 nodeId：
+        // DirectClick 是按 nodeId 定位节点的，喂它一个 @alias 会直接 NODE_NOT_FOUND。
+        string resolvedNodeId = ReadString(control, "id");
+        if (!string.IsNullOrEmpty(resolvedNodeId))
+        {
+            node = resolvedNodeId;
         }
 
         GameAgentJson instanceIdValue = control["_instanceId"];

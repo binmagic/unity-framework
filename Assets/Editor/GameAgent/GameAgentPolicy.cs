@@ -82,16 +82,21 @@ public static class GameAgentPolicy
     /// <summary>
     /// 校验一次动作是否被策略放行。被拒时 fault 为 POLICY_DENIED，hint 说明命中了哪条规则。
     /// </summary>
+    /// <param name="declaredRisk">
+    /// Pack 声明的风险等级（invoke 用）。给定时以它为准，不再按 id 前缀推断——
+    /// Pack 明确写了 safe 就该按 safe 判，否则声明 risk 就没有意义了。
+    /// </param>
     public static bool Check(
         string actionId,
         string nodeId,
         IGameAgentContext context,
-        out GameAgentFault fault)
+        out GameAgentFault fault,
+        string declaredRisk = null)
     {
         fault = null;
 
         PolicyData policy = Load();
-        string risk = RiskOf(actionId);
+        string risk = string.IsNullOrEmpty(declaredRisk) ? RiskOf(actionId) : declaredRisk;
 
         // 1) gm.* 只能由菜单 / EditorPrefs 打开，网络侧永远无法自行放行。
         if (actionId != null && actionId.StartsWith("gm.", StringComparison.Ordinal))

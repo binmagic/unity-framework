@@ -427,6 +427,54 @@ function GameAgentEventBuffer.Stats()
     }
 end
 
+--- 只读快照：取环内最近的条目（core.errors / core.logs 用）。
+-- 不推进任何游标、不触发轮询——查询必须是纯读，不能因为「看了一眼」就改变事件语义。
+-- @param filterType string|nil  只取该类型；nil 取全部
+-- @param limit number|nil  条数上限，默认 20
+-- @return table  { entries = Json.Array, total = number, capacity, evicted }
+function GameAgentEventBuffer.Snapshot(filterType, limit)
+    local max = limit
+    if type(max) ~= "number" or max <= 0 then
+        max = 20
+    end
+    max = math.floor(max)
+
+    -- 从最新往回扫，命中够数就停；环满时最旧的条目可能已被覆盖，这没关系——
+    -- 快照要的是「最近发生了什么」，不是完整历史（完整历史走 events 游标）。
+    local entries = {}
+    local matched = 0
+    for i = ringCount - 1, 0, -1 do
+        local idx = ((ringStart - 1 + i) % GameAgentEventBuffer.CAPACITY) + 1
+        local entry = ring[idx]
+        if entry ~= nil then
+            local hit = filterType == nil or entry.type == filterType
+            if hit then
+                matched = matched + 1
+                if #entries < max then
+                    entries[#entries + 1] = Json.Object({
+                        lseq = entry.lseq,
+                        type = entry.type,
+                        data = entry.data,
+                    })
+                end
+            end
+        end
+    end
+
+    -- 倒序扫出来的是「新→旧」，翻回「旧→新」：读日志的人预期是时间正序。
+    local ordered = {}
+    for i = #entries, 1, -1 do
+        ordered[#ordered + 1] = entries[i]
+    end
+
+    return {
+        entries = Json.Array(ordered),
+        total = matched,
+        capacity = GameAgentEventBuffer.CAPACITY,
+        evicted = evicted,
+    }
+end
+
 --- 清空缓冲与基线，并还原 Logger（退出播放态 / 域重载后桥侧调用）。
 function GameAgentEventBuffer.Reset()
     unhookLogger()
