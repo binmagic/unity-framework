@@ -8,8 +8,10 @@ local CommonMessageBarItem = BaseClass("CommonMessageBarItem", UIBaseContainer)
 local base = UIBaseContainer
 
 -- 本项目没有英雄系统（UI.UIHero2 不存在），英雄头像分支整体停用。
+-- 玩家头像分支同样停用：UIPlayerHead 这个 Lua 组件类在 Global.lua 里从未 require，
+-- 传给 AddComponent 是 nil，会让 OnCreate 中断、窗口永久卡在 Loading。
 -- 船舱等模块只用纯文本提示（UIUtil.ShowTips(msg)），走不到这些分支。
--- 日后接入英雄系统时，恢复这里的 require 并解开下方 heroHead 相关代码即可。
+-- 日后接入英雄/头像系统时，恢复这里的 require 并解开下方 heroHead / playerHead 相关代码即可。
 local msgTxt_path = "doTween/Text"
 local playerHead_path = "doTween/UIPlayerHead"
 local playerHeadIcon_path = "doTween/UIPlayerHead/HeadIcon"
@@ -32,9 +34,14 @@ local fadeOutTime = 0.4
 local function OnCreate(self)
     base.OnCreate(self)
     self.msgTxtN = self:AddComponent(UITextMeshProUGUIEx, msgTxt_path)
-    self.playerHeadN = self:AddComponent(UIBaseContainer, playerHead_path)
-    self.playerHeadIconN = self:AddComponent(UIPlayerHead, playerHeadIcon_path)
-    self.playerHeadFg = self:AddComponent(UIImage, playerHeadFg_path)
+    -- 玩家头像三兄弟整体停用（见文件头说明）：UIPlayerHead 这个 Lua 组件类在 Global.lua
+    -- 里从未 require，传进 AddComponent 是 nil；恢复英雄/头像系统时解开这三行即可。
+    -- self.playerHeadN = self:AddComponent(UIBaseContainer, playerHead_path)
+    -- self.playerHeadIconN = self:AddComponent(UIPlayerHead, playerHeadIcon_path)
+    -- self.playerHeadFg = self:AddComponent(UIImage, playerHeadFg_path)
+    self.playerHeadN = nil
+    self.playerHeadIconN = nil
+    self.playerHeadFg = nil
     self.canvasGroupN = self:AddComponent(UICanvasGroup, canvasGroup_path)
     -- self.heroHead = self:AddComponent(UIHeroCellSmall,heroHead_path)  -- 无英雄系统，见文件头说明
     self.heroHead = nil
@@ -58,9 +65,9 @@ end
 --隐藏动画时长不能超过上面的值，不然两个预制不够
 local function FadeIn(self, tipInfo, showEndTime)
     if not string.IsNullOrEmpty(tipInfo.sound) then
-        SUSoundUtil.PlayEffect(tipInfo.sound)
+        SoundUtil.PlayEffect(tipInfo.sound)
     else
-        SUSoundUtil.PlayEffect("commonMessageBar")
+        SoundUtil.PlayEffect("commonMessageBar")
     end
     
     self:ResetItem()
@@ -85,8 +92,8 @@ local function FadeIn(self, tipInfo, showEndTime)
         self.msgTxtN:SetLocalText(100378) 
     end
     
-    --有'自定义'头像才显示
-    if tipInfo and tipInfo.playerHead then
+    --有'自定义'头像才显示（头像组件已停用，恒为 nil，见文件头说明）
+    if tipInfo and tipInfo.playerHead and self.playerHeadN then
         self.hero_right_icon:SetActive(false)
         if self.heroHead then self.heroHead:SetActive(false) end
         self.playerHeadN:SetActive(true)
@@ -99,7 +106,7 @@ local function FadeIn(self, tipInfo, showEndTime)
         end
     elseif tipInfo and tipInfo.heroHead and tipInfo.heroHead.heroId and self.heroHead then
         -- 本项目无英雄系统，self.heroHead 恒为 nil，此分支不会进入（见文件头说明）
-        self.playerHeadN:SetActive(false)
+        if self.playerHeadN then self.playerHeadN:SetActive(false) end
         self.heroHead:SetActive(true)
         self.heroHead:InitWithConfigId(tipInfo.heroHead.heroId,tipInfo.heroHead.quality,tipInfo.heroHead.level,
                 tipInfo.heroHead.state,tipInfo.heroHead.skillInfos,tipInfo.heroHead.rankId,
@@ -118,7 +125,7 @@ local function FadeIn(self, tipInfo, showEndTime)
             self.hero_right_icon:SetActive(false)
         end
     else
-        self.playerHeadN:SetActive(false)
+        if self.playerHeadN then self.playerHeadN:SetActive(false) end
         if self.heroHead then self.heroHead:SetActive(false) end
         self.hero_right_icon:SetActive(false)
     end

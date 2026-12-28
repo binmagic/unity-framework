@@ -83,7 +83,7 @@ local function SetOnClick(self, action)
 				self.soundId = self.gameObject:GetComponent_UIExtraSound()
 			end
 			if self.soundId ~= nil and self.soundId > 0 then
-				SUSoundUtil.PlaySoundById(self.soundId)
+				SoundUtil.PlaySoundById(self.soundId)
 			end
 			
 			action(self.param)

@@ -601,7 +601,7 @@ function SoundUtil.FinalPlaySound(v)
 			loop = false
 		end
 	end
-	--Logger.Log("SUSoundUtils.FinalPlay" .. soundName)
+	--Logger.Log("SoundUtil.FinalPlay" .. soundName)
 	local playId = CS_Sound:PlayEffect(_ToID(soundName), loop, volume)
 	return playId
 end

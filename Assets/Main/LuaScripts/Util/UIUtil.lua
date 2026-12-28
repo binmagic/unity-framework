@@ -707,7 +707,7 @@ local function OnClickWorldTroop(marchUuid)
     local marchInfo = DataCenter.WorldMarchDataManager:GetMarch(marchUuid)
     if marchInfo~=nil then
         if marchInfo.ownerUid ~= LuaEntry.Player.uid and marchInfo:GetMarchType() ~= NewMarchType.TRAIN then
-            SUSoundUtil.PlayEffect(SoundAssets.Click_OtherPlayerApc) 
+            SoundUtil.PlayEffect(SoundAssets.Click_OtherPlayerApc) 
         end
         _existMarch = true
         if not string.IsNullOrEmpty(marchInfo.eventId) then
@@ -723,7 +723,7 @@ local function OnClickWorldTroop(marchUuid)
 --            --CS.WorldTileUI.ShowTroop(marchUuid, CS.SceneManager.World,false)
 --        elseif marchInfo:GetMarchType() == NewMarchType.TRAIN then
 --            ---- 货车
---            SUSoundUtil.PlayEffect(SoundAssets.Click_Truck) 
+--            SoundUtil.PlayEffect(SoundAssets.Click_Truck) 
 --            WorldMarchTileUIManager:GetInstance():RemoveTroop()
 --            needCloseWorldPointUI = false
 --            needCloseUI[UIWindowNames.UIWorldPoint] = nil
@@ -915,7 +915,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
     EventManager:GetInstance():Broadcast(EventId.OnClickWorld,curIndex)
     local info = DataCenter.WorldPointManager:GetPointInfo(curIndex)
     if info ~= nil then
-        SUSoundUtil.PlayWorldMusic(info.PointType,nil, nil, curIndex)
+        SoundUtil.PlayWorldMusic(info.PointType,nil, nil, curIndex)
         UIUtil.GuideLog(info)
         if info.PointType == WorldPointType.PlayerBuilding then
             local build = DataCenter.WorldPointManager:GetBuildDataByPointIndex(curIndex)
@@ -976,44 +976,44 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                                             if buildTemplate.build_type ~= BuildType.Second or buildTemplate.id == BuildingTypes.APS_BUILD_WORMHOLE_MAIN
                                                     or buildTemplate.id == BuildingTypes.APS_BUILD_WORMHOLE_SUB or buildTemplate.id == BuildingTypes.WORM_HOLE_CROSS or BuildingUtils.IsInEdenSubwayGroup(buildTemplate.id)== true then--加了虫洞特殊规则
                                                 if buildTemplate.id == BuildingTypes.FUN_BUILD_CONDOMINIUM then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_LIBRARY)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_LIBRARY)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_GROCERY_STORE then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Golloes_Build)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Golloes_Build)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_MAIN  then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Main_City)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Main_City)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_BARRACKS  then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_BARRACKS)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_BARRACKS)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_CAR_BARRACK  then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_CAR_BARRACK)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_CAR_BARRACK)
                                                 elseif buildTemplate.id == BuildingTypes.APS_BUILD_PUB  then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Hero_Build)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Hero_Build)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_INFANTRY_BARRACK  then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_INFANTRY_BARRACK)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_INFANTRY_BARRACK)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_AIRCRAFT_BARRACK then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_AIRCRAFT_BARRACK)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_AIRCRAFT_BARRACK)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_TRAP_BARRACK then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_TRAP_BARRACK)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_TRAP_BARRACK)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_POLICE_STATION then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_POLICE_STATION)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_POLICE_STATION)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_RADAR_CENTER then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Radar)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Radar)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_DRONE then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_DRONE)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_DRONE)
                                                 elseif buildTemplate.id == BuildingTypes.FUND_BUILD_ALLIANCE_CENTER then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_ALLIANCE_CENTER)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_ALLIANCE_CENTER)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_LIBRARY then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Apartment)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Apartment)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_COLD_STORAGE then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_COLD_STORAGE)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_COLD_STORAGE)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_SCIENE then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_SCIENE)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_SCIENE)
                                                 elseif buildTemplate.id == BuildingTypes.FUN_BUILD_TRAINFIELD_1
                                                         or buildTemplate.id == BuildingTypes.FUN_BUILD_TRAINFIELD_2
                                                         or buildTemplate.id == BuildingTypes.FUN_BUILD_TRAINFIELD_3
                                                         or buildTemplate.id == BuildingTypes.FUN_BUILD_TRAINFIELD_4 then
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_TRAINFIELD)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_TRAINFIELD)
                                                 else
-                                                    SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                                    SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                                 end
                                                 if itemId == BuildingTypes.FUN_BUILD_MAIN then
                                                     needCloseWorldPointUI = false
@@ -1021,7 +1021,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                                                     local worldPointPos = BuildingUtils.GetBuildModelCenterVecNotTile(build.mainIndex, 3)
                                                     worldPointPos.z = worldPointPos.z + 1.5
                                                     GoToUtil.GotoWorldPos(worldPointPos, CS.SceneManager.World.Zoom, LookAtFocusTime, function ()
-                                                        SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                                        SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                                         local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
                                                             local _param = {}
                                                             _param["uuid"] = build.uuid
@@ -1082,7 +1082,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                                     --    CrossServerUtil.OnCrossServer(serverId)
                                     --end
                                     --
-                                    --SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                    --SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                     --if UIManager:GetInstance():IsWindowOpen(UIWindowNames.UIWorldPoint) then
                                     --    local str = build.uuid..";"..build.mainIndex..";"..build.ownerUid..";"..WorldPointUIType.City..";".."1"..";"..itemId
                                     --    EventManager:GetInstance():Broadcast(EventId.RefreshUIWorldPointView,str)
@@ -1099,7 +1099,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                                     end
                                     worldPointPos.z = worldPointPos.z + 1.5
                                     GoToUtil.GotoWorldPos(worldPointPos, CS.SceneManager.World.Zoom, LookAtFocusTime, function ()
-                                         SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                         SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                         local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
                                             local _param = {}
                                             _param["uuid"] = build.uuid
@@ -1122,7 +1122,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                                     worldPointPos.x = pos.x
                                     worldPointPos.z = pos.z + 1.5
                                     GoToUtil.GotoWorldPos(worldPointPos, CS.SceneManager.World.Zoom, LookAtFocusTime, function ()
-                                        SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                        SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                         local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
                                             local _param = {}
                                             _param["uuid"] = build.uuid
@@ -1143,7 +1143,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                             else
                                 needCloseWorldPointUI = false
                                 needCloseUI[UIWindowNames.UIWorldPoint] = nil
-                                SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                 local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
                                     local _param = {}
                                     _param["uuid"] = build.uuid
@@ -1168,8 +1168,8 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                                 local worldPointPos = BuildingUtils.GetBuildModelCenterVec(info.mainIndex, 3)
                                 worldPointPos.z = worldPointPos.z + 1.5
                                 GoToUtil.GotoWorldPos(worldPointPos, CS.SceneManager.World.Zoom, LookAtFocusTime, function ()
-                                    --SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
-                                    SUSoundUtil.PlayEffect(SoundAssets.Click_OtherPlayerCity)
+                                    --SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                    SoundUtil.PlayEffect(SoundAssets.Click_OtherPlayerCity)
                                     if DataCenter.CrossWonderManager:CheckShowMoveCityTips(build,info) then
                                         UIManager:GetInstance():OpenWindow(UIWindowNames.UICrossWonderMoveCityTips)
                                     else
@@ -1195,7 +1195,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                             else
                                 needCloseWorldPointUI = false
                                 needCloseUI[UIWindowNames.UIWorldPoint] = nil
-                                SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
+                                SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Building)
                                 UIUtil.ShowWorldPointView(build, itemId)
                                 --UIManager:GetInstance():OpenWindow(UIWindowNames.UIWorldPoint,info.uuid,info.mainIndex,info.ownerUid,WorldPointUIType.Build,0,info.itemId)
                                 --UIManager:GetInstance():OpenWindow(UIWindowNames.UIWorldPlayerPoint,info.mainIndex,info.ownerUid,0,info.uuid)
@@ -1374,7 +1374,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
             needCloseWorldPointUI = false
             needCloseUI[UIWindowNames.UIWorldPoint] = nil
             --if info.PointType == WorldPointType.EXPLORE_POINT then
-            --    --SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Gulu)
+            --    --SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_Gulu)
             --end
             --DataCenter.TroopActionManager:DoTroopAction(TroopActionType.TROOP_ACTION_TYPE_RADAR_CENTER)
             local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
@@ -1393,7 +1393,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
             --UIManager:GetInstance():OpenWindow(UIWindowNames.UIWorldExplorePointUI, info.pointIndex, data.uuid)
 
         elseif info.PointType == WorldPointType.GARBAGE then
-            SUSoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_GroundGoods)
+            SoundUtil.PlayEffect(SoundAssets.Music_Effect_Click_GroundGoods)
             local param = {}
             param.isClickGarbage = true
             DataCenter.GuideManager:SetCompleteNeedParam(param)
@@ -1439,7 +1439,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                         worldPos.x = worldPos.x ---1
                         worldPos.z = worldPos.z ---1
                         local pointIndex = SceneUtils.WorldToTileIndex(worldPos)
-                        SUSoundUtil.PlayWorldMusic(info.PointType, cityId)
+                        SoundUtil.PlayWorldMusic(info.PointType, cityId)
 
                         local flag = UIManager:GetInstance():IsWindowOpen(UIWindowNames.UIWorldSiegePoint)
                         if not flag then
@@ -1478,7 +1478,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
                         UIManager:GetInstance():OpenWindow(UIWindowNames.UIWorldPoint,_panelConfig,_param)
                     end
                 elseif WorldAllianceBuildUtil.IsAllianceMineGroup(buildId) then
-                    SUSoundUtil.PlayEffect(SoundAssets.Click_OIL)
+                    SoundUtil.PlayEffect(SoundAssets.Click_OIL)
                     local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
                         local _param = {}
                         _param["uuid"] = info.uuid
@@ -1672,7 +1672,7 @@ local function OnClickWorld(curIndex,clickType, playerBuildingDontReset, offsetT
             if marchInfo then
                 needCloseWorldPointUI = false
                 needCloseUI[UIWindowNames.UIWorldPoint] = nil
-                SUSoundUtil.PlayWorldMusic(info.PointType, marchInfo.type)
+                SoundUtil.PlayWorldMusic(info.PointType, marchInfo.type)
 --                if marchInfo.type == MONSTER or marchInfo.type == BOSS then
 --                    local _panelConfig = {anim = true,playEffect = false,UIMainAnim = UIMainAnimType.LeftRightBottomHide}
 --                        local _param = {}
