@@ -1,13 +1,17 @@
 /**
  * [INPUT]: 依赖 GameAgentLua（C#→Lua 调用）、GameAgentJson、GameAgentProtocol、GameAgentLog、
  *          UnityEngine(Transform/RectTransform/Camera/Screen)、UnityEngine.UI、UnityEngine.EventSystems
- * [OUTPUT]: 对外提供 GameAgentObserve（observe 分发、Lua 快照富化、归一化 rect、射线遮挡判定、100ms 节流缓存、seq 注入）
+ * [OUTPUT]: 对外提供 GameAgentObserve（observe 分发、快照获取 TrySnapshot、Lua 快照富化、归一化 rect、
+ *          射线遮挡判定、100ms 节流缓存、seq 分配、seq→digest 历史供 expectSeq 校验）
  * [POS]: game-mcp 桥的观察能力实现。Lua provider 出语义与结构，本类补几何与命中（Lua 侧无法构造 Vector3[]，见 Provider/Tree.lua）
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
  * 分工边界：
  *   Lua 侧  —— 窗口栈、组件表 + UGUI 补扫、nodeId、kind/label/state/value、digest、排序、裁剪
  *   桥侧    —— 按 instanceId 取对象算归一化 rect、EventSystem 射线校验遮挡、seq 分配、节流缓存
+ *
+ * M3 起 TrySnapshot 也供 GameAgentAct 复用（动作前置解析与动作后回执都要拿快照），
+ * 动作路径必须 bypassCache，否则节流窗口内会拿到动作前的旧快照。
  */
 
 using System;
@@ -22,12 +26,10 @@ public static class GameAgentObserve
     /// <summary>节流窗口（契约 observe.throttleMs）。</summary>
     public const int ThrottleMs = 100;
 
-    /// <summary>射线校验的复用缓冲（避免每次 observe 分配）。</summary>
-    private static readonly List<RaycastResult> RaycastResults = new List<RaycastResult>(32);
+    /// <summary>seq → digest 历史容量（供 act 的 expectSeq 校验）。</summary>
+    private const int DigestHistoryCapacity = 128;
 
     private static readonly Vector3[] WorldCorners = new Vector3[4];
-
-    private static PointerEventData sharedPointerData;
 
     private static string cachedKey;
 
@@ -41,6 +43,10 @@ public static class GameAgentObserve
 
     /// <summary>seq 由桥统一分配（契约 Snapshot.seq）。M2 无事件环，先按 observe 次数单调递增。</summary>
     private static long seqCounter;
+
+    private static readonly Dictionary<long, string> DigestHistory = new Dictionary<long, string>();
+
+    private static readonly List<long> DigestHistoryOrder = new List<long>();
 
     /// <summary>当前 seq。</summary>
     public static long CurrentSeq
@@ -61,8 +67,8 @@ public static class GameAgentObserve
         cachedKey = null;
         cachedResult = null;
         cachedAtTicks = 0;
-        RaycastResults.Clear();
-        sharedPointerData = null;
+        DigestHistory.Clear();
+        DigestHistoryOrder.Clear();
     }
 
     // ------------------------------------------------------------------
@@ -78,34 +84,73 @@ public static class GameAgentObserve
         out string response,
         out bool cached)
     {
-        cached = false;
-        response = null;
-
         string view = request.GetString("view");
         if (string.IsNullOrEmpty(view))
         {
             view = "screen";
         }
 
-        string window = request.GetString("window");
-        string node = request.GetString("node");
         bool detail;
         if (!request.TryGetBool("detail", out detail))
         {
             detail = false;
         }
 
+        GameAgentJson result;
+        GameAgentFault fault;
+        bool ok = TrySnapshot(
+            view,
+            request.GetString("window"),
+            request.GetString("node"),
+            detail,
+            context,
+            false,
+            out result,
+            out fault,
+            out cached);
+
+        response = ok
+            ? GameAgentProtocol.BuildResultResponse(request.Id, result)
+            : GameAgentProtocol.BuildErrorResponse(request.Id, fault);
+
+        return ok;
+    }
+
+    /// <summary>
+    /// 取一份快照（不含 JSON-RPC 信封）。动作管线与 observe 共用。
+    /// </summary>
+    /// <param name="bypassCache">true 表示跳过节流缓存并强制重新采集（动作前后必须用）。</param>
+    public static bool TrySnapshot(
+        string view,
+        string window,
+        string node,
+        bool detail,
+        IGameAgentContext context,
+        bool bypassCache,
+        out GameAgentJson result,
+        out GameAgentFault fault,
+        out bool cached)
+    {
+        result = null;
+        fault = null;
+        cached = false;
+
+        if (string.IsNullOrEmpty(view))
+        {
+            view = "screen";
+        }
+
         // 节流：同参数在窗口内直接回缓存（用当次请求的 id 重新包信封）
         string key = view + "\n" + (window ?? string.Empty) + "\n" + (node ?? string.Empty) + "\n" + detail;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (cachedResult != null && key == cachedKey)
+        if (!bypassCache && cachedResult != null && key == cachedKey)
         {
             double ageMs = ElapsedMs(cachedAtTicks, now);
             if (ageMs < ThrottleMs)
             {
                 cached = true;
                 cachedResult.Set("cached", true);
-                response = GameAgentProtocol.BuildResultResponse(request.Id, cachedResult);
+                result = cachedResult;
                 GameAgentLog.VerboseLog("observe 命中节流缓存（" + ageMs.ToString("F0") + "ms）");
                 return true;
             }
@@ -126,10 +171,10 @@ public static class GameAgentObserve
         args.Set("detail", detail);
 
         string luaJson;
-        GameAgentFault fault;
-        if (!GameAgentLua.TryCall("GameAgent.Observe", new object[] { view, args.ToJson() }, out luaJson, out fault))
+        GameAgentFault luaFault;
+        if (!GameAgentLua.TryCall("GameAgent.Observe", new object[] { view, args.ToJson() }, out luaJson, out luaFault))
         {
-            response = GameAgentProtocol.BuildErrorResponse(request.Id, fault);
+            fault = luaFault;
             return false;
         }
 
@@ -137,8 +182,7 @@ public static class GameAgentObserve
         string parseError;
         if (!GameAgentJson.TryParse(luaJson, out envelope, out parseError) || envelope == null)
         {
-            response = GameAgentProtocol.BuildErrorResponse(request.Id, GameAgentFault.Create(
-                "GAME_ERROR", "Lua provider 返回的 JSON 无法解析: " + parseError, null));
+            fault = GameAgentFault.Create("GAME_ERROR", "Lua provider 返回的 JSON 无法解析: " + parseError, null);
             return false;
         }
 
@@ -149,15 +193,14 @@ public static class GameAgentObserve
             string code = envelope["code"] != null ? envelope["code"].AsString("GAME_ERROR") : "GAME_ERROR";
             string message = envelope["message"] != null ? envelope["message"].AsString(null) : null;
             string hint = envelope["hint"] != null ? envelope["hint"].AsString(null) : null;
-            response = GameAgentProtocol.BuildErrorResponse(request.Id, GameAgentFault.Create(code, message, hint));
+            fault = GameAgentFault.Create(code, message, hint);
             return false;
         }
 
         GameAgentJson data = envelope["data"];
         if (data == null || !data.IsObject)
         {
-            response = GameAgentProtocol.BuildErrorResponse(request.Id, GameAgentFault.Create(
-                "GAME_ERROR", "Lua provider 未返回 data", null));
+            fault = GameAgentFault.Create("GAME_ERROR", "Lua provider 未返回 data", null);
             return false;
         }
 
@@ -173,8 +216,9 @@ public static class GameAgentObserve
         }
 
         // 顶层字段由桥侧补齐
-        GameAgentJson result = data;
-        result.Set("seq", NextSeq());
+        result = data;
+        long seq = NextSeq();
+        result.Set("seq", seq);
         result.Set("timeMs", context.NowMs);
 
         GameAgentJson game = GameAgentJson.NewObject();
@@ -206,13 +250,45 @@ public static class GameAgentObserve
         // 契约 observe.notes：命中节流缓存时标 cached: true；未命中显式给 false，便于客户端断言。
         result.Set("cached", false);
 
-        response = GameAgentProtocol.BuildResultResponse(request.Id, result);
+        RecordDigest(seq, result["digest"] != null ? result["digest"].AsString(null) : null);
 
         cachedKey = key;
         cachedResult = result;
         cachedAtTicks = now;
 
         return true;
+    }
+
+    // ------------------------------------------------------------------
+    // seq → digest 历史（expectSeq 校验用）
+    // ------------------------------------------------------------------
+
+    private static void RecordDigest(long seq, string digest)
+    {
+        if (string.IsNullOrEmpty(digest))
+        {
+            return;
+        }
+
+        if (!DigestHistory.ContainsKey(seq))
+        {
+            DigestHistoryOrder.Add(seq);
+        }
+
+        DigestHistory[seq] = digest;
+
+        while (DigestHistoryOrder.Count > DigestHistoryCapacity)
+        {
+            long oldest = DigestHistoryOrder[0];
+            DigestHistoryOrder.RemoveAt(0);
+            DigestHistory.Remove(oldest);
+        }
+    }
+
+    /// <summary>取某个 seq 对应的 digest；已被淘汰或从未记录时返回 false。</summary>
+    public static bool TryGetDigestAt(long seq, out string digest)
+    {
+        return DigestHistory.TryGetValue(seq, out digest);
     }
 
     // ------------------------------------------------------------------
@@ -282,14 +358,14 @@ public static class GameAgentObserve
     }
 
     // ------------------------------------------------------------------
-    // rect
+    // rect / 相机 / 对象查找（GameAgentInput 复用）
     // ------------------------------------------------------------------
 
     /// <summary>
     /// 取 UI 相机。UIManager 的 canvas.worldCamera 与窗口 view.canvas.worldCamera 是同一个相机，
     /// 这里直接找场景里根 Canvas 的 worldCamera（ScreenSpaceCamera 模式下才有）。
     /// </summary>
-    private static Camera ResolveUiCamera()
+    internal static Camera ResolveUiCamera()
     {
         Canvas[] canvases = UnityEngine.Object.FindObjectsOfType<Canvas>();
         for (int i = 0; i < canvases.Length; i++)
@@ -305,7 +381,7 @@ public static class GameAgentObserve
     }
 
     /// <summary>按 InstanceID 找 GameObject（Editor 下用 EditorUtility）。</summary>
-    private static GameObject FindByInstanceId(int instanceId)
+    internal static GameObject FindByInstanceId(int instanceId)
     {
         try
         {
@@ -319,7 +395,7 @@ public static class GameAgentObserve
     }
 
     /// <summary>算归一化 rect（左上原点，范围 0..1）。</summary>
-    private static bool TryGetNormalizedRect(RectTransform rt, Camera camera, out float[] norm, out bool onScreen)
+    internal static bool TryGetNormalizedRect(RectTransform rt, Camera camera, out float[] norm, out bool onScreen)
     {
         norm = null;
         onScreen = false;
@@ -378,19 +454,19 @@ public static class GameAgentObserve
         return true;
     }
 
-    // ------------------------------------------------------------------
-    // 遮挡
-    // ------------------------------------------------------------------
-
-    /// <summary>控件中心点射线是否被别的元素挡住。</summary>
-    private static bool IsOccluded(GameObject target, RectTransform rt, Camera camera)
+    /// <summary>取控件中心的屏幕点（Unity 屏幕坐标，左下原点）。</summary>
+    internal static bool TryGetScreenCenter(RectTransform rt, Camera camera, out Vector2 screenPoint)
     {
-        EventSystem es = EventSystem.current;
-        if (es == null)
-        {
-            // 没有 EventSystem 时无法判定，保守视为未遮挡
-            return false;
-        }
+        return TryGetScreenPoint(rt, camera, 0.5f, 0.5f, out screenPoint);
+    }
+
+    /// <summary>
+    /// 取控件 rect 内某个归一化点的屏幕点。
+    /// nx / ny 以 rect 左上角为原点、范围 0..1（与对外 rect 字段同一坐标系），(0.5, 0.5) 即中心。
+    /// </summary>
+    internal static bool TryGetScreenPoint(RectTransform rt, Camera camera, float nx, float ny, out Vector2 screenPoint)
+    {
+        screenPoint = Vector2.zero;
 
         try
         {
@@ -401,47 +477,34 @@ public static class GameAgentObserve
             return false;
         }
 
-        Vector3 center = (WorldCorners[0] + WorldCorners[2]) * 0.5f;
-        Vector2 screenPoint = RectTransformUtility.WorldToScreenPoint(camera, center);
+        // GetWorldCorners 顺序：0 左下、1 左上、2 右上、3 右下。
+        Vector3 top = Vector3.Lerp(WorldCorners[1], WorldCorners[2], nx);
+        Vector3 bottom = Vector3.Lerp(WorldCorners[0], WorldCorners[3], nx);
+        Vector3 world = Vector3.Lerp(top, bottom, ny);
 
-        if (sharedPointerData == null)
-        {
-            sharedPointerData = new PointerEventData(es);
-        }
-        else
-        {
-            sharedPointerData.Reset();
-        }
-
-        sharedPointerData.position = screenPoint;
-
-        RaycastResults.Clear();
-        es.RaycastAll(sharedPointerData, RaycastResults);
-
-        if (RaycastResults.Count == 0)
-        {
-            // 没有任何元素命中（可能整块被 CanvasGroup 屏蔽），视为未遮挡
-            return false;
-        }
-
-        GameObject top = RaycastResults[0].gameObject;
-        if (top == null)
-        {
-            return false;
-        }
-
-        if (top == target)
-        {
-            return false;
-        }
-
-        // 命中自身的后代（按钮上的文字 / 图标）算命中
-        if (top.transform.IsChildOf(target.transform))
-        {
-            return false;
-        }
-
+        screenPoint = RectTransformUtility.WorldToScreenPoint(camera, world);
         return true;
+    }
+
+    // ------------------------------------------------------------------
+    // 遮挡
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 控件此刻是否完全点不到。
+    /// 判定与 click 选点同源（中心优先，被挡则在 rect 内采样），只要有一个点能命中目标或其后代就算未遮挡；
+    /// 全部候选点都被更高层元素挡住才算遮挡——否则「全屏遮罩 + 居中面板」会因中心被挡被误判为不可点。
+    /// </summary>
+    private static bool IsOccluded(GameObject target, RectTransform rt, Camera camera)
+    {
+        EventSystem es = EventSystem.current;
+        if (es == null)
+        {
+            // 没有 EventSystem 时无法判定，保守视为未遮挡
+            return false;
+        }
+
+        return !GameAgentInput.HasReachablePoint(target, rt, camera, es);
     }
 
     // ------------------------------------------------------------------

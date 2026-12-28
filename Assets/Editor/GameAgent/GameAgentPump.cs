@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentLog
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentLog
  * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
  * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -353,6 +353,7 @@ public static class GameAgentPump
 
         GameAgentLua.Reset();
         GameAgentObserve.Reset();
+        GameAgentAct.Reset();
         GameAgentSession.Cleanup();
 
         Idempotency.Clear();
@@ -441,6 +442,9 @@ public static class GameAgentPump
             return;
         }
 
+        // 延迟回执（act 注入后等一帧再取快照）必须每帧推进，与请求队列是否为空无关。
+        GameAgentAct.Tick();
+
         if (Queue.IsEmpty)
         {
             return;
@@ -507,14 +511,37 @@ public static class GameAgentPump
             string cached;
             if (TryGetIdempotent(idempotencyKey, out cached))
             {
-                connection.Send(GameAgentProtocol.InjectReplayed(cached));
+                connection.Send(GameAgentProtocol.InjectReplayed(cached, request == null ? null : request.Id));
                 return;
             }
         }
 
         string response;
         bool closeConnection;
-        GameAgentProtocol.Dispatch(request, context, out response, out closeConnection);
+
+        // act 的回执延后到下一帧泵：延迟响应也要进幂等缓存，否则同 requestId 重试会重复注入。
+        Action<string> deferredSend = null;
+        if (request != null && request.Method == "act")
+        {
+            string key = idempotencyKey;
+            GameAgentConnection target = connection;
+            deferredSend = deferred =>
+            {
+                if (deferred == null)
+                {
+                    return;
+                }
+
+                if (key != null)
+                {
+                    StoreIdempotent(key, deferred);
+                }
+
+                target.Send(deferred);
+            };
+        }
+
+        GameAgentProtocol.Dispatch(request, context, deferredSend, out response, out closeConnection);
 
         if (request != null && request.Method == "hello" && !closeConnection)
         {
@@ -526,7 +553,10 @@ public static class GameAgentPump
             StoreIdempotent(idempotencyKey, response);
         }
 
-        connection.Send(response);
+        if (response != null)
+        {
+            connection.Send(response);
+        }
 
         if (closeConnection)
         {

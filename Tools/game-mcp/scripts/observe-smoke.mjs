@@ -383,9 +383,10 @@ async function runRound1(conn) {
   result.missingWindow = errorCode(missingWindow) === 'NODE_NOT_FOUND';
   notes.push('missing window => ' + JSON.stringify(missingWindow).slice(0, 200));
 
-  const unimplemented = await conn.request('act', { tool: 'click', node: firstId });
+  // M3 起 act 已实现；这里改用仍未实现的方法（wait 自 M4 起）验证 UNSUPPORTED 语义。
+  const unimplemented = await conn.request('wait', { until: 'ms', ms: 10 });
   result.unimplemented = errorCode(unimplemented) === 'UNSUPPORTED' && jsonRpcCode(unimplemented) === -32000;
-  notes.push('act => ' + JSON.stringify(unimplemented).slice(0, 200));
+  notes.push('wait => ' + JSON.stringify(unimplemented).slice(0, 200));
 
   return snap;
 }

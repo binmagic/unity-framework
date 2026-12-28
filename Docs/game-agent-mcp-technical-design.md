@@ -171,6 +171,19 @@ M2 验收执行器：`Assets/Editor/GameAgent/Spikes/M2ObserveHarness.cs`（batc
 | `EditorApplication.isBatchMode` 不存在 | 2022.3 编译报 CS0117 | 用 `Application.isBatchMode` |
 | provider 未被 `Global.lua` 加载 | `GameAgent.*` 取不到，桥回 `GAME_ERROR: Lua 函数不存在` | 桥侧懒加载：`GameAgent.*` 首次取不到时 `pcall(require, "Util.GameAgent.GameAgentMain")` 并校验 `_G.GameAgent`；**不改 `Global.lua`**（运行时零影响） |
 
+### 0.21 M3 动作实测踩坑（实现时直接避开）
+
+M3 验收执行器：`Assets/Editor/GameAgent/Spikes/M3ActHarness.cs`（batchmode `-executeMethod M3ActHarness.RunBatch`，**不要加 `-quit`**；含 lua / pause / resume 三个文件通道，交互式运行不退出编辑器）+ 外部冒烟 `Tools/game-mcp/scripts/act-smoke.mjs`；产物落 `Logs/game-agent/`（`m3-act-ready.json` / `m3-act-node.json` / `m3-act-verdict.json`）。
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| 只点 rect 中心点不到「部分遮挡」的控件 | `DemoQuick` 是全屏遮罩 `Mask` + 居中 `Panel` 的典型弹窗，点中心必然被 `Panel` 挡住 → 永远 `NODE_OCCLUDED`，而人类点的是面板外的遮罩区域 | `act` 支持可选 `point`（rect 内归一化 `[nx, ny]`，左上原点，0..1）；不给则中心优先，中心被挡时在 rect 内按离中心由近到远采样，取第一个命中目标自身或其后代的点，全部候选点都被挡才回 `NODE_OCCLUDED`（绝不穿透）。实际点随回执 `hitPoint` / `pointAdjusted` 返回（契约已按「只增不改」补这两个可选字段） |
+| observe 的遮挡判定只测中心点 | 与上一条同源：`screen` 视图按「中心点是否被挡」剔除控件，`Mask` 这类中心被挡但四周可点的控件会从 `screen` 视图消失，Agent 看不到实际点得到的控件 | 遮挡判定改为与 click 选点同源（`GameAgentInput.HasReachablePoint`）：只要 rect 内存在命中目标自身或其后代的点就算未遮挡 |
+| batchmode 分辨率固定 640x480 | `Screen.SetResolution` 与 `-screen-width/-screen-height` 在 batchmode + `-nographics` 下都不生效；Demo UI 按 750x1624 竖屏设计，`620x640` 的居中 `Panel` 在 640x480 下物理上盖满全屏，遮罩无处可点 | 验收执行器把实际分辨率写进 `m3-act-ready.json`；「点遮罩关闭弹窗」用例改用 Lua 测试钩子 `GameAgent.TestSetRectSize` 把 `Panel` 缩到 300x200，让遮罩露出可点区域（不改游戏资产，只在验收运行时改） |
+| 幂等重放带错信封 id | `InjectReplayed` 重放缓存里的首次响应，信封 `id` 是第一次请求的 → 客户端等不到自己的 id（与 §0.20 节流缓存同一个坑） | 重放按当次 `request.Id` 重新包信封；延迟回执也要进幂等缓存（泵里用 wrapper send 存） |
+| `CS.UnityEngine.Vector2` 也被 Lua 覆盖 | `Common/Tools/UnityEngine/Vector2.lua:327` 把 `CS.UnityEngine.Vector2` 换成纯 Lua 表，不能构造后赋给 `sizeDelta` | 测试钩子改用 `RectTransform:SetSizeWithCurrentAnchors(axis, float)`（不需构造向量） |
+| `GameAgentJson` 没有 `AsFloat` | 只有 `AsDouble / AsLong / AsInt` | 需要 float 时 `(float)node.AsDouble(0d)`；写回用 `GameAgentJson.From((double)v)` |
+
 ## 1. 模块边界与落位
 
 ```
@@ -182,12 +195,14 @@ Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然�
   GameAgentProtocol.cs    JSON-RPC 精简版信封、method 表、GAP 错误码 → 三类码映射、hello/ping 分发
   GameAgentSession.cs     session.json 写入/清理、端口退避、陈旧判定
   GameAgentLog.cs         统一日志出口（Verbose 开关、token 掩码；Verbose 只读内存镜像，连接线程不碰 EditorPrefs）
-  GameAgentObserve.cs     observe 分发、Lua 快照富化、归一化 rect、射线遮挡、100ms 节流缓存、seq 分配〔M2〕
-  GameAgentInput.cs       射线校验 + ExecuteEvents 注入（click/input/set/drag 原语）〔M3〕
+  GameAgentObserve.cs     observe 分发、Lua 快照富化、归一化 rect、遮挡过滤（与 click 选点同源）、100ms 节流缓存、seq 分配、seq→digest 历史〔M2/M3〕
+  GameAgentAct.cs         act 分发 + 契约前置 7 步 + click 执行 + 回执组装 + 回执延后一帧〔M3〕
+  GameAgentInput.cs       选点（中心优先 / 显式 point / 被挡采样）+ 射线命中校验 + ExecuteEvents 注入 + direct 兜底〔M3〕（input/set/drag 待 M5）
+  GameAgentPolicy.cs      风险分级 + gm 闸 + `ProjectSettings/game-agent-policy.json` deny 规则〔M3〕
   GameAgentCapture.cs     帧末截图、降采样〔M9〕
   GameAgentLua.cs         LuaEnv.Global.GetInPath<LuaFunction> + Call<string> 统一包装；`GameAgent.*` 首次取不到时懒加载 provider
   GameAgentMenu.cs        菜单：开关、端口查看、导出 manifest 快照、allowGm 开关（EditorPrefs）
-  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器（可重跑）
+  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器、M3 动作验收执行器（可重跑）
   Tests/                  帧编解码 / JSON / 协议层 / 契约一致性的 EditMode 单测
 
 Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（不新建顶层目录）
@@ -214,6 +229,7 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
   protocol/gap-v1.json    M0 冻结的协议契约（method / 错误码 / Snapshot / Receipt 字段）
   scripts/bridge-smoke.mjs   M1 桥冒烟（Node ≥ 22，零依赖）
   scripts/observe-smoke.mjs  M2 观察冒烟（Node ≥ 22，零依赖，带契约心跳）
+  scripts/act-smoke.mjs      M3 动作冒烟（Node ≥ 22，零依赖，带契约心跳 + lua/pause/resume 文件通道）
   bin/game-mcp            init / doctor 子命令
 ```
 
@@ -351,6 +367,7 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 - `effects` 收集窗口：动作执行后**到下一帧泵**为止，期间进入桥事件环的 `window.opened/closed`、`toast`、`error`、`flow.changed` 全部并入回执 `effects`（去重、截断 10 条）。
 - `state`：回执内置 level-0 摘要（`flow` + 窗口 id 列表 + flags + `paused`），避免 Agent 为确认结果再调一次 `observe`。
 - `digestBefore / digestAfter`、`atSeq`、`elapsedMs`、`risk`、`bypassUi`、`dryRun` 按设计草案 §3.7 填。
+- click 额外带 `hitPoint`（rect 内归一化 `[nx, ny]`）与 `pointAdjusted`（是否偏离中心），见 §5.1 选点。
 
 ## 5. 动作执行管线
 
@@ -367,12 +384,14 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 
 ### 5.1 click
 
-1. 取目标 `RectTransform` 中心 → 世界坐标 → 目标 Canvas 相机（`UIManager:GetUICamera()`，`UIManager.lua:1134`；`Canvas.renderMode = ScreenSpaceCamera`）投影为屏幕点。
-2. 构造 `PointerEventData`（`position`、`button = Left`、`clickCount = 1`、`pointerId = -1`、`pressPosition`），`EventSystem.current.RaycastAll(ped, results)`。
-3. 命中校验：首个结果若不是目标节点或其子节点 → `NODE_OCCLUDED`（回执附遮挡者 nodeId / 窗口，便于 Agent 先关弹窗）。
-4. 派发：`ExecuteEvents.Execute` 依次 `pointerEnterHandler`（目标）、`pointerDownHandler`、`pointerUpHandler`、`pointerClickHandler`、`pointerExitHandler`（按需）。
-5. 若目标无原生 `Button`（如 `UIEventTrigger`），按其 handler 接口派发；仍无响应则 `direct` 兜底（`UIButton:Click()` / `onClick.Invoke()`），回执标 `bypassUi: true`。
-6. 尊重 `stopClicking`（§0.6）：命中保护 → 失败回执 + toast 事件。
+1. **选点**：目标 `RectTransform` 上取点 —— 显式 `point`（rect 内归一化 `[nx, ny]`，左上原点，0..1）优先；不给则先取中心，中心被更高层元素挡住时在 rect 内按「离中心由近到远」采样（中心 + 三档内缩 3x3 网格，共 25 个候选点）。选点只影响「点哪里」，不影响遮挡语义：全部候选点都被别的元素挡住 → `NODE_OCCLUDED`，绝不穿透。
+2. 屏幕点：`RectTransform.GetWorldCorners` 插值 → 目标 Canvas 相机（`UIManager:GetUICamera()`，`UIManager.lua:1134`；`Canvas.renderMode = ScreenSpaceCamera`）投影为屏幕点。
+3. 构造 `PointerEventData`（`position`、`button = Left`、`clickCount = 1`、`pointerId = PointerInputModule.kMouseLeftId`、`pressPosition`），`EventSystem.current.RaycastAll(ped, results)`。
+4. 命中校验：首个结果若不是目标节点或其子节点 → `NODE_OCCLUDED`（回执附遮挡者 nodeId / 窗口，便于 Agent 先关弹窗）。
+5. 派发：`ExecuteEvents` 依次 `pointerEnterHandler`、`pointerDownHandler`、`pointerUpHandler`、`pointerClickHandler`、`pointerExitHandler`（按需）。
+6. 若目标无原生 `Button`（如 `UIEventTrigger`），按其 handler 接口派发；仍无响应则 `direct` 兜底（`UIButton:Click()` / `onClick.Invoke()`），回执标 `bypassUi: true`。
+7. 尊重 `stopClicking`（§0.6）：命中保护 → 失败回执 + toast 事件。
+8. 回执带上实际点击点：`hitPoint`（rect 内归一化）与 `pointAdjusted`（是否偏离中心），Agent 可据此判断是否点到了预期位置。
 
 ### 5.2 input
 
@@ -417,7 +436,7 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 
 ### 5.7 幂等与并发
 
-- `requestId` 幂等缓存（TTL 30s，容量 256）：重复请求返回首次回执（标 `replayed: true`）。
+- `requestId` 幂等缓存（TTL 30s，容量 256）：重复请求返回首次回执（标 `replayed: true`）。重放必须按**当次** `request.Id` 重新包信封（缓存里的信封 id 属于首次请求），延迟回执同样进缓存。
 - `expectSeq` 语义见 §5 前置步骤 5。
 
 ## 6. Lua Provider 契约（全局表 `GameAgent`）
@@ -561,7 +580,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 |---|---|---|
 | T1 | Editor 泵 + `TcpListener` + 最小 RFC6455（M0 已定）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测）｜**已完成（2026-12-25）**：77 项单测全绿 + Node 冒烟 7 项全绿 + 生命周期 4 项全绿；两种域重载配置仍只测了默认配置 |
 | T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单｜**已完成（2026-12-25）**：`observe` 五视图 + nodeId + 控件清单 + digest + 节流全部端到端通过（Node 冒烟 21 + 2 项全绿，`m2-observe-verdict.json` 为 `pass: true / failures: 0`）；实测踩坑见 §0.20，与原计划的偏差见实施计划 §4 |
-| T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码 |
+| T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码｜**已完成（2026-12-25）**：`act` 前置 7 步 + click 选点/注入 + 回执 + 幂等全部端到端通过（Node 冒烟 24 项全绿，`m3-act-verdict.json` 为 `pass: true / failures: 0`）；实测踩坑见 §0.21，与原计划的偏差见实施计划 §5 |
 | T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |
 | T5 | `input / set / drag` + 写入回读（**前置：补 `DemoAgentFixture` 夹具窗口**，已获批） | 输入框 / 开关 / 滑条 / 滚动各自通过用例 |
 | T6 | Pack 注册 API + `query` + `invoke`（`Plan` + 桥逐步执行 + `Evaluate`）+ alias + describe / manifest | 新增一条 query 与一条 macro 只改 Pack 文件 |

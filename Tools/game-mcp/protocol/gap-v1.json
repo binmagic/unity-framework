@@ -151,7 +151,9 @@
         "requestId": "string?（幂等，TTL 30s / 256 条）",
         "dryRun": "boolean?",
         "verbParams": {
-          "click": {},
+          "click": {
+            "point": "number[2]?（rect 内归一化点 [nx, ny]，左上原点，范围 0..1；不给则点中心，中心被更高层元素挡住时在 rect 内按离中心由近到远采样，取第一个命中目标自身或其后代的点；全部候选点都被挡才回 NODE_OCCLUDED，绝不穿透。实际点击点随回执 hitPoint / pointAdjusted 返回）"
+          },
           "input": { "text": "string", "submit": "boolean?", "clear": "boolean?" },
           "set": { "kind": "toggle | slider | select", "value": "any?", "index": "number?" },
           "drag": {
@@ -274,6 +276,8 @@
       "dryRun": "boolean",
       "risk": "safe | state_changing | irreversible | external | debug",
       "bypassUi": "boolean",
+      "hitPoint": "number[2]?（click 实际点击点：rect 内归一化 [nx, ny]，左上原点）",
+      "pointAdjusted": "boolean?（click 实际点击点是否偏离 rect 中心；自动采样命中时为 true，Agent 可据此判断是否点到了预期位置）",
       "atSeq": "number",
       "digestBefore": "string",
       "digestAfter": "string",

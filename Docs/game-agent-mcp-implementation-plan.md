@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；下一步 M3 动作（click 先行）。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；下一步 M4 事件与等待。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -201,16 +201,36 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 - `flow` / `hints` / `gameplay` 目前为空（Pack 未接，M6）。
 - 关闭域重载配置与 `quitting` 路径仍未单独验证（技术实现 R8，M1 起遗留）。
 
-## 5. M3 动作（click 先行，2–3 人日）
+## 5. M3 动作（click 先行，2–3 人日）—— 已完成（2026-12-25）
 
 | # | 任务 | 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | T3.1 | 统一前置管线 | 解析目标 → 存在性（`NODE_NOT_FOUND`）→ 可见性（`NODE_NOT_VISIBLE`）→ 可用性（`NODE_DISABLED`，含 `stopClicking`）→ `expectSeq`（`NODE_STALE` + 最新 screen 快照）→ 策略（`POLICY_DENIED`）→ `isPaused`（`GAME_PAUSED`）→ `dryRun` | T2.8 | 每一步的失败码与 hint 正确；`dryRun` 只校验不执行 |
-| T3.2 | click 注入 | `GameAgentInput.cs`：`RectTransform` 中心 → Canvas 相机投影 → `PointerEventData` → `EventSystem.RaycastAll` 命中校验（首个结果非目标或其子节点 → `NODE_OCCLUDED`，回执附遮挡者）→ `ExecuteEvents` 依次 `pointerEnter / pointerDown / pointerUp / pointerClick / pointerExit`；无原生 `Button` 时按 handler 接口派发；仍无响应走 `direct` 兜底（`UIButton:Click()` / `onClick.Invoke()`）并标 `bypassUi: true` | T3.1 | 「打开 DemoQuick → 点 Mask 关闭 → 回到 DemoMain」全链路成功 |
-| T3.3 | 回执组装 | `effects`（到下一帧泵为止进入事件环的 `window.opened/closed / toast / error / flow.changed`，去重截断 10 条）、`state` level-0 摘要、`digestBefore / digestAfter`、`atSeq`、`elapsedMs`、`risk`、`bypassUi`、`dryRun` | T3.2、T4（effects 依赖事件环，M3 可先给空数组） | 每步动作都有可复核回执 |
+| T3.2 | click 注入 | `GameAgentInput.cs`：选点（中心优先 / 显式 `point` / 被挡采样）→ Canvas 相机投影 → `PointerEventData` → `EventSystem.RaycastAll` 命中校验（首个结果非目标或其子节点 → `NODE_OCCLUDED`，回执附遮挡者）→ `ExecuteEvents` 依次 `pointerEnter / pointerDown / pointerUp / pointerClick / pointerExit`；无原生 `Button` 时按 handler 接口派发；仍无响应走 `direct` 兜底（`UIButton:Click()` / `onClick.Invoke()`）并标 `bypassUi: true` | T3.1 | 「打开 DemoQuick → 点 Mask 关闭 → 回到 DemoMain」全链路成功 |
+| T3.3 | 回执组装 | `effects`（到下一帧泵为止进入事件环的 `window.opened/closed / toast / error / flow.changed`，去重截断 10 条）、`state` level-0 摘要、`digestBefore / digestAfter`、`atSeq`、`elapsedMs`、`risk`、`bypassUi`、`dryRun`、`hitPoint` / `pointAdjusted` | T3.2、T4（effects 依赖事件环，M3 可先给空数组） | 每步动作都有可复核回执 |
 | T3.4 | 幂等与并发 | `requestId` 幂等（重复返回首次回执 + `replayed: true`）；命令串行执行；`expectSeq` 语义落地 | T1.2 | 两个 Agent 同时点同一按钮不产生竞态 |
 
 **M3 验收（整体）**：遮挡返回 `NODE_OCCLUDED` 不穿透；置灰 / 连点保护返回 `NODE_DISABLED`；`expectSeq` 过期返回 `NODE_STALE`；Editor 暂停时动作回 `GAME_PAUSED` 而只读仍可用。
+
+### 5.1 实际产出与验收结果（2026-12-25）
+
+- **桥侧新增**：`GameAgentAct.cs`（`act` 分发 + 契约前置 7 步 + 回执组装 + 回执延后一帧）、`GameAgentInput.cs`（选点 + 射线命中校验 + `ExecuteEvents` 派发 + direct 兜底）、`GameAgentPolicy.cs`（风险分级 + gm 闸 + `ProjectSettings/game-agent-policy.json` 的 `denyActions / denyRisk / denyNodes`）。
+- **改造**：`GameAgentObserve` 抽出 `TrySnapshot(view, window, node, detail, context, bypassCache, ...)` 供动作复用并维护 seq→digest 历史（`expectSeq` 校验）；遮挡判定改为与 click 选点同源；协议层加 `act` 分发（暂停判定交回管线第 6 步，暂停时仍能拿到存在性 / 可见性 / 置灰诊断）；泵每帧 `GameAgentAct.Tick()` 推进延迟回执。
+- **Lua provider**：`GameAgentMain.lua` 新增 `NodeIdOfInstance`（遮挡者回执）、`DirectClick`（无指针 handler 的 direct 兜底）；测试钩子 `TestSetStopClicking` / `TestSetInteractable` / `TestSetRectSize`；修正 `Resolve` 的 instanceId 口径。
+- **验收结果**：`Logs/game-agent/m3-act-verdict.json` = `{"pass":true,"failures":0}`；`act-smoke.mjs` 24 项全绿（hello / dryRun / 打开 DemoQuick / 回执字段 / 射线注入 / 遮挡 + 遮挡者 / 点 Mask 关闭 / 自动采样 `hitPoint` + `pointAdjusted` / 显式 `point` 命中与被挡 / `point` 越界 / NODE_NOT_FOUND / 连点保护 / 置灰 / NODE_STALE + 快照 / GAME_PAUSED + 只读仍可用 / 幂等重放 / POLICY_DENIED / 未实现 verb / 缺参 / `@alias` 未注册）。退出播放态后桥停、session 删除、端口释放。
+
+### 5.2 与原计划的偏差
+
+- **click 增加了选点语义**（原计划只写「取中心」）：`DemoQuick` 这类「全屏遮罩 + 居中面板」结构点中心必然被挡，而人类点的是面板外的遮罩区域。`act` 增加可选 `point`（rect 内归一化 `[nx, ny]`），默认中心优先、被挡则在 rect 内采样；契约按「只增不改」补 `verbParams.click.point` 与回执 `hitPoint` / `pointAdjusted`。详见技术实现 §0.21、§5.1。
+- **observe 的遮挡判定同步改为多点**：否则 `screen` 视图会剔除「中心被挡但四周可点」的控件，与 click 的可点性不一致。
+- **验收用例依赖设计分辨率**：batchmode 固定 640x480，`620x640` 的居中 `Panel` 会盖满全屏、遮罩无处可点；验收改用 Lua 测试钩子 `GameAgent.TestSetRectSize` 在运行时把 `Panel` 缩到 300x200（不改游戏资产）。
+
+### 5.3 M3 遗留（进 M4 / M5 / M6）
+
+- `effects` 仍为空数组：真实事件缓冲与「到下一帧泵为止」的收集窗口待 M4 事件环落地。
+- `input / set / drag` 未实现（回 `UNSUPPORTED`）：待 M5，**前置是补 `DemoAgentFixture` 夹具窗口**（现有 Demo 只有 button / label）。
+- `@alias` 仍回 `NODE_NOT_FOUND`：待 M6 Pack 的 alias 表。
+- `GameAgentPolicy` 只落地了 deny 规则与风险分级；审计落盘、限流待 M8。
 
 ## 6. M4 事件与等待（1.5–2 人日）
 

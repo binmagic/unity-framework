@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 GameAgentJson（桥自带 JSON）、GameAgentLog；不依赖 UnityEngine，解析部分可在 socket 线程调用（无可变共享状态）
- * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping/observe 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
- * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M2 实现 hello / ping / observe，其余 method 回 UNSUPPORTED
+ * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping/observe/act 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
+ * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M3 实现 hello / ping / observe / act(click)，其余 method 回 UNSUPPORTED
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 
@@ -366,6 +366,16 @@ public static class GameAgentProtocol
     /// </summary>
     public static string InjectReplayed(string responseJson)
     {
+        return InjectReplayed(responseJson, null);
+    }
+
+    /// <summary>
+    /// 幂等重放（带当次请求 id）。
+    /// 缓存里存的是首次响应，信封 id 属于首次请求；重放必须换成当次 id，
+    /// 否则客户端等不到自己那个 id（表现为请求卡死直到超时）。错误响应同样按当次 id 重包。
+    /// </summary>
+    public static string InjectReplayed(string responseJson, GameAgentJson id)
+    {
         if (string.IsNullOrEmpty(responseJson))
         {
             return responseJson;
@@ -379,13 +389,22 @@ public static class GameAgentProtocol
         }
 
         GameAgentJson result = root["result"];
-        if (result == null || !result.IsObject)
+        if (result != null && result.IsObject)
         {
-            return responseJson;
+            result.Set("replayed", true);
+            return BuildResultResponse(id ?? root["id"], result);
         }
 
-        result.Set("replayed", true);
-        return BuildResultResponse(root["id"], result);
+        GameAgentJson errorNode = root["error"];
+        if (id != null && errorNode != null && errorNode.IsObject)
+        {
+            GameAgentJson response = GameAgentJson.NewObject();
+            response.Set("id", id);
+            response.Set("error", errorNode);
+            return response.ToJson();
+        }
+
+        return responseJson;
     }
 
     // ------------------------------------------------------------------
@@ -393,12 +412,26 @@ public static class GameAgentProtocol
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// 分发一条请求。
+    /// 分发一条请求（无延迟回执通道）。
     /// closeConnection 为 true 表示校验失败，泵应回完错误后关闭连接（契约 handshake.onFailure）。
     /// </summary>
     public static void Dispatch(
         GameAgentRequest request,
         IGameAgentContext context,
+        out string response,
+        out bool closeConnection)
+    {
+        Dispatch(request, context, null, out response, out closeConnection);
+    }
+
+    /// <summary>
+    /// 分发一条请求。
+    /// deferredSend 供 act 使用：注入完成后回执延后到下一帧泵，由该回调发出（此时 response 为 null）。
+    /// </summary>
+    public static void Dispatch(
+        GameAgentRequest request,
+        IGameAgentContext context,
+        Action<string> deferredSend,
         out string response,
         out bool closeConnection)
     {
@@ -424,7 +457,9 @@ public static class GameAgentProtocol
             return;
         }
 
-        if (!IsReadOnlyMethod(request.Method) && context.IsPaused)
+        // 动作方法在暂停时一律不可执行；act 例外——它按契约 preconditions 自行在管线第 6 步回 GAME_PAUSED，
+        // 这样暂停时 Agent 仍能拿到「目标存不存在 / 是否可见 / 是否置灰」的诊断。
+        if (!IsReadOnlyMethod(request.Method) && request.Method != "act" && context.IsPaused)
         {
             response = BuildErrorResponse(request.Id,
                 GameAgentFault.Create("GAME_PAUSED", "Editor 处于播放暂停，动作方法不可执行", null));
@@ -448,11 +483,17 @@ public static class GameAgentProtocol
             return;
         }
 
-        // M2 只做观察；动作能力自 M3 起、事件与等待自 M4 起、Pack 能力自 M6 起。
+        if (request.Method == "act")
+        {
+            GameAgentAct.TryAct(request, context, deferredSend, out response);
+            return;
+        }
+
+        // M3 提供 hello / ping / observe / act(click)；事件与等待自 M4 起、其余动词自 M5 起、Pack 能力自 M6 起。
         response = BuildErrorResponse(request.Id, GameAgentFault.Create(
             "UNSUPPORTED",
             "桥尚未实现 method: " + request.Method,
-            "当前里程碑（M2 观察）提供 hello / ping / observe；动作自 M3 起、事件与等待自 M4 起"));
+            "当前里程碑（M3 动作）提供 hello / ping / observe / act(click)；事件与等待自 M4 起、input/set/drag 自 M5 起、Pack 能力自 M6 起"));
     }
 
     private static string DispatchHello(GameAgentRequest request, IGameAgentContext context, out bool closeConnection)

@@ -9,7 +9,9 @@
  * 约定（契约 luaProvider）：参数与返回值一律 JSON 字符串；nil 表示无结果。
  * M2 范围：Observe / Resolve / Hello 已实现；Manifest / Describe / Query / Plan / Evaluate /
  * DrainEvents / Policy 返回 UNSUPPORTED 占位（M4 事件环、M6 Pack 落地后补齐）。
- * TestOpenWindow / TestCloseWindow / SelfCheck / Reset 仅供验收 harness 使用，不进协议、不进 manifest。
+ * M3 新增：NodeIdOfInstance（遮挡者回执）、DirectClick（无指针 handler 时的 direct 兜底）。
+ * TestOpenWindow / TestCloseWindow / TestSetStopClicking / TestSetInteractable / SelfCheck / Reset
+ * 仅供验收 harness 使用，不进协议、不进 manifest。
 --]]
 
 local Json = require "Util.GameAgent.Provider.Json"
@@ -291,10 +293,15 @@ function GameAgent.Resolve(nodeIdOrAlias)
         end
 
         -- 路径反查命中：补齐语义信息（找对应控件条目）
+        -- 注意口径：组件表的键是 gameObject:GetInstanceID()，与 transform:GetInstanceID() 不同，
+        -- 这里必须取 gameObject 的 id，否则匹配不到控件条目（M2 实测踩坑）。
         local instanceId = nil
-        local okId, id = pcall(function() return transform:GetInstanceID() end)
-        if okId and type(id) == "number" then
-            instanceId = id
+        local okGo, goObj = pcall(function() return transform.gameObject end)
+        if okGo and goObj ~= nil then
+            local okId, id = pcall(function() return goObj:GetInstanceID() end)
+            if okId and type(id) == "number" then
+                instanceId = id
+            end
         end
 
         local collected = ControlProvider.CollectWindow(windowEntry, { includeLabels = true })
@@ -438,6 +445,259 @@ function GameAgent.Policy()
             requireConfirmRisk = Json.Array({}),
             maxStepsPerMinute = 120,
         }))
+    end)
+end
+
+--------------------------------------------------------------------------------
+-- 动作辅助（M3）
+--------------------------------------------------------------------------------
+
+--- 定位 nodeId 对应的窗口条目与节点。
+-- @return table|nil, string|nil  { entry, transform, gameObject, goId, path, cellKey }, reason
+local function locateNode(nodeId)
+    local windowName, path, cellKey, parseErr = NodeId.Parse(nodeId)
+    if windowName == nil then
+        return nil, "nodeId 格式非法: " .. tostring(parseErr)
+    end
+
+    local entry = WindowProvider.Find(windowName)
+    if entry == nil then
+        return nil, "窗口不存在: " .. windowName
+    end
+    if not entry.ready then
+        return nil, "窗口未就绪: " .. windowName .. "（state=" .. tostring(entry.stateName) .. "）"
+    end
+
+    local transform, resolveErr = NodeId.ResolvePath(entry.rootTransform, path)
+    if transform == nil then
+        return nil, "路径解析失败: " .. tostring(resolveErr)
+    end
+
+    local go = nil
+    local okGo, goObj = pcall(function() return transform.gameObject end)
+    if okGo then
+        go = goObj
+    end
+
+    local goId = nil
+    if go ~= nil then
+        local okId, id = pcall(function() return go:GetInstanceID() end)
+        if okId and type(id) == "number" then
+            goId = id
+        end
+    end
+
+    return {
+        entry = entry,
+        transform = transform,
+        gameObject = go,
+        goId = goId,
+        path = path,
+        cellKey = cellKey,
+    }, nil
+end
+
+--- 取节点上满足条件的 Lua 组件（按 view.components[gameObjectId]）。
+-- @return component|nil, string|nil  component, className
+local function findLuaComponent(located, predicate)
+    if located == nil or located.goId == nil then
+        return nil, nil
+    end
+
+    local view = located.entry.window.View
+    if view == nil or type(view.components) ~= "table" then
+        return nil, nil
+    end
+
+    local classMap = view.components[located.goId]
+    if type(classMap) ~= "table" then
+        return nil, nil
+    end
+
+    for cls, cmp in pairs(classMap) do
+        if cmp ~= nil then
+            local cname = nil
+            pcall(function() cname = cls.__cname end)
+            if predicate == nil or predicate(cname, cmp) then
+                return cmp, cname
+            end
+        end
+    end
+
+    return nil, nil
+end
+
+--- 按 gameObject instanceId 反查 nodeId（遮挡者回执用）。
+-- 遮挡者可能不在任何窗口的 UI 树里（全局 Canvas），此时回 NODE_NOT_FOUND，由桥侧降级为只报名字与 instanceId。
+function GameAgent.NodeIdOfInstance(instanceId)
+    return guard("NodeIdOfInstance", function()
+        if type(instanceId) ~= "number" then
+            return errorJson("INVALID_ARGS", "instanceId 必须是数字", nil)
+        end
+
+        if not isUiReady() then
+            return errorJson("BRIDGE_UNREACHABLE", "UI 环境未就绪", "提示用户进入 Play 模式")
+        end
+
+        local windowEntries = WindowProvider.Collect()
+        for i = 1, #windowEntries do
+            local entry = windowEntries[i]
+            if entry.ready and entry.rootTransform ~= nil then
+                local tree = Tree.Walk(entry.rootTransform)
+                local node = tree.byGoId[instanceId]
+                if node ~= nil then
+                    local nodeId = NodeId.Of(entry.name, node.transform, entry.rootTransform, nil)
+                    return okJson(Json.Object({
+                        nodeId = nodeId or Json.Null(),
+                        window = entry.name,
+                        name = node.name,
+                        instanceId = instanceId,
+                    }))
+                end
+            end
+        end
+
+        return errorJson("NODE_NOT_FOUND", "该 instanceId 不在任何就绪窗口的 UI 树里", nil)
+    end)
+end
+
+--- direct 兜底：绕过射线与事件，直接调 Lua 组件的 Click()。
+-- 仅在目标没有任何指针 handler 时由桥侧调用，回执必须标 bypassUi = true。
+function GameAgent.DirectClick(nodeId)
+    return guard("DirectClick", function()
+        if type(nodeId) ~= "string" or nodeId == "" then
+            return errorJson("INVALID_ARGS", "nodeId 不能为空", nil)
+        end
+
+        if not isUiReady() then
+            return errorJson("BRIDGE_UNREACHABLE", "UI 环境未就绪", "提示用户进入 Play 模式")
+        end
+
+        local located, reason = locateNode(nodeId)
+        if located == nil then
+            return errorJson("NODE_NOT_FOUND", reason, "重新 game_observe，用 filter 找")
+        end
+
+        local cmp, cname = findLuaComponent(located, function(_, c)
+            return type(c.Click) == "function"
+        end)
+
+        if cmp == nil then
+            return errorJson("UNSUPPORTED", "该节点没有可直调的 Lua 点击入口（无 Click 方法）",
+                "该控件只能走射线注入；确认它实现了 IPointerClickHandler")
+        end
+
+        local ok, err = pcall(function() cmp:Click() end)
+        if not ok then
+            return errorJson("GAME_ERROR", "direct 点击执行失败: " .. tostring(err), nil)
+        end
+
+        return okJson(Json.Object({
+            invoked = true,
+            className = cname or Json.Null(),
+            nodeId = nodeId,
+        }))
+    end)
+end
+
+--- 仅供验收 harness 使用：置/清 UIButton 的连点保护（验证 NODE_DISABLED）。
+function GameAgent.TestSetStopClicking(nodeId, value)
+    return guard("TestSetStopClicking", function()
+        if type(nodeId) ~= "string" or nodeId == "" then
+            return errorJson("INVALID_ARGS", "nodeId 不能为空", nil)
+        end
+
+        local located, reason = locateNode(nodeId)
+        if located == nil then
+            return errorJson("NODE_NOT_FOUND", reason, nil)
+        end
+
+        local cmp, cname = findLuaComponent(located, function(name)
+            return name == "UIButton"
+        end)
+
+        if cmp == nil then
+            return errorJson("NODE_NOT_FOUND", "该节点上没有 UIButton 组件", nil)
+        end
+
+        cmp.stopClicking = value == true
+        return okJson(Json.Object({ nodeId = nodeId, className = cname, stopClicking = cmp.stopClicking }))
+    end)
+end
+
+--- 仅供验收 harness 使用：置/清原生 Button 的 interactable（验证置灰 NODE_DISABLED）。
+function GameAgent.TestSetInteractable(nodeId, value)
+    return guard("TestSetInteractable", function()
+        if type(nodeId) ~= "string" or nodeId == "" then
+            return errorJson("INVALID_ARGS", "nodeId 不能为空", nil)
+        end
+
+        local located, reason = locateNode(nodeId)
+        if located == nil then
+            return errorJson("NODE_NOT_FOUND", reason, nil)
+        end
+
+        local cmp = findLuaComponent(located, function(_, c)
+            local okBtn, btn = pcall(function() return c.unity_uibutton end)
+            return okBtn and btn ~= nil
+        end)
+
+        if cmp == nil or cmp.unity_uibutton == nil then
+            return errorJson("NODE_NOT_FOUND", "该节点上没有原生 Button", nil)
+        end
+
+        local ok, err = pcall(function() cmp.unity_uibutton.interactable = value == true end)
+        if not ok then
+            return errorJson("GAME_ERROR", "设置 interactable 失败: " .. tostring(err), nil)
+        end
+
+        return okJson(Json.Object({ nodeId = nodeId, interactable = value == true }))
+    end)
+end
+
+--- 仅供验收 harness 使用：改目标 RectTransform 的尺寸（验证「部分遮挡」下的选点）。
+-- batchmode 固定 640x480，DemoQuick 里 620x640 的居中 Panel 会盖满全屏，
+-- 全屏遮罩 Mask 物理上无处可点；缩小 Panel 让遮罩露出可点区域，
+-- 才能验证「中心被挡 → rect 内采样命中」与「显式 point 被挡即 NODE_OCCLUDED」。
+function GameAgent.TestSetRectSize(nodeId, width, height)
+    return guard("TestSetRectSize", function()
+        if type(nodeId) ~= "string" or nodeId == "" then
+            return errorJson("INVALID_ARGS", "nodeId 不能为空", nil)
+        end
+
+        if type(width) ~= "number" or type(height) ~= "number" then
+            return errorJson("INVALID_ARGS", "width / height 必须是数字", nil)
+        end
+
+        local located, reason = locateNode(nodeId)
+        if located == nil then
+            return errorJson("NODE_NOT_FOUND", reason, nil)
+        end
+
+        local rt = nil
+        local okRt, res = pcall(function()
+            return located.transform:GetComponent(typeof(CS.UnityEngine.RectTransform))
+        end)
+        if okRt then
+            rt = res
+        end
+
+        if rt == nil then
+            return errorJson("NODE_NOT_FOUND", "该节点没有 RectTransform", nil)
+        end
+
+        -- Vector2 被 Lua 侧覆盖成纯 Lua 表（Common/Tools/UnityEngine/Vector2.lua:327），
+        -- 不能构造后赋给 sizeDelta；SetSizeWithCurrentAnchors(axis, float) 不需要构造向量。
+        local okSet, err = pcall(function()
+            rt:SetSizeWithCurrentAnchors(CS.UnityEngine.RectTransform.Axis.Horizontal, width)
+            rt:SetSizeWithCurrentAnchors(CS.UnityEngine.RectTransform.Axis.Vertical, height)
+        end)
+
+        if not okSet then
+            return errorJson("GAME_ERROR", "设置尺寸失败: " .. tostring(err), nil)
+        end
+
+        return okJson(Json.Object({ nodeId = nodeId, width = width, height = height }))
     end)
 end
 
