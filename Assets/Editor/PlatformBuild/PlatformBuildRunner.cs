@@ -168,7 +168,7 @@ public static class PlatformBuildRunner
                 return new List<string>();
             }
 
-            string archiveNote = ArchivePreviousArtifacts(effective, context);
+            string archiveNote = ArchivePreviousArtifacts(context);
             if (!string.IsNullOrEmpty(archiveNote)) context.Messages.Add(archiveNote);
 
             problems = step.Execute(effective, context);
@@ -188,12 +188,17 @@ public static class PlatformBuildRunner
     /// <summary>保留的历史产物归档份数（可用 -keepArchives &lt;n&gt; 覆盖，0 = 不归档）</summary>
     private const int DefaultKeepArchives = 5;
 
+    /// <summary>归档目录名格式：&lt;version&gt;-&lt;yyyyMMdd&gt;-&lt;HHmmss&gt;[-&lt;冲突序号&gt;]</summary>
+    private static readonly System.Text.RegularExpressions.Regex ArchiveStampPattern =
+        new System.Text.RegularExpressions.Regex(@"(\d{8})-(\d{6})(?:-\d+)?$",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
     /// <summary>
     /// 构建前把上一版产物目录整体挪到 &lt;outputDir&gt;-archive/&lt;version&gt;-&lt;timestamp&gt;/，
     /// 保证出问题时能取回上一个可用包（产物目录本身每次构建都会被覆盖）。
     /// 归档失败只告警，不阻断构建。
     /// </summary>
-    private static string ArchivePreviousArtifacts(BuildTargetConfig config, BuildContext context)
+    private static string ArchivePreviousArtifacts(BuildContext context)
     {
         int keep = DefaultKeepArchives;
         string keepArg = GetArgValue("-keepArchives");
@@ -204,7 +209,15 @@ public static class PlatformBuildRunner
         }
         if (keep == 0) return "[归档] -keepArchives 0，跳过产物归档";
 
+        // 安全守卫：outputDir 为空时 Path.GetFullPath("") 会回落当前工作目录（工程根），
+        // 直接归档会把整个工程搬走。必须在 GetFullPath 之前拒绝，并显式挡住工程关键目录。
+        if (string.IsNullOrEmpty(context.OutputDir))
+            return "[归档] 跳过：outputDir 为空（拒绝归档，避免误搬工程目录）";
+
         string outputDir = Path.GetFullPath(context.OutputDir);
+        string guard = GuardArchivableDir(outputDir);
+        if (guard != null) return guard;
+
         if (!Directory.Exists(outputDir)) return null;
         // 空目录无需归档
         if (Directory.GetFileSystemEntries(outputDir).Length == 0) return null;
@@ -213,6 +226,9 @@ public static class PlatformBuildRunner
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
         string version = string.IsNullOrEmpty(context.AppVersion) ? "unknown" : context.AppVersion;
         string target = Path.Combine(archiveRoot, version + "-" + stamp);
+        // 同一秒内重复归档会撞名，Directory.Move 会直接抛异常
+        for (int n = 1; Directory.Exists(target); n++)
+            target = Path.Combine(archiveRoot, version + "-" + stamp + "-" + n);
 
         try
         {
@@ -231,23 +247,146 @@ public static class PlatformBuildRunner
         }
     }
 
-    /// <summary>只保留最近 keep 份归档，其余删除</summary>
+    /// <summary>归档前的目录白名单检查；返回 null = 允许归档，否则返回跳过原因</summary>
+    private static string GuardArchivableDir(string outputDir)
+    {
+        string trimmed = outputDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string root = Directory.GetParent(Application.dataPath).FullName
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        if (trimmed == root)
+            return "[归档] 跳过：outputDir 指向工程根目录";
+        if (trimmed == Path.GetPathRoot(trimmed))
+            return "[归档] 跳过：outputDir 指向文件系统根目录";
+
+        string[] protectedDirs = { "Assets", "Packages", "ProjectSettings", "Library", "Temp", "Logs" };
+        foreach (string p in protectedDirs)
+        {
+            if (string.Equals(trimmed, Path.Combine(root, p), StringComparison.OrdinalIgnoreCase))
+                return "[归档] 跳过：outputDir 指向工程关键目录 " + p;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 只保留最近 keep 份归档，其余删除。
+    /// 必须按归档时间排序：目录名是 &lt;version&gt;-&lt;yyyyMMdd&gt;-&lt;HHmmss&gt;，
+    /// 按字符串 ordinal 排序会退化成按版本号排（"0.10.0" &lt; "0.2.0"），
+    /// 结果是删掉较新的归档、保留旧的 —— 与「保留最近 N 份」的意图相反。
+    /// </summary>
     private static void PruneArchives(string archiveRoot, int keep)
     {
         try
         {
             string[] dirs = Directory.GetDirectories(archiveRoot);
             if (dirs.Length <= keep) return;
-            Array.Sort(dirs, StringComparer.Ordinal);
-            for (int i = 0; i < dirs.Length - keep; i++)
+
+            List<KeyValuePair<DateTime, string>> ordered = new List<KeyValuePair<DateTime, string>>();
+            foreach (string d in dirs)
             {
-                Directory.Delete(dirs[i], true);
-                Debug.Log("[PlatformBuildRunner] 已清理旧归档: " + dirs[i]);
+                DateTime t;
+                // 非本脚本创建的目录（解析不出时间戳）回退目录自身时间，避免误当最旧删掉
+                if (!TryParseArchiveStamp(Path.GetFileName(d), out t))
+                    t = Directory.GetLastWriteTimeUtc(d);
+                ordered.Add(new KeyValuePair<DateTime, string>(t, d));
+            }
+            // 升序：最旧在前，保留尾部 keep 份
+            ordered.Sort((a, b) =>
+            {
+                int c = a.Key.CompareTo(b.Key);
+                return c != 0 ? c : string.CompareOrdinal(a.Value, b.Value);
+            });
+
+            int toDelete = ordered.Count - keep;
+            for (int i = 0; i < toDelete; i++)
+            {
+                Directory.Delete(ordered[i].Value, true);
+                Debug.Log("[PlatformBuildRunner] 已清理旧归档: " + ordered[i].Value);
             }
         }
         catch (Exception e)
         {
             Debug.LogWarning("[PlatformBuildRunner] 清理旧归档失败: " + e.Message);
+        }
+    }
+
+    /// <summary>从归档目录名尾部解析时间戳；解析不出返回 false</summary>
+    private static bool TryParseArchiveStamp(string dirName, out DateTime stamp)
+    {
+        stamp = DateTime.MinValue;
+        if (string.IsNullOrEmpty(dirName)) return false;
+        System.Text.RegularExpressions.Match m = ArchiveStampPattern.Match(dirName);
+        if (!m.Success) return false;
+        return DateTime.TryParseExact(m.Groups[1].Value + "-" + m.Groups[2].Value,
+            "yyyyMMdd-HHmmss",
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out stamp);
+    }
+
+    // ===== 仅归档（不构建）=====
+
+    /// <summary>
+    /// 只执行产物归档，不构建：用于验证归档链路 / 手工归档上一版产物。
+    /// 不校验 ready、不切 Package 集合、不应用宏、不需要 IBuildStep。
+    /// </summary>
+    [MenuItem("Build/Platform/4. 仅归档上一版产物（不构建）")]
+    public static void MenuArchiveOnly()
+    {
+        BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetCatalog.DefaultKey);
+        BuildContext context = BuildContext.Create(config, null, null, null);
+        string note = ArchivePreviousArtifacts(context);
+        Debug.Log("[PlatformBuildRunner] " + (note ?? "[归档] 无上一版产物可归档"));
+    }
+
+    /// <summary>批处理入口：-executeMethod PlatformBuildRunner.ArchiveOnlyFromCommandLine -buildTargetKey &lt;key&gt;</summary>
+    public static void ArchiveOnlyFromCommandLine()
+    {
+        int code = 0;
+        try
+        {
+            string keyArg = GetArgValue("-buildTargetKey");
+            if (string.IsNullOrEmpty(keyArg))
+            {
+                Debug.LogError("[PlatformBuildRunner] 缺少 -buildTargetKey");
+                code = 1;
+            }
+            else
+            {
+                BuildTargetKey key = ParseKey(keyArg);
+                BuildTargetConfig config = key == BuildTargetKey.None
+                    ? null
+                    : LoadCatalog(GetArgValue("-configPath")).Find(key);
+                if (config == null)
+                {
+                    Debug.LogError("[PlatformBuildRunner] 未知或未配置的 -buildTargetKey: " + keyArg);
+                    code = 1;
+                }
+                else
+                {
+                    config = config.Clone();
+                    string appIdOverride = GetArgValue("-appId");
+                    string versionOverride = GetArgValue("-buildVersion");
+                    string outputOverride = GetArgValue("-outputDir");
+                    if (!string.IsNullOrEmpty(appIdOverride)) config.appId = appIdOverride;
+                    if (!string.IsNullOrEmpty(versionOverride)) config.appVersion = versionOverride;
+                    if (!string.IsNullOrEmpty(outputOverride)) config.outputDir = outputOverride;
+
+                    BuildContext context = BuildContext.Create(config, appIdOverride, versionOverride, outputOverride);
+                    string note = ArchivePreviousArtifacts(context);
+                    bool failed = note != null && note.StartsWith("[归档] 失败", StringComparison.Ordinal);
+                    Debug.Log("[PlatformBuildRunner] " + (note ?? "[归档] 无上一版产物可归档（目录不存在或为空）"));
+                    if (failed) code = 1;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[PlatformBuildRunner] 异常: " + e);
+            code = 1;
+        }
+        finally
+        {
+            if (Application.isBatchMode) EditorApplication.Exit(code);
         }
     }
 

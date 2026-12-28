@@ -5,6 +5,7 @@
 #   Tools/build_platform.sh <targetKey> [--validate-only] [--app-id <id>] [--version <x.y.z>]
 #                           [--output-dir <dir>] [--config-path <asset>] [--dry-run] [--skip-switch] [--no-clean]
 #   Tools/build_platform.sh --all-ready [--validate-only] [--dry-run]
+#   Tools/build_platform.sh <targetKey> --archive-only [--output-dir <dir>] [--keep-archives <n>]
 #
 # 说明：
 # - targetKey 见 BuildTargets.asset（当前 7 档位）；可传枚举名（TapTapMiniGame）或下划线写法
@@ -15,6 +16,7 @@
 # - 档位名 / 序号 / packageSet / outputDir 全部由 Tools/build_targets_query.py 从配置源读，
 #   脚本侧不再保留任何档位枚举；新增或改档位只改 BuildTargets.asset（+ 必要时 BuildTargetConfig.cs 枚举）
 # - --dry-run 只打印将执行的命令，不切包、不启动 Unity
+# - --archive-only 只把上一版产物挪进 <outputDir>-archive/，不切集合、不构建、不做符号体检
 # - 每次 Unity 执行前后做 git status 差集，自动还原白名单内的构建副作用并告警白名单外的新增脏文件
 # - 构建失败时自动把 Package 集合切回切换前的状态（--no-rollback 可关闭）
 # - 构建成功后跑 R1 符号体检（Tools/wasm_symbol_check.py）；默认只告警，--strict-symbol-check 才阻断
@@ -40,15 +42,17 @@ SKIP_SWITCH=0
 CLEAN=1
 NO_ROLLBACK=0
 KEEP_ARCHIVES=""
+ARCHIVE_ONLY=0
 SYMBOL_CHECK=1
 SYMBOL_CHECK_STRICT=0
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --all-ready)    ALL_READY=1; shift ;;
         --validate-only) VALIDATE_ONLY=1; shift ;;
+        --archive-only) ARCHIVE_ONLY=1; shift ;;
         --app-id)       APP_ID="$2"; shift 2 ;;
         --version)      VERSION="$2"; shift 2 ;;
         --output-dir)   OUTPUT_DIR="$2"; shift 2 ;;
@@ -212,8 +216,56 @@ rollback_set() {
 # 从 BuildTargets.asset 读 ready=true 的档位（枚举名，交给 Runner 按枚举名解析）
 ready_keys() { query ready-keys; }
 
+# 仅归档：不切集合、不构建、不做符号体检，只把上一版产物挪进 <outputDir>-archive/
+# （验证归档链路 / 手工归档用）
+archive_only() {
+    local key="$1"
+    # 档位必须存在（未知档位由查询器报错）
+    query package-set "$key" >/dev/null || return 1
+
+    local unity
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        unity="$(find_unity)" || return 1
+    else
+        unity="<UNITY>"
+    fi
+
+    local cmd=("$unity" -batchmode -quit -projectPath "$ROOT_DIR"
+        -executeMethod PlatformBuildRunner.ArchiveOnlyFromCommandLine
+        -buildTargetKey "$key")
+    [[ -n "$APP_ID" ]] && cmd+=("-appId" "$APP_ID")
+    [[ -n "$VERSION" ]] && cmd+=("-buildVersion" "$VERSION")
+    [[ -n "$OUTPUT_DIR" ]] && cmd+=("-outputDir" "$OUTPUT_DIR")
+    [[ -n "$CONFIG_PATH" ]] && cmd+=("-configPath" "$CONFIG_PATH")
+    [[ -n "$KEEP_ARCHIVES" ]] && cmd+=("-keepArchives" "$KEEP_ARCHIVES")
+
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] ${cmd[*]}"
+        return 0
+    fi
+
+    local log_dir log rc=0 status_before
+    log_dir="$(cd "${ROOT_DIR}/.." && pwd)"
+    log="${log_dir}/${key}-archive.log"
+    echo "[build_platform] === ${key} 仅归档 ==="
+    echo "[build_platform] Unity 日志: ${log}"
+    # Unity 启动即可能写 ProjectSettings / 插件资产，必须与构建路径一样做副作用还原
+    status_before="$(mktemp)"
+    git_status > "$status_before"
+    "${cmd[@]}" -logFile "$log" || rc=$?
+    restore_side_effects "$status_before"
+    rm -f "$status_before"
+    grep -E "\[PlatformBuildRunner\]|\[归档\]" "$log" | tail -10 || true
+    return "$rc"
+}
+
 run_one() {
     local key="$1"
+    if [[ "$ARCHIVE_ONLY" -eq 1 ]]; then
+        archive_only "$key"
+        return $?
+    fi
+
     local set_name
     # 未知档位由查询器报错并列出配置里现有的全部档位（不再硬编码清单）
     if ! set_name="$(package_set_for "$key")"; then
@@ -292,7 +344,9 @@ run_one() {
     # R1 符号体检：链接期被插件豁免的缺失符号在这里暴露（§7 第 10 条）
     # 默认只告警不阻断构建（出包本身有价值：可归档、可验证流水线）；
     # 真正的硬门禁在上传侧 —— Tools/taptap_upload.sh 会现场重扫并拒绝上传缺失符号的包。
-    if [[ "$SYMBOL_CHECK" -eq 1 ]]; then
+    # validateOnly 没有产出新包，体检只会扫到上一版残留产物并覆盖其 symbol-report.json，
+    # 结论与本次构建无关，必须跳过。
+    if [[ "$SYMBOL_CHECK" -eq 1 && "$VALIDATE_ONLY" -eq 0 ]]; then
         # 体检目录必须与 Runner 实际产物目录一致：命令行覆盖优先，否则读配置里的 outputDir
         # （不再写死 ../TapTapBuild —— 多档位连跑时旧写法会检错目录）
         local out_dir=""
