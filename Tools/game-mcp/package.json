@@ -1,0 +1,27 @@
+{
+  "name": "game-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GAP v1 的无状态 MCP 网关：把 Unity Editor 里的 game-agent 桥暴露成固定 13 个 MCP 工具。",
+  "type": "module",
+  "bin": {
+    "game-mcp": "dist/game-mcp.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/gateway-regress.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}
