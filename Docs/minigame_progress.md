@@ -223,6 +223,7 @@
 | 2026-12-25 | **产物校验口径**：结构性硬校验（两个 zip / 三件套 / 符号归属 / `deviceOrientation` 与 Profile 一致 / `wasm.br` 6MB·10MB 与 `game.zip` 60MB 阈值）；`showStatusBar`/`networkTimeout` 缺失记 NOTE；文本扫描（localhost/ws:///http/wx.）统一 WARN | 实跑命中全是 Unity loader / emscripten 框架 / 微信兼容层自带文本（业务逻辑在 wasm 内扫不到）；`showStatusBar`/`networkTimeout` 官方可选、插件 2.0.22 不写 |
 | 2026-12-25 | **构建后必须还原插件副作用**：`ProjectSettings.asset`（`webGL*` + 宏 `MOREMOUNTAINS_NICEVIBRATIONS`）、TMP 字体、Sirenix meta、`XLuaGen/link.xml`、`UnityConnectSettings.asset` 一律 `git checkout`；`Assets/TJ-WASM-SDK-V2/` 进 `.gitignore` | 只提交 `TapTapBuild*.cs`、`TapTapArtifactValidator.cs`、`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset`（Appid 清空）、`.gitignore`、Docs |
 | 2026-12-25 | **导出用占位 AppID `taptap_minigame_test` 只在内存覆盖**（`-tapTapAppId`），不写进 `MiniGameConfig.asset` | 避免把假 AppID 提交/误发；正式 AppID 到了填资产或传参即可 |
+| 2026-12-28 | **D-A1~D-A4：无自研后端也要账号登录 → 方案 A（云函数 + BaaS），统一选腾讯云开发 CloudBase HTTP 云函数**（[minigame_cloud_auth_design.md](./minigame_cloud_auth_design.md)） | 四端 code 换 openid 需 AppSecret，不可放客户端；各家平台云能力不通用（抖音云函数白名单、TapTap 需 TDS 工单、4399 无），故统一 HTTP 云函数入口；客户端唯一替换点 `IAuthBackend`→`CloudAuthBackend`，UI/状态机/Provider 零改动；云存档一期走 CloudBase `server` Provider，TapTap 原生 `TapCloudSave` 后置；C1–C3 约 2~2.5 人日，排在 T5 |
 
 ---
 
