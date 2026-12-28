@@ -16,6 +16,7 @@ local UIConfig = {
 	[UIWindowNames.DemoMain] = "UI.Demo.DemoMain.Config",
 	[UIWindowNames.DemoQuick] = "UI.Demo.DemoQuick.Config",
 	[UIWindowNames.DemoSecond] = "UI.Demo.DemoSecond.Config",
+	[UIWindowNames.DemoTips] = "UI.Demo.DemoTips.Config",
 
 	-- 通用消息提示条（UIUtil.ShowTips 依赖）
 	[UIWindowNames.UICommonMessageBar] = "UI.UICommonMessageBar.Config",

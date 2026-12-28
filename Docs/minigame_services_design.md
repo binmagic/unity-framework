@@ -1,6 +1,6 @@
 # 小游戏统一服务层设计：广告（云存档 / 排行榜 / 成就预留）
 
-> 状态：设计定稿（待评审）· **S1+S2 已落地（2026-12-25，S1 编译 0 error + Mock 冒烟 25/25；S2 playmode 全流程 13/13，见 §9.1/§9.2）** · 日期：2026-12-25 · **同日范围收窄：本期只接广告，云存档/排行榜/成就暂不接（用户拍板，D11）**
+> 状态：设计定稿（待评审）· **S1+S2 已落地（2026-12-25，S1 编译 0 error + Mock 冒烟 25/25；S2 playmode 全流程 13/13，见 §9.1/§9.2）** · **2026-12-28 合并 master（LianLian→Demo）后广告入口迁 DemoMain，playmode 9/9，见 §9.3** · 日期：2026-12-25 · **同日范围收窄：本期只接广告，云存档/排行榜/成就暂不接（用户拍板，D11）**
 > 范围：四平台（微信 / 抖音 / TapTap / 4399）× **广告**；云存档/排行榜/成就的事实核查与设计要点保留在 §10「预留设计」，后续接入时按 §8 扩展 SOP 走，架构零改动
 > 上游：[minigame_plan.md](./minigame_plan.md) §1.3 能力矩阵 / §4 平台明细；[minigame_technical_design.md](./minigame_technical_design.md) §3 PlatformServices 构想
 > 关联：[taptap_implementation_plan.md](./taptap_implementation_plan.md) T4/T5、D4 决策；台账 [minigame_progress.md](./minigame_progress.md)
@@ -337,6 +337,26 @@ POST /mg/ad/grant   {uid, unitId, sceneTag, ended} → {ok}   # 风控：限频/
 - **事件链时延**：`SendDataToGame` 入队 → `Sdk.OnUpdate`（GameEntry.Update 每 0.25s 慢逻辑）才 HandleEvent→Fire→Lua；playmode 断言必须跨帧轮询，不能同步断言。
 - **启动链可批处理 playmode**：AppStartupLoading 简化版十状态直通（ConnectGame/Login 直接标记完成，PushInit 走 MockServer），末态开 LianLianMain+LianLianDebug，无后端依赖；launcher 场景 `Assets/launcher.unity`。
 - **窗口访问**：`UIManager:GetWindow(name)` → window.View.ctrl；窗口创建异步（LoadResAsync），断言前需等 View.activeSelf。
+
+> ⚠️ 上述 S2.1 事实中 LianLian 相关条目（广告入口/复活事件/Toast/启动链末态）已随 master 合并失效，见 §9.3；其余（Ctrl 无状态/配置表格式/caps.platform/埋点/事件链时延/窗口访问）仍有效。
+
+### 9.3 master 合并与广告入口 Demo 迁移（2026-12-28）
+
+**背景**：master `b4dfe6f`（12-24）用 Demo 演示流程整体替换 LianLian 模块（521 文件，-48712 行），启动链末态改开 `DemoLoading`（1.5s→`DemoMain`）；S2（12-25）广告入口恰落在 LianLianRevive。合并 origin/master 6 提交（merge `b885210`，含美术规范文档×2、数据表规范+xlsx2json 工具×3），接受 LianLian 删除，广告入口迁 Demo。**服务层（C# MiniGameServices/MiniGameManager/配置表/EventId/SDKManager）零改动**。
+
+| 项 | 落点 | 说明 |
+|---|---|---|
+| 广告入口 | `UI/Demo/DemoMain/DemoMainView.lua` + `DemoMain.prefab` | prefab 克隆 QuickBtn 子树加 `Content/AdBtn`（锚点 y=0.22，绿底，文案"看视频得奖励"）；Demo View-only 惯例（Ctrl=nil）：OnEnable 按 `IsAdEnabled("reward")` 显隐 + 预热 prepare；`OnAdClick`→`RequestRewardAd("reward","demo_main",cb)`，ended==true→DemoTips 奖励文案，否则 `GetAdErrorDesc` 降级 |
+| 通用降级文案 | `MiniGameManager:GetAdErrorDesc(errCode)` | 错误码 0~9→文案映射收进管理器（0 返回 nil，99 等未知码兜底"广告播放失败"），业务侧不再各自维护——兑现 S2 提交说明中"第二个广告场景出现时再抽"的约定 |
+| DemoTips | `UI/Demo/DemoTips/`（Config+View+prefab，Dialog 层，UIWindowNames/UIConfig 已注册） | 轻量提示弹窗：读 userdata.desc，1.5s 自动关闭，点遮罩提前关闭；prefab 克隆 DemoQuick |
+| playmode 验收 | `MiniGameAdFlowPlaymodeTest.cs` | 改驱动 DemoMain.OnAdClick；钩子捕获 OpenWindow(DemoTips)/PostEventLog.Record/MiniGameServiceHandle；**PASS=9/FAIL=0、0 异常**（发奖/cancel/no-fill/caps 显隐+恢复） |
+
+**合并冲突处理**：`.gitignore`/`Assets/CLAUDE.md` 内容冲突（前者两段都留；后者目录树根名保 `unity-framework/`、美术规范示例取 master 新版 `_Art_Demo`）；4 个 LianLian 文件 modify/delete 接受删除；`GameMain.lua`/`EnumType.lua` 自动合并正确（MiniGameManager Init/Delete 与 TableName.MiniGameAdConfig 保留，LianLianManager 引用随 master 删除）。
+
+**发现的坑（重要）**：
+- **UICommonMessageBar 不可用**：4 个嵌套 prefab guid（`dfc88739…`/`33d7bcc7…`/`24bec883…`/`2a036c05…`）在 master 与分叉点均不存在（SLG 组件早删），开窗即 `MissingComponentException`（占位节点有 Graphic 无 CanvasRenderer，GraphicRaycaster 每帧报错）+ BarItem AddComponent 失败。迁移初版用 `UIUtil.ShowAlHelpTips` 降级提示，playmode 暴露后改自建 DemoTips。**将来修复通用消息条需先重建嵌套 prefab**。
+- **数据表新规范**：master 引入 `Assets/.claude/datatable-pipeline.md` + `Tools/xlsx2json`（excel 源→导出流水线，生成物禁止手改），但仓库尚无 `excel/` 源目录（来源分支名 datatable-rules-only）。`minigame_ad_config.lua` 目前手写，格式与生成物完全一致（c_sound.lua 同款 index+data），流水线就绪后补 excel 源走工具导出即可无缝替换。
+- **Unity 副作用**：playmode 渲染回写字体图集（NotoSansSC-Bold SDF.asset）与 ProjectSettings 宏噪声，均已还原；master 带入的 CLAUDE.md 文件由 Unity 补生成 meta 后入库。
 
 ---
 

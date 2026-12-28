@@ -6,7 +6,8 @@
 --          "MiniGameServiceHandle"；广告薄封装（AdRewardPrepare/AdRewardShow/AdBanner*/AdInterstitialShow，
 --          reqId 自增 + pending 回调表）；同步读 GetCaps/IsAdRewardReady/GetLastResult；
 --          配置读取 GetAdConfig/GetAdUnitId/IsAdEnabled（caps × minigame_ad_config 双重判定）；
---          RequestRewardAd 一站式编排（启用检查→未就绪先 prepare→show→ended==true 埋点 ad_reward_grant→回调）
+--          RequestRewardAd 一站式编排（启用检查→未就绪先 prepare→show→ended==true 埋点 ad_reward_grant→回调）；
+--          GetAdErrorDesc 错误码→通用降级文案（业务侧不再各自维护映射）
 -- [POS]: DataCenter 模块的小游戏统一服务层管理器（D11：本期只接广告；云存档/排行榜/成就预留），
 --        注册于 DataCenter.Managers（懒加载单例）；GameMain.Start 点火 Init（启动即订阅，先于任何服务调用）
 -- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md；命令/键/payload 契约与 Docs/minigame_services_design.md §3 一致
@@ -145,6 +146,22 @@ local function IsAdEnabled(self, adType)
     return cfg ~= nil and cfg.enabled and cfg.unitId ~= ""
 end
 
+--- 错误码 → 通用降级文案（IAdService 错误码 0~9；0=成功返回 nil，业务只判 errCode==0 且 ended==true 发奖）
+local AD_ERROR_DESC = {
+    [1] = "广告未开通",
+    [2] = "请先登录",
+    [3] = "网络异常，请稍后再试",
+    [4] = "需要看完视频才能获得奖励",
+    [5] = "暂无广告库存，请稍后再试",
+    [6] = "操作过于频繁，请稍后再试",
+    [7] = "广告位未配置，请稍后再试",
+    [8] = "服务异常，请稍后再试",
+}
+local function GetAdErrorDesc(self, errCode)
+    if errCode == 0 then return nil end
+    return AD_ERROR_DESC[errCode] or "广告播放失败，请稍后再试"
+end
+
 --- 一站式激励视频：启用检查 → 未就绪先 prepare → show → ended==true 埋点 → callback(payload)
 --- callback 收统一 payload {errCode, data:{ended,...}}；未启用时合成 errCode=1(UNSUPPORTED)/7(CONFIG)，
 --- 业务只判 errCode==0 且 data.ended==true 才发奖（D6）。sceneTag 透传回，用于「哪个场景发的奖」。
@@ -248,6 +265,7 @@ MiniGameManager.GetLastResult = GetLastResult
 MiniGameManager.GetAdConfig = GetAdConfig
 MiniGameManager.GetAdUnitId = GetAdUnitId
 MiniGameManager.IsAdEnabled = IsAdEnabled
+MiniGameManager.GetAdErrorDesc = GetAdErrorDesc
 MiniGameManager.RequestRewardAd = RequestRewardAd
 MiniGameManager.NextReqId = NextReqId
 MiniGameManager.SendAdCommand = SendAdCommand
