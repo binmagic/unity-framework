@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿，M2/M3/M4 回归均 pass）；下一步 M6 Pack 与自定义能力。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿）；M6 Pack 与自定义能力已完成（§8，含端到端验收，38 项全绿，M2/M3/M4/M5 回归均 pass）；下一步 M7 网关 game-mcp。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -297,6 +297,26 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 | T6.5 | 桥侧 `invoke` | 逐步执行 `ui.click / ui.input / ui.set / ui.drag / ui.wait`（复用 M3 / M5 原语），非注入步骤回调 `GameAgent.Evaluate`；**每步之间重新 `Resolve` / 取状态**（macro 内部不用外部 `expectSeq`）；失败即停，返回已完成步骤 + 失败步详情（`stepIndex / nodeId / code / hint`） | T6.4、T3、T5 | macro 失败即停且可定位；`dryRun` 不产生任何注入 |
 | T6.6 | `manifest` / `describe` | `Manifest(section)`、`Describe(kind, id)`；默认只回 id + 一句话，`detail=true` 才带 schema | T6.1 | 能力目录可枚举、可详情 |
 | T6.7 | 首个 Pack | `Util/GameAgent/Pack/LianLianPack.lua`：一条真实 query + 一条 macro + 别名表 + summary + state provider（`flow` 未注册时为空，观察仍可用）；`hints` 因 `GuideManager` 为存根先降级为空，只保留 `IsCanOpenUI` 结果作为 `blocking` 提示 | T6.3、T6.5 | **新增一条 query + 一条 macro 只改 Pack 文件**，桥与网关零改动 |
+
+**落地结果（已完成）**：`m6-pack-verdict.json` = `{"pass":true,"failures":0}`，`pack-smoke.mjs` 38 项全绿；同轮复跑 M2（21+2 项）、M3（24 项）、M4（26 项）、M5（29 项）回归均 `pass: true`。
+
+- T6.1 注册：`Registry.lua`。命名空间保留前缀 `ui. / core. / gm.`，内建项走 `RegisterBuiltin*` 绕过；`gm.*` 需桥 `allowGm` 打开才允许注册。注册失败 = 留痕（`Registry.Errors` + `Logger.LogError`）+ `error()`，**当场炸，不带病上线**。风险缺省按 `state_changing`（宁可高估）。`bypassUi` 缺省按 kind 推：handler 在 Lua 内执行完桥无法保证没绕过 UI，默认 `true`；macro 的注入步骤由桥执行，默认 `false`——必须与 `Plan.Build` 一致，否则 `describe` 会骗 Agent。
+- T6.2 schema：`Schema.lua`。受限子集 `string / int / number / bool / enum / array / object`；字段名排序保证「同时缺两个必填字段」时报错稳定；未知字段忽略不报错；`int` 接受 `3.0` 拒绝 `3.5`；字符串长度按 UTF-8 字符计。`CheckDeclaration` 供注册期校验（type 合法性、enum 必须有 values、min ≤ max、嵌套递归）。
+- T6.3 query：`GameAgentQuery.cs` + `CoreQueries.lua`。**只有 `params` 参与 schema 校验**，`cursor / limit` 归桥侧数组分页——两者混在一起会让 `core.logs` 这种自己声明了 `limit` 的查询把分页参数当成自己的参数。`atSeq` 由桥补（Lua 不知道桥全局 seq）。未注册 id 回 `NODE_NOT_FOUND` 而不是空数据。
+- T6.4 Plan / Evaluate：`Plan.lua`。动词参数收进 `params` 子对象（步骤自身的 `kind`（`ui.set`）与 set 动词的 `kind` 参数（`toggle/slider/select`）**同名撞车**，平铺必然冲突），桥按 `verbParams.<verb>` 组装 act 请求，与契约完全同构。`{{param}}` 整串时保留原类型、嵌在字符串里时按 `tostring` 拼；`@alias` **不在 Plan 阶段展开**（每步之间要重新 Resolve，提前展开会把「此刻的 nodeId」固化成「声明时的 nodeId」）。`emit` 的 `gameplay.` 前缀在 Build 与 Evaluate 两处都拦——Evaluate 是独立入口，不能假设 step 一定出自 Build。
+- T6.5 桥侧 invoke：`GameAgentInvoke.cs`。状态机由主线程泵逐帧推进，**不在 act / wait 的延迟回执回调里直接启动下一步**（那会让 Pending 列表边遍历边增长）；回调只记结果，下一步由自己的 Tick 启动，每步之间天然隔一帧，正好满足「每步之间重新 Resolve / 取状态」。macro 内部不用外部 `expectSeq`（只用于 invoke 整体前置校验）。**dryRun 必须把 `dryRun: true` 透传给 act 请求**——不带的话 act 会真的注入，「零注入」就是一句空话。
+- T6.6 manifest / describe：`GameAgentQuery.cs` + `GameAgentMain.lua`。默认只回 id + 一句话，`detail=true` 才带 schema；`describe` 额外回 `execKind`（`macro` / `handler`），否则 Agent 分不清 `steps` 是「待执行的声明」还是「已经在 Lua 里跑完了」。别名条目用 `entryId` 兜底读 `decl.alias`（`RegisterAlias(alias, nodeId, title)` 存的是 `alias` 字段，直接读 `decl.id` 会让整个 aliases 段没有 id）。`gm` 未开启时 manifest 不可见、describe / query / plan 一律 `POLICY_DENIED`。
+- T6.7 首个 Pack：`Pack/LianLianPack.lua`（别名表 3 条 / query `lianlian.guide` / macro `lianlian.openQuick` / handler `lianlian.echo` / summary / state provider / hints provider / 事件类型 / playbook）。`flow` 由窗口栈推导并如实标 `machine = "window-stack"`——本工程没有业务状态机，别让 Agent 误以为有。全部 `pcall` 判空：引导管理器在本工程是存根，取不到就回 `null`，不编造。
+- 验收夹具（不进 Pack、不进 manifest）：`GameAgent.TestRegisterFixture / TestUnregister / TestSwapHints`。数组分页必须靠夹具才验得到（内建 `core.*` 全回对象）；`hints` 必须换探针才验得到（Pack 的 hints 在本工程恒为空，「空数组」与「没接上提供者」在快照里长得一模一样）。`TestSwapHints` 探针验证时两次 `observe` 要用不同 `detail`——桥对 observe 有单槽 100ms 节流缓存，同参数连读两次只会拿到同一份快照。
+- 实现踩坑（已修）：① `runQuery` 原来靠中文消息前缀反推错误码，`string.sub(err, 1, 9)` 按字节切只拿到「参数不」，永远匹配不上「参数不符」——改为直接返回 code；② `M6PackHarness` 的 Lua 文件通道用 `GameAgentJson.From(string)` 塞 ack，那造的是「字符串节点」不解析，客户端读 `ack.json.ok` 永远是 undefined——改为 `TryParse` 后再塞；③ `RunDryRun` 调 `RecordStepResult` 前没对齐 `pending.Index`，dryRun 的每一步都被记成第 0 步的形状。
+
+### 8.1 M6 遗留（进 M7 / M8 / M9）
+
+- `screenshot` 仍未实现，回 `UNSUPPORTED`（M9 的 T9.1，需前置 spike）。M2 / M4 冒烟里「未实现方法仍回 UNSUPPORTED」的断言已从 `query` 换成 `screenshot`。
+- 虚拟列表（`UILoopListView2` 等）cell 键、页签 / `UIScrollPage` 的 `select` 仍只在 M5 的夹具里有基础覆盖，T5.4 的 cellKey 提取器留到夹具二期。
+- 策略闸目前只按 Pack 声明的 `risk` 与 `ProjectSettings/game-agent-policy.json` 的 deny 规则判；完整五级风险分级、限流（30 req/s、120 动作/min）与审计落盘在 M8（T8.1 / T8.2）。
+- `Registry.RegisterPolicy` 已实现但首个 Pack 未使用；`requireConfirmRisk` 的「需用户确认后带 `confirm` 重试」语义要等网关侧（T7.5）才闭环。
+- 单元测试套件（`Assets/Editor/GameAgent/Tests/`）待 M8 的 T8.3；本轮 M6 的 Lua 侧逻辑靠隔离自测（Schema / Registry / Plan 60 项、Pack 注册 28 项、`GameAgentMain` 入口 52 项）兜底。
 
 ## 9. M7 网关 game-mcp（3–4 人日，可与 M2–M6 并行）
 

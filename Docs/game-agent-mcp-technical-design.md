@@ -223,10 +223,12 @@ Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然�
   GameAgentPolicy.cs      风险分级 + gm 闸 + `ProjectSettings/game-agent-policy.json` deny 规则〔M3〕
   GameAgentEvents.cs      桥侧事件环（512 条 / 1MB / 单条 ≤4KB）、Lua 增量拉取、`logMessageReceived` 并入、`events` 方法、`CollectSince / CollectEffects`〔M4〕
   GameAgentWait.cs        `wait` 四条件（stable / node / event / ms）逐帧判定、延迟响应、超时附快照、暂停即回 GAME_PAUSED〔M4〕
+  GameAgentQuery.cs       `query` / `manifest` / `describe` 三个只读 method：参数转发、gm 闸同步、atSeq 补齐、数组分页（cursor/limit）〔M6〕
+  GameAgentInvoke.cs      `invoke`：Lua 出计划 → 桥逐步执行（复用 M3/M5 原语 + Evaluate 回调）、每步之间重新 Resolve、失败即停、dryRun 零注入〔M6〕
   GameAgentCapture.cs     帧末截图、降采样〔M9〕
   GameAgentLua.cs         LuaEnv.Global.GetInPath<LuaFunction> + Call<string> 统一包装；`GameAgent.*` 首次取不到时懒加载 provider
   GameAgentMenu.cs        菜单：开关、端口查看、导出 manifest 快照、allowGm 开关（EditorPrefs）
-  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器、M3 动作验收执行器、M4 事件验收执行器（可重跑）
+  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器、M3 动作验收执行器、M4 事件验收执行器、M5 动词验收执行器（含夹具构建）、M6 Pack 验收执行器（可重跑）
   Tests/                  帧编解码 / JSON / 协议层 / 契约一致性的 EditMode 单测
 
 Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（不新建顶层目录）
@@ -240,10 +242,11 @@ Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（�
   Provider/Digest.lua     规范化串 + FNV-1a 32 位
   Provider/Snapshot.lua   五视图组装与裁剪
   Provider/EventBuffer.lua  事件环 Lua 半边：512 条环形缓冲、窗口开关轮询 diff、toast 文本轮询、Logger.LogError 透传包装、PushEvent〔M4〕
-  Registry/*.lua          RegisterQuery / RegisterAction / RegisterAlias / RegisterSummary / RegisterPolicy
-  Plan.lua                动作计划生成（macro 展开、参数代入）与条件评估
-  Schema.lua              参数校验（类型/必填/范围/枚举）与 describe 输出
-  Pack/（可选）            本游戏 Pack：LianLianPack.lua 等
+  Registry.lua            Pack 注册 API：RegisterQuery / RegisterAction / RegisterAlias / RegisterSummary / RegisterStateProvider / RegisterHintsProvider / RegisterPolicy / RegisterPlaybook / RegisterEventType；注册期校验（必填字段、保留前缀、schema 合法性）、能力目录查询、别名解析〔M6〕
+  Schema.lua              参数校验（类型/必填/范围/枚举/嵌套）与 describe 输出；另含注册期声明校验 CheckDeclaration〔M6〕
+  Plan.lua                动作计划生成（macro 展开、`{{param}}` 代入、步骤校验）与条件评估（flow.expect / query.check / emit）〔M6〕
+  CoreQueries.lua         内建 core.* 查询注册（core.session / flow / logs / errors / config），全部判空〔M6〕
+  Pack/（可选）            本游戏 Pack：LianLianPack.lua 等（换游戏只重写这里，桥与网关零改动）
 
 Tools/game-mcp/                             网关（独立 Node 工程，同仓但非 Unity 资产；已定不拆独立仓库）
   src/bridge/*            会话发现、WS 客户端、重连、协议映射
@@ -256,6 +259,8 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
   scripts/observe-smoke.mjs  M2 观察冒烟（Node ≥ 22，零依赖，带契约心跳）
   scripts/act-smoke.mjs      M3 动作冒烟（Node ≥ 22，零依赖，带契约心跳 + lua/pause/resume 文件通道）
   scripts/events-smoke.mjs   M4 事件与等待冒烟（Node ≥ 22，零依赖，带契约心跳 + lua/pause/resume/unity-error 文件通道）
+  scripts/verbs-smoke.mjs    M5 动词冒烟（input / set / drag，29 项；带 lua/pause/resume 文件通道）
+  scripts/pack-smoke.mjs     M6 Pack 冒烟（manifest / describe / query / 注册期校验 / alias / invoke，38 项；带 lua 文件通道）
   bin/game-mcp            init / doctor 子命令
 ```
 
@@ -503,15 +508,26 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 | `DrainEvents(lastLseq)` | 拉取 Lua 侧事件缓冲新增条目 |
 | `Policy()` | Pack 声明的策略段（deny 列表、risk 覆盖） |
 
-Pack 注册 API（`Util/GameAgent/Registry`）：
+Pack 注册 API（模块 `Util.GameAgent.Registry`，单文件 `Registry.lua`；Pack 文件 `require` 它，或由 `GameAgentMain` 把表传给 Pack 的注册函数）：
 
-- `GameAgent.RegisterQuery{ id, title, summary, params, result, cost, fn }`
-- `GameAgent.RegisterAction{ id, title, summary, params, result, risk, availableIn, kind = "macro"|"handler", steps | fn, bypassUi, examples }`
-- `GameAgent.RegisterAlias("@nav.shop", "Main#Panel/BtnShop", "打开商店")`
-- `GameAgent.RegisterSummary(fn)`、`RegisterStateProvider(fn)`、`RegisterHintsProvider(fn)`、`RegisterPolicy{...}`、`RegisterPlaybook{ id, title, steps }`
+- `Registry.RegisterQuery{ id, title, summary, params, result, cost, fn }`；内建 `core.*` 走 `RegisterBuiltinQuery`（绕过保留前缀检查）
+- `Registry.RegisterAction{ id, title, summary, params, result, risk, availableIn, kind = "macro"|"handler", steps | fn, bypassUi, examples }`
+- `Registry.RegisterAlias("@nav.shop", "Main#Panel/BtnShop", "打开商店")`
+- `Registry.RegisterSummary(fn)`、`RegisterStateProvider(fn | { id, title, fn })`、`RegisterHintsProvider(fn)`、`RegisterPolicy{...}`、`RegisterPlaybook{ id, title, steps }`、`RegisterEventType{ id, title, summary, data }`
 - `GameAgent.PushEvent(type, data)`（写入 Lua 事件缓冲，供桥拉取）
-- 声明校验：注册时即校验必填字段与 id 命名空间（禁占用 `ui./core./gm.` 保留前缀，除非 `gm.` 且桥 `allowGm` 打开）；`risk` 缺省按 `state_changing`（设计草案 §3.4）。
+- 声明校验：注册时即校验必填字段与 id 命名空间（禁占用 `ui./core./gm.` 保留前缀，除非 `gm.` 且桥 `allowGm` 打开）；`risk` 缺省按 `state_changing`（设计草案 §3.4）；`bypassUi` 缺省按 kind 推（handler `true` / macro `false`，与 `Plan.Build` 保持一致）；自定义事件类型必须 `gameplay.` 前缀（否则 Pack 可以伪造 `window.opened` / `toast`）。
 - `params` schema 用受限子集：`string / int / number / bool / enum / array / object`，字段含 `required / default / min / max / values / desc`，供 `Schema.lua` 做校验与 `describe` 输出。
+
+M6 落地补充（实现与设计草案的差异 / 踩坑）：
+
+- **`query` 的参数分层**：`params` 是查询自己的参数（参与 schema 校验），`cursor / limit` 是桥侧数组分页，**不下发给 Lua**。混在一起会让 `core.logs` 这种自己声明了 `limit` 的查询把分页参数当成自己的参数。
+- **步骤形状**：动词参数收进 `params` 子对象，桥按 `verbParams.<verb>` 组装 act 请求。原因是步骤自身的 `kind`（`ui.set`）与 set 动词的 `kind` 参数（`toggle/slider/select`）同名，平铺必然撞车。`until` 是 Lua 关键字，Pack 必须写 `["until"] = "stable"`。
+- **`@alias` 不在 Plan 阶段展开**：macro 每步之间要重新 Resolve，提前展开会把「此刻的 nodeId」固化成「声明时的 nodeId」，窗口一改版就全错。
+- **invoke 的推进位置**：下一步由 `GameAgentInvoke.Tick` 启动，**不在 act / wait 的延迟回执回调里启动**（那会让 Pending 列表边遍历边增长）；回调只记录结果。
+- **invoke dryRun 必须把 `dryRun: true` 透传给 act 请求**，否则 act 会真的注入，「零注入」不成立。
+- **错误码不靠中文消息前缀反推**：`runQuery` 直接返回 code。`string.sub(err, 1, 9)` 按字节切只拿到「参数不」，永远匹配不上「参数不符」（UTF-8 下 4 个汉字是 12 字节）。
+- **验收文件通道**：`GameAgentJson.From(string)` 造的是「字符串节点」不解析，ack 里要先 `TryParse` 再塞，否则客户端读 `ack.json.ok` 永远是 `undefined`。
+- **observe 节流缓存**：单槽、key = `view/window/node/detail`、100ms、事件环新增即作废。验收里连读两次同参数快照只会拿到同一份（探针类断言必须换 key）。
 
 加载与容错：
 
