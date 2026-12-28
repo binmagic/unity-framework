@@ -12,6 +12,9 @@
  *
  * M3 起 TrySnapshot 也供 GameAgentAct 复用（动作前置解析与动作后回执都要拿快照），
  * 动作路径必须 bypassCache，否则节流窗口内会拿到动作前的旧快照。
+ *
+ * M4 起 TrySnapshot 取快照前先拉一次事件环（GameAgentEvents.Pump），保证契约要求的
+ * 「快照的 seq ≥ 已发生事件」；BuildStateSummary 抽成公共方法供 act 回执与 wait 结果共用。
  */
 
 using System;
@@ -41,6 +44,9 @@ public static class GameAgentObserve
 
     private static long cachedAtTicks;
 
+    /// <summary>缓存建立时的事件入环计数；变了就说明缓存已落后于事件，必须重采。</summary>
+    private static long cachedAppendedCount;
+
     /// <summary>seq 由桥统一分配（契约 Snapshot.seq）。M2 无事件环，先按 observe 次数单调递增。</summary>
     private static long seqCounter;
 
@@ -67,6 +73,7 @@ public static class GameAgentObserve
         cachedKey = null;
         cachedResult = null;
         cachedAtTicks = 0;
+        cachedAppendedCount = 0;
         DigestHistory.Clear();
         DigestHistoryOrder.Clear();
     }
@@ -140,10 +147,16 @@ public static class GameAgentObserve
             view = "screen";
         }
 
+        // 契约要求「observe 的 seq ≥ 已发生事件」：取快照前先把 Lua 事件缓冲拉进桥事件环，
+        // 这样本次分配的 seq 一定大于此前所有事件的 seq。
+        GameAgentEvents.Pump(false);
+
         // 节流：同参数在窗口内直接回缓存（用当次请求的 id 重新包信封）
+        // 但缓存期间若已有新事件入环，缓存的 seq 就落后于事件了——必须重采。
         string key = view + "\n" + (window ?? string.Empty) + "\n" + (node ?? string.Empty) + "\n" + detail;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (!bypassCache && cachedResult != null && key == cachedKey)
+        if (!bypassCache && cachedResult != null && key == cachedKey &&
+            cachedAppendedCount == GameAgentEvents.AppendedCount)
         {
             double ageMs = ElapsedMs(cachedAtTicks, now);
             if (ageMs < ThrottleMs)
@@ -255,8 +268,75 @@ public static class GameAgentObserve
         cachedKey = key;
         cachedResult = result;
         cachedAtTicks = now;
+        cachedAppendedCount = GameAgentEvents.AppendedCount;
 
         return true;
+    }
+
+    // ------------------------------------------------------------------
+    // level-0 状态摘要（act 回执与 wait 结果共用）
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 由快照抽出 level-0 状态摘要：flow + 窗口 id 列表 + flags + 正在过渡的窗口。
+    /// 让 Agent 不必为「确认结果」再调一次 observe。
+    ///
+    /// transitioning 是 M4 补的：wait(until=stable) 等不到收敛时，光看 flags.busy=true
+    /// 只能知道「有东西在动」，不知道是谁。工程里一个永远打不开的窗口（预制体与 Lua
+    /// 路径不匹配，State 卡在 Loading）就能让 busy 永久为真——没有这一项 Agent 无从判断。
+    /// </summary>
+    public static GameAgentJson BuildStateSummary(GameAgentJson snapshot)
+    {
+        GameAgentJson state = GameAgentJson.NewObject();
+
+        string flow = null;
+        GameAgentJson windows = GameAgentJson.NewArray();
+        GameAgentJson transitioning = GameAgentJson.NewArray();
+        GameAgentJson flags = GameAgentJson.NewObject();
+
+        if (snapshot != null && snapshot.IsObject)
+        {
+            GameAgentJson flowNode = snapshot["flow"];
+            if (flowNode != null && flowNode.IsObject && flowNode["state"] != null)
+            {
+                flow = flowNode["state"].AsString(null);
+            }
+
+            GameAgentJson windowList = snapshot["windows"];
+            if (windowList != null && windowList.IsArray)
+            {
+                for (int i = 0; i < windowList.Count; i++)
+                {
+                    GameAgentJson w = windowList[i];
+                    if (w == null || !w.IsObject || w["id"] == null)
+                    {
+                        continue;
+                    }
+
+                    string id = w["id"].AsString("?");
+                    windows.Add(id);
+
+                    GameAgentJson flag = w["transitioning"];
+                    if (flag != null && flag.IsBoolean && flag.AsBool(false))
+                    {
+                        transitioning.Add(id);
+                    }
+                }
+            }
+
+            GameAgentJson snapshotFlags = snapshot["flags"];
+            if (snapshotFlags != null && snapshotFlags.IsObject)
+            {
+                flags = snapshotFlags;
+            }
+        }
+
+        state.Set("flow", string.IsNullOrEmpty(flow) ? GameAgentJson.Null() : GameAgentJson.From(flow));
+        state.Set("windows", windows);
+        state.Set("transitioning", transitioning);
+        state.Set("flags", flags);
+
+        return state;
     }
 
     // ------------------------------------------------------------------

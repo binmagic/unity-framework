@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；下一步 M4 事件与等待。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；下一步 M5 其余动词 + 测试夹具。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -232,7 +232,7 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 - `@alias` 仍回 `NODE_NOT_FOUND`：待 M6 Pack 的 alias 表。
 - `GameAgentPolicy` 只落地了 deny 规则与风险分级；审计落盘、限流待 M8。
 
-## 6. M4 事件与等待（1.5–2 人日）
+## 6. M4 事件与等待（1.5–2 人日）—— 已完成（2026-12-28）
 
 | # | 任务 | 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
@@ -240,6 +240,32 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 | T4.2 | 桥侧拉取与 seq | `GameAgentPump` 每帧（及每次 `observe / events` 前）调 `GameAgent.DrainEvents(lastLseq)`，映射为**桥统一分配的全局 `seq`** 并入桥事件环（512 条 / 1MB / 单条 ≤ 4KB）；`Application.logMessageReceived` 的 Error / Exception 并入 `error` 类型 | T4.1 | `observe` 的 `seq` ≥ 已发生事件；`events.since` 游标不漏事件 |
 | T4.3 | `events` | 桥方法 `events`（`since / type / limit`）→ `{ events, lastSeq }` | T4.2 | 连续拉取不重不漏 |
 | T4.4 | `wait` | `stable`（连续 150ms digest 未变且 `flags.busy == false`）、`node`（`visible / enabled / gone`）、`event`（基于桥事件环游标）、`ms`（硬上限 5000ms）；`timeoutMs` 默认 5000 / 上限 60000；超时回 `TIMEOUT` + 当前 `state`；暂停时立即回 `GAME_PAUSED` 不空等 | T4.2、T2.7 | 四种条件各自收敛或超时；超时必带快照摘要 |
+
+### 6.1 实际产出与验收结果（2026-12-28）
+
+- **Lua provider**：`Provider/EventBuffer.lua`（512 条环形缓冲、单条 ≤ 4KB 超限改存 `truncated + preview`；窗口开关 / toast / Lua 报错三路来源；`Drain(lastLseq)` 增量拉取；`Stats / Reset`）。窗口开关用**轮询 diff**而非订阅 `EventId.OpenUI / CloseUI`，toast 用**轮询读提示条文本**而非改 `UIUtil`，Lua 报错走 `Logger.LogError / LogErrorFormat` 的**透传包装**（原因见技术实现 §0.22）。
+- **桥侧新增**：`GameAgentEvents.cs`（桥事件环 512 条 / 1MB / 单条 ≤ 4KB、Lua 增量拉取、`Application.logMessageReceived` 并入、`events` 方法、`CollectSince / CollectEffects`）、`GameAgentWait.cs`（Pending 队列 + 逐帧推进 + `deferredSend` 延迟响应；`stable / node / event / ms` 四条件；超时回 `TIMEOUT` + 快照；暂停立即 `GAME_PAUSED`）。
+- **改造**：`GameAgentPump` 每帧固定顺序改为「先拉事件 → 再推进 act 延迟回执 → 再推进 wait」；`wait` 跳过队列 deadline 判定；`GameAgentObserve` 取快照前先拉事件、节流缓存在事件入环计数变化后作废、抽出公共 `BuildStateSummary`；`GameAgentAct` 回执的 `effects` 由事件环真实填充；协议层加 `events / wait` 分发。
+- **验收结果**：`Logs/game-agent/m4-events-verdict.json` = `{"pass":true,"failures":0}`；`events-smoke.mjs` 26 项全绿（hello / events 结构 / 游标不重不漏 / window.opened / window.closed / type 过滤 / limit 截断且游标不越界 / toast / Lua 报错 / Unity 报错 / 自定义事件 / seq 单调 / observe 的 seq ≥ 事件 / 回执 effects / wait 四条件 / stable 超时点名卡死窗口 / 超时带快照 / 暂停即 GAME_PAUSED / 参数错 / 暂停时只读仍可用 / 未实现 query）。同轮复跑 M2（21+2 项）与 M3（24 项）回归，均 `pass: true`。
+
+### 6.2 与原计划的偏差
+
+- **窗口开关不订阅 `EventId.OpenUI / CloseUI`**（原计划 T4.1 明确写了订阅）：`EventManager:Broadcast` 在 CS 侧持有该 eventId 引用时只走 `EventNotify.Fire*`、**不派发 Lua messenger**（`EventManager.lua:44-50`），且 `Messenger` 监听表是弱键（`Messenger.lua:57` `__mode="k"`）回调会被 GC——两种都是静默丢事件。改为对 `WindowProvider.Collect()` 的就绪集合做前后 diff（本来每帧就要读），零侵入、零丢事件，语义还更准。
+- **toast 读 `Panel/msgItem{1,2}/doTween/Text`**（原计划写 `msgItem1 / msgItem2`）：实际文本挂在 `doTween/Text` 上。
+- **error 事件必须限流**（原计划未提）：工程里一个坏预制体就能让某个组件每帧抛一次异常，实测一次验收刷了 12000+ 条，把 512 条环刷爆、`window.opened / toast` 全被淘汰。Unity 侧同键 1000ms 内只记一条 + 全局每秒 20 条上限，Lua 侧同消息连续出现只记前 3 条；被抑制的条数随下一条 error 以 `data.suppressed` 带出（不静默丢弃），`stackTrace` 截断到 1024 字符并标 `stackTruncated`。
+- **射线加了异常兜底与熔断**：`EventSystem.RaycastAll` 会因坏预制体抛异常，而 observe 每帧对每个节点采 25 个点——等于桥自己每帧造几百条异常，还会让正在处理的请求挂死到超时。`GameAgentInput.SafeRaycastAll` 吞异常 + 熔断 30 帧，射线不可信时按「打不到任何元素」的保守语义处理。
+- **泵加了异常兜底**：`Tick` 三段各自兜底、`Process` 整体兜底，任何实现层异常都回一条 `GAME_ERROR` 回执而不是让请求挂死。
+- **契约补 `state.transitioning` 与 `Window.state / transitioning`**：`wait(until=stable)` 等不到收敛时，光看 `flags.busy=true` 无从判断是谁；一个永远打不开的窗口就能让 busy 永久为真。`TIMEOUT` 回执的 message 直接点名仍在过渡的窗口。
+- **验收产物分两类**：`messages` 是桥的失败，`knownIssues` 是环境 / 工程侧已知问题（不算失败但如实记录），避免「全绿」掩盖事实。
+
+### 6.3 M4 遗留（进 M5 / M6 / M8）
+
+- **toast 轮询来源在本工程无法验证**（已记入 verdict 的 `knownIssues`）：`UICommonMessageBar.prefab` 的 `msgItem{1,2}/doTween` 下**没有 `Text` 节点**，而 `CommonMessageBarItem.lua:34` 的 `msgTxt_path = "doTween/Text"` 指向它，`OnCreate` 抛错后窗口永久卡在 `Loading` —— **`UIUtil.ShowTips` 全线不可用**。这是工程预制体与 Lua 路径不匹配，不是桥的问题，但需要业务侧修（补预制体节点或改 Lua 路径）。副作用：窗口创建失败留下的半成品实例缺 `CanvasRenderer`，`GraphicRaycaster` 每帧对它射线抛 `MissingComponentException`（一次验收仍刷 3864 条，桥侧限流后已不污染事件环）。
+- `input / set / drag` 未实现（回 `UNSUPPORTED`）：待 M5，**前置是补 `DemoAgentFixture` 夹具窗口**。
+- `@alias` 仍回 `NODE_NOT_FOUND`：待 M6 Pack 的 alias 表。
+- 审计落盘与限流待 M8；关闭域重载配置 + `EditorApplication.quitting` 路径未单独验证（技术实现 R8）。
+- `M2ObserveHarness` 已补开跑前清产物（原先会把上一轮的旧 `m2-observe-node.json` 当成本轮结果，跑出「什么都没测却 PASS」的假绿）。
+
 
 ## 7. M5 其余动词 + 测试夹具（3–4 人日）
 
@@ -312,7 +338,7 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 | M1 桥骨架 | 2.5–3.5 | 生命周期与清理占一半；因 S1 回退，手写 RFC6455 帧编解码 +0.5–1 |
 | M2 观察 | 3–4 | nodeId 与裁剪最费时 |
 | M3 动作 | 2–3 | |
-| M4 事件与等待 | 1.5–2 | |
+| M4 事件与等待 | 1.5–2 | 实际用掉的部分主要在两处计划外：error 限流 / 射线熔断 / 泵兜底（坏预制体刷爆事件环 + 请求挂死），以及给 `state` 补 `transitioning` 让 stable 超时可诊断 |
 | M5 动词 + 夹具 | 3–4 | 夹具窗口 1–1.5 |
 | M6 Pack | 3–4 | |
 | M7 网关 | 3–4 | 可并行，不计入关键路径时长 |

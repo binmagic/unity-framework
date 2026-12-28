@@ -19,6 +19,10 @@
  *                    全屏遮罩（Mask）+ 居中面板（Panel）的常见弹窗结构，点中心必然被 Panel 挡住，
  *                    但点面板外的遮罩区域是有效的。全部候选点都被挡才回 NODE_OCCLUDED（绝不穿透）。
  *                    实际点会随回执 hitPoint / pointAdjusted 返回，Agent 可审计。
+ *
+ * 射线兜底：EventSystem.RaycastAll 会因坏预制体抛异常（缺 CanvasRenderer 的占位对象）。
+ *   异常一律吞掉并按「打不到任何元素」的保守语义处理，连续失败后熔断若干帧，
+ *   绝不让异常冒出去打断主线程泵（那会让正在处理的请求挂死到超时）。
  */
 
 using System;
@@ -83,10 +87,71 @@ public static class GameAgentInput
     /// <summary>自动采样的候选点缓存（首次使用时生成，按离中心距离升序）。</summary>
     private static float[] candidateCache;
 
+    /// <summary>
+    /// 射线熔断：连续失败这么多帧后，本帧起跳过射线直接走保守语义。
+    /// 工程里一个坏预制体（缺 CanvasRenderer 的占位对象）会让 GraphicRaycaster.Raycast 每次都抛，
+    /// 而 observe 每帧对每个节点要采 25 个点——等于桥自己每帧造几百条异常把事件环刷爆。
+    /// </summary>
+    private const int RaycastCircuitBreakFrames = 30;
+
+    /// <summary>上次射线抛异常的帧号（-1 表示没有）。</summary>
+    private static int raycastFailFrame = -1;
+
+    /// <summary>累计射线异常次数（诊断用）。</summary>
+    private static int raycastFailures;
+
+    /// <summary>累计因熔断而跳过射线的次数（诊断用）。</summary>
+    private static int raycastSkipped;
+
+    /// <summary>射线异常总次数（诊断用）。</summary>
+    public static int RaycastFailures
+    {
+        get { return raycastFailures; }
+    }
+
+    /// <summary>因熔断跳过射线的次数（诊断用）。</summary>
+    public static int RaycastSkipped
+    {
+        get { return raycastSkipped; }
+    }
+
     /// <summary>重置复用缓冲（退出播放态 / 域重载）。</summary>
     public static void Reset()
     {
         RaycastResults.Clear();
+        raycastFailFrame = -1;
+        raycastFailures = 0;
+        raycastSkipped = 0;
+    }
+
+    /// <summary>
+    /// 带兜底的 RaycastAll。返回 false 表示本次射线不可信（异常或熔断），调用方必须按
+    /// 「打不到任何元素」的保守语义处理，绝不能当作「命中了别的东西」。
+    /// </summary>
+    private static bool SafeRaycastAll(EventSystem es, PointerEventData ped)
+    {
+        RaycastResults.Clear();
+
+        if (raycastFailFrame >= 0 && Time.frameCount - raycastFailFrame < RaycastCircuitBreakFrames)
+        {
+            raycastSkipped++;
+            return false;
+        }
+
+        try
+        {
+            es.RaycastAll(ped, RaycastResults);
+            return true;
+        }
+        catch (Exception e)
+        {
+            // 坏预制体 / 缺失组件会让射线抛异常。不能让异常冒出去打断泵的请求处理（请求会挂死到超时）。
+            RaycastResults.Clear();
+            raycastFailures++;
+            raycastFailFrame = Time.frameCount;
+            GameAgentLog.VerboseLog("射线异常（已熔断 " + RaycastCircuitBreakFrames + " 帧）: " + e.Message);
+            return false;
+        }
     }
 
     /// <summary>
@@ -156,8 +221,18 @@ public static class GameAgentInput
             ped.position = screenPoint;
             ped.pressPosition = screenPoint;
 
-            RaycastResults.Clear();
-            es.RaycastAll(ped, RaycastResults);
+            // 射线不可信（异常 / 熔断）时按「打不到任何元素」处理，落到下面的 direct 兜底。
+            if (!SafeRaycastAll(es, ped))
+            {
+                if (!hasMiss)
+                {
+                    hasMiss = true;
+                    missX = nx;
+                    missY = ny;
+                }
+
+                continue;
+            }
 
             GameObject hit = RaycastResults.Count > 0 ? RaycastResults[0].gameObject : null;
 
@@ -317,8 +392,12 @@ public static class GameAgentInput
             ped.Reset();
             ped.position = screenPoint;
 
-            RaycastResults.Clear();
-            es.RaycastAll(ped, RaycastResults);
+            if (!SafeRaycastAll(es, ped))
+            {
+                // 射线不可信（异常 / 熔断）：无法证明被遮挡，按既有保守语义视为未遮挡。
+                // 不能继续采完 25 个点——那等于每帧再主动触发上百次异常。
+                return true;
+            }
 
             GameObject hit = RaycastResults.Count > 0 ? RaycastResults[0].gameObject : null;
             if (hit == null)

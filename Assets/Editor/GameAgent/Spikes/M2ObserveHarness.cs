@@ -73,6 +73,7 @@ public static class M2ObserveHarness
         }
 
         Directory.CreateDirectory(Path.Combine(GameAgentSession.ProjectRoot, LogDirectory));
+        CleanupArtifacts();
 
         SessionState.SetBool(KeyOriginalEnabled, EditorPrefs.GetBool("GameAgent.Enabled", false));
         SessionState.SetString(KeyFailures, string.Empty);
@@ -493,6 +494,31 @@ public static class M2ObserveHarness
     private static string VerdictPath
     {
         get { return Path.Combine(DirectoryPath, VerdictFileName); }
+    }
+
+    /// <summary>
+    /// 开跑前清掉上一轮的产物。
+    /// 不清的话 Tick 一看到 NodeResultPath 存在就直接读——上一轮留下的旧结果会被当成本轮结果，
+    /// 跑出「什么都没测却 PASS」的假绿（实测踩过：清理前 M2 直接报了 pass=true）。
+    /// </summary>
+    private static void CleanupArtifacts()
+    {
+        string[] names =
+        {
+            ReadyFileName, NodeResultFileName, NodeResultFileName + ".2", VerdictFileName
+        };
+
+        for (int i = 0; i < names.Length; i++)
+        {
+            try
+            {
+                File.Delete(Path.Combine(DirectoryPath, names[i]));
+            }
+            catch (Exception)
+            {
+                // 删不掉就让它留着；宁可结果存疑也不能让执行器崩在半路
+            }
+        }
     }
 
     private static void WriteReadyMarker()

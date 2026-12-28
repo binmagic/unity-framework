@@ -10,7 +10,10 @@
  *        实际点随回执 hitPoint / pointAdjusted 返回（见 GameAgentInput 头注释）。
  *
  * 回执延迟：注入完成后不立刻取快照，而是等到下一帧泵（契约 Receipt.effects「到下一帧泵为止」），
- * 这样 digestAfter / state 才反映注入后的状态；同一队列在 M4 接事件环后顺带收集 effects。
+ * 这样 digestAfter / state 才反映注入后的状态。
+ *
+ * M4 起 effects 填真实事件：注入前记下事件环游标，回执组装时把窗口内进入事件环的
+ * window.opened/closed、toast、error、flow.changed 去重后截断 10 条（GameAgentEvents.CollectEffects）。
  */
 
 using System;
@@ -28,6 +31,9 @@ public static class GameAgentAct
     /// <summary>注入后至少等几帧泵再取快照。</summary>
     private const int PostFrames = 1;
 
+    /// <summary>回执 effects 的条数上限（契约 Receipt.effects「去重截断 10 条」）。</summary>
+    private const int MaxEffects = 10;
+
     private static readonly List<PendingAct> Pending = new List<PendingAct>();
 
     private sealed class PendingAct
@@ -44,6 +50,7 @@ public static class GameAgentAct
         public float PointX;
         public float PointY;
         public bool PointAdjusted;
+        public long EventCursor;
         public long StartTicks;
         public long ExecutedTicks;
         public int FramesWaited;
@@ -264,6 +271,7 @@ public static class GameAgentAct
                 request.Id, node, label, alias, false, true, risk, false,
                 GameAgentObserve.CurrentSeq, digestBefore, digestBefore, snapshot, 0,
                 "将执行：射线命中校验 → pointerEnter/Down/Up/Click/Exit 注入",
+                GameAgentJson.NewArray(),
                 point == null ? 0.5f : point[0], point == null ? 0.5f : point[1], false);
             response = GameAgentProtocol.BuildResultResponse(request.Id, receipt);
             return;
@@ -271,6 +279,9 @@ public static class GameAgentAct
 
         // ---- 8) 执行 ----
         long startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        // 事件游标必须在注入前记：注入本身触发的事件也要算进 effects
+        long eventCursor = GameAgentEvents.LastSeq;
 
         GameObject go = GameAgentObserve.FindByInstanceId(instanceId);
         if (go == null)
@@ -339,6 +350,7 @@ public static class GameAgentAct
             PointX = outcome.PointX,
             PointY = outcome.PointY,
             PointAdjusted = outcome.PointAdjusted,
+            EventCursor = eventCursor,
             StartTicks = startTicks,
             ExecutedTicks = executedTicks,
             FramesWaited = 0
@@ -394,6 +406,7 @@ public static class GameAgentAct
             pending.Id, pending.NodeId, pending.Label, pending.Alias,
             true, false, pending.Risk, pending.BypassUi,
             atSeq, pending.DigestBefore, digestAfter ?? string.Empty, ok ? after : null, elapsedMs, null,
+            GameAgentEvents.CollectEffects(pending.EventCursor, MaxEffects),
             pending.PointX, pending.PointY, pending.PointAdjusted);
 
         if (!ok)
@@ -426,6 +439,7 @@ public static class GameAgentAct
         GameAgentJson snapshot,
         double elapsedMs,
         string dryRunPlan,
+        GameAgentJson effects,
         float pointX,
         float pointY,
         bool pointAdjusted)
@@ -457,10 +471,10 @@ public static class GameAgentAct
         receipt.Set("digestBefore", digestBefore ?? string.Empty);
         receipt.Set("digestAfter", digestAfter ?? string.Empty);
 
-        // M3 无事件环（M4 落地），先给空数组，字段不能缺。
-        receipt.Set("effects", GameAgentJson.NewArray());
+        // M4 起填真实事件（去重截断 10 条）；dryRun 不执行，恒为空数组。
+        receipt.Set("effects", effects ?? GameAgentJson.NewArray());
 
-        receipt.Set("state", BuildState(snapshot));
+        receipt.Set("state", GameAgentObserve.BuildStateSummary(snapshot));
         receipt.Set("elapsedMs", elapsedMs);
 
         if (!string.IsNullOrEmpty(dryRunPlan))
@@ -469,50 +483,6 @@ public static class GameAgentAct
         }
 
         return receipt;
-    }
-
-    /// <summary>回执内置的 level-0 状态摘要（避免 Agent 为确认结果再调一次 observe）。</summary>
-    private static GameAgentJson BuildState(GameAgentJson snapshot)
-    {
-        GameAgentJson state = GameAgentJson.NewObject();
-
-        string flow = null;
-        GameAgentJson windows = GameAgentJson.NewArray();
-        GameAgentJson flags = GameAgentJson.NewObject();
-
-        if (snapshot != null && snapshot.IsObject)
-        {
-            GameAgentJson flowNode = snapshot["flow"];
-            if (flowNode != null && flowNode.IsObject && flowNode["state"] != null)
-            {
-                flow = flowNode["state"].AsString(null);
-            }
-
-            GameAgentJson windowList = snapshot["windows"];
-            if (windowList != null && windowList.IsArray)
-            {
-                for (int i = 0; i < windowList.Count; i++)
-                {
-                    GameAgentJson w = windowList[i];
-                    if (w != null && w.IsObject && w["id"] != null)
-                    {
-                        windows.Add(w["id"].AsString("?"));
-                    }
-                }
-            }
-
-            GameAgentJson snapshotFlags = snapshot["flags"];
-            if (snapshotFlags != null && snapshotFlags.IsObject)
-            {
-                flags = snapshotFlags;
-            }
-        }
-
-        state.Set("flow", string.IsNullOrEmpty(flow) ? GameAgentJson.Null() : GameAgentJson.From(flow));
-        state.Set("windows", windows);
-        state.Set("flags", flags);
-
-        return state;
     }
 
     // ------------------------------------------------------------------

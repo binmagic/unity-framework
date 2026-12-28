@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 GameAgentJson（桥自带 JSON）、GameAgentLog；不依赖 UnityEngine，解析部分可在 socket 线程调用（无可变共享状态）
- * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping/observe/act 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
- * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M3 实现 hello / ping / observe / act(click)，其余 method 回 UNSUPPORTED
+ * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping/observe/events/wait/act 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
+ * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M4 实现 hello / ping / observe / events / wait / act(click)，其余 method 回 UNSUPPORTED
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 
@@ -426,7 +426,7 @@ public static class GameAgentProtocol
 
     /// <summary>
     /// 分发一条请求。
-    /// deferredSend 供 act 使用：注入完成后回执延后到下一帧泵，由该回调发出（此时 response 为 null）。
+    /// deferredSend 供 act / wait 使用：响应延后到后续帧泵，由该回调发出（此时 response 为 null）。
     /// </summary>
     public static void Dispatch(
         GameAgentRequest request,
@@ -483,17 +483,29 @@ public static class GameAgentProtocol
             return;
         }
 
+        if (request.Method == "events")
+        {
+            GameAgentEvents.TryEvents(request, context, out response);
+            return;
+        }
+
+        if (request.Method == "wait")
+        {
+            GameAgentWait.TryWait(request, context, deferredSend, out response);
+            return;
+        }
+
         if (request.Method == "act")
         {
             GameAgentAct.TryAct(request, context, deferredSend, out response);
             return;
         }
 
-        // M3 提供 hello / ping / observe / act(click)；事件与等待自 M4 起、其余动词自 M5 起、Pack 能力自 M6 起。
+        // M4 提供 hello / ping / observe / events / wait / act(click)；其余动词自 M5 起、Pack 能力自 M6 起。
         response = BuildErrorResponse(request.Id, GameAgentFault.Create(
             "UNSUPPORTED",
             "桥尚未实现 method: " + request.Method,
-            "当前里程碑（M3 动作）提供 hello / ping / observe / act(click)；事件与等待自 M4 起、input/set/drag 自 M5 起、Pack 能力自 M6 起"));
+            "当前里程碑（M4 事件与等待）提供 hello / ping / observe / events / wait / act(click)；input/set/drag 自 M5 起、Pack 能力自 M6 起"));
     }
 
     private static string DispatchHello(GameAgentRequest request, IGameAgentContext context, out bool closeConnection)

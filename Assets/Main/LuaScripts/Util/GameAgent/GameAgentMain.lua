@@ -1,17 +1,20 @@
 --[[
  * [INPUT]: 依赖 Provider/Json、Provider/Snapshot、Provider/WindowProvider、Provider/ControlProvider、
- *          Provider/NodeId、Provider/Tree、Provider/KindMap、Provider/Digest
+ *          Provider/NodeId、Provider/Tree、Provider/KindMap、Provider/Digest、Provider/EventBuffer
  * [OUTPUT]: 对外提供全局表 GameAgent（Hello / Observe / Resolve / Manifest / Describe / Query /
- *          DrainEvents / Plan / Evaluate / Policy），每个入口 xpcall 包裹，错误统一 Logger.LogError 并回 GAME_ERROR
+ *          DrainEvents / PushEvent / Plan / Evaluate / Policy），每个入口 xpcall 包裹，错误统一 Logger.LogError 并回 GAME_ERROR
  * [POS]: game-mcp M2 的 Lua provider 入口。桥通过 Env.Global.GetInPath<LuaFunction>("GameAgent.Observe") 调用
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
  * 约定（契约 luaProvider）：参数与返回值一律 JSON 字符串；nil 表示无结果。
- * M2 范围：Observe / Resolve / Hello 已实现；Manifest / Describe / Query / Plan / Evaluate /
- * DrainEvents / Policy 返回 UNSUPPORTED 占位（M4 事件环、M6 Pack 落地后补齐）。
+ * M2 范围：Observe / Resolve / Hello 已实现；Manifest / Describe / Query / Plan / Evaluate / Policy
+ * 返回 UNSUPPORTED 占位（M6 Pack 落地后补齐）。
  * M3 新增：NodeIdOfInstance（遮挡者回执）、DirectClick（无指针 handler 时的 direct 兜底）。
- * TestOpenWindow / TestCloseWindow / TestSetStopClicking / TestSetInteractable / SelfCheck / Reset
+ * M4 新增：DrainEvents 真实实现（事件环 Lua 半边）、PushEvent（Pack / 测试写入事件）。
+ * TestOpenWindow / TestCloseWindow / TestSetStopClicking / TestSetInteractable / TestSetRectSize /
+ * TestRaiseError / TestShowTips / TestEventStats / TestDebugToast / SelfCheck / Reset
  * 仅供验收 harness 使用，不进协议、不进 manifest。
+ * TestDebugToast 是诊断钩子：toast 轮询抓不到时，用它看窗口在不在 / 就绪否 / 路径解析到哪一步断的。
 --]]
 
 local Json = require "Util.GameAgent.Provider.Json"
@@ -22,6 +25,7 @@ local NodeId = require "Util.GameAgent.Provider.NodeId"
 local Tree = require "Util.GameAgent.Provider.Tree"
 local KindMap = require "Util.GameAgent.Provider.KindMap"
 local Digest = require "Util.GameAgent.Provider.Digest"
+local EventBuffer = require "Util.GameAgent.Provider.EventBuffer"
 
 local GameAgent = {}
 
@@ -380,12 +384,12 @@ function GameAgent.Resolve(nodeIdOrAlias)
 end
 
 --------------------------------------------------------------------------------
--- 占位入口（M4 / M6 落地）
+-- 占位入口（M6 落地）
 --------------------------------------------------------------------------------
 
 local function unsupported(name, milestone)
     return errorJson("UNSUPPORTED", name .. " 尚未实现",
-        "当前里程碑（M2 观察）不提供该能力；" .. milestone)
+        "当前里程碑（M4 事件与等待）不提供该能力；" .. milestone)
 end
 
 --- 能力目录。
@@ -409,14 +413,37 @@ function GameAgent.Query(id, argsJson)
     end)
 end
 
---- 拉取 Lua 侧事件缓冲新增条目。
+--- 拉取 Lua 侧事件缓冲新增条目（M4 事件环）。
+-- 桥每帧调用一次；lastLseq 为桥上次已消费到的本地序号，nil / 非数字按全量。
+-- 返回 { events = [{ lseq, type, data }], lastLseq, oldestLseq, evicted, capacity, dropped }
 function GameAgent.DrainEvents(lastLseq)
     return guard("DrainEvents", function()
-        -- M2 无事件缓冲：返回空增量，桥侧 seq 分配不受影响
-        return okJson(Json.Object({
-            events = Json.Array({}),
-            lastLseq = 0,
-        }))
+        return okJson(EventBuffer.Drain(lastLseq))
+    end)
+end
+
+--- 写入一条自定义事件（Pack 的 gameplay.* / 测试钩子）。data 为 JSON 字符串或 nil。
+function GameAgent.PushEvent(eventType, dataJson)
+    return guard("PushEvent", function()
+        if type(eventType) ~= "string" or eventType == "" then
+            return errorJson("INVALID_ARGS", "type 不能为空", "事件类型形如 gameplay.<name>")
+        end
+
+        local data = nil
+        if type(dataJson) == "string" and dataJson ~= "" then
+            local decoded, err = Json.Decode(dataJson)
+            if decoded == nil then
+                return errorJson("INVALID_ARGS", "dataJson 解析失败: " .. tostring(err), nil)
+            end
+            data = decoded
+        end
+
+        local lseq, reason = EventBuffer.Push(eventType, data)
+        if lseq == nil then
+            return errorJson("INVALID_ARGS", tostring(reason), nil)
+        end
+
+        return okJson(Json.Object({ lseq = lseq, type = eventType }))
     end)
 end
 
@@ -758,9 +785,89 @@ function GameAgent.TestCloseWindow(windowName)
     end)
 end
 
+--- 仅供验收 harness 使用：主动打一条 Lua 错误日志（验证 Logger 透传包装能进事件环）。
+function GameAgent.TestRaiseError(message)
+    return guard("TestRaiseError", function()
+        if type(message) ~= "string" or message == "" then
+            message = "M4 验收用错误"
+        end
+        Logger.LogError(message)
+        return okJson(Json.Object({ raised = true, message = message }))
+    end)
+end
+
+--- 仅供验收 harness 使用：走真实 UIUtil.ShowTips（验证 toast 轮询能抓到提示文本）。
+function GameAgent.TestShowTips(message)
+    return guard("TestShowTips", function()
+        if type(message) ~= "string" or message == "" then
+            message = "M4 验收用提示"
+        end
+        if UIUtil == nil or type(UIUtil.ShowTips) ~= "function" then
+            return errorJson("UNSUPPORTED", "UIUtil.ShowTips 不可用", nil)
+        end
+        UIUtil.ShowTips(message)
+        return okJson(Json.Object({ shown = true, message = message }))
+    end)
+end
+
+--- 仅供验收 harness 使用：事件缓冲统计。
+function GameAgent.TestEventStats()
+    return guard("TestEventStats", function()
+        return okJson(Json.Object(EventBuffer.Stats()))
+    end)
+end
+
+--- 仅供诊断使用：为什么 pollToast 没产出事件（窗口在不在 / 就绪否 / 路径解析到哪一步）。
+function GameAgent.TestDebugToast()
+    return guard("TestDebugToast", function()
+        local entry = WindowProvider.Find("UICommonMessageBar")
+        local out = {
+            windowFound = entry ~= nil,
+            ready = entry ~= nil and entry.ready or false,
+            stateName = entry ~= nil and entry.stateName or nil,
+            rootName = nil,
+            children = {},
+            paths = {},
+        }
+
+        if entry ~= nil and entry.rootTransform ~= nil then
+            out.rootName = tostring(entry.rootTransform.name)
+            local count = entry.rootTransform.childCount
+            for i = 0, count - 1 do
+                out.children[#out.children + 1] = tostring(entry.rootTransform:GetChild(i).name)
+            end
+        end
+
+        local probePaths = {
+            "Panel",
+            "Panel/msgItem1",
+            "Panel/msgItem1/doTween",
+            "Panel/msgItem1/doTween/Text",
+            "Panel/msgItem2/doTween/Text",
+        }
+        for i = 1, #probePaths do
+            local node, reason = NodeId.ResolvePath(entry and entry.rootTransform or nil, probePaths[i])
+            local item = { path = probePaths[i], resolved = node ~= nil, reason = reason }
+            if node ~= nil then
+                item.name = tostring(node.name)
+                local okGo, go = pcall(function() return node.gameObject end)
+                if okGo and go ~= nil then
+                    local probe = Tree.ProbeNode(go, Tree.EnsureTypes())
+                    item.hasText = probe ~= nil and probe.hasText or false
+                    item.text = probe ~= nil and probe.text or nil
+                end
+            end
+            out.paths[#out.paths + 1] = item
+        end
+
+        return okJson(Json.Object(out))
+    end)
+end
+
 --- 清空 provider 缓存（退出播放态 / 域重载后桥侧调用）。
 function GameAgent.Reset()
     NodeId.ClearCache()
+    EventBuffer.Reset()
     lastSnapshot = nil
     return okJson(Json.Object({ reset = true }))
 end

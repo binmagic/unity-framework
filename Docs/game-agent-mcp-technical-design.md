@@ -184,6 +184,26 @@ M3 验收执行器：`Assets/Editor/GameAgent/Spikes/M3ActHarness.cs`（batchmod
 | `CS.UnityEngine.Vector2` 也被 Lua 覆盖 | `Common/Tools/UnityEngine/Vector2.lua:327` 把 `CS.UnityEngine.Vector2` 换成纯 Lua 表，不能构造后赋给 `sizeDelta` | 测试钩子改用 `RectTransform:SetSizeWithCurrentAnchors(axis, float)`（不需构造向量） |
 | `GameAgentJson` 没有 `AsFloat` | 只有 `AsDouble / AsLong / AsInt` | 需要 float 时 `(float)node.AsDouble(0d)`；写回用 `GameAgentJson.From((double)v)` |
 
+### 0.22 M4 事件与等待实测踩坑（实现时直接避开）
+
+M4 验收执行器：`Assets/Editor/GameAgent/Spikes/M4EventsHarness.cs`（batchmode `-executeMethod M4EventsHarness.RunBatch`，**不要加 `-quit`**；含 lua / pause / resume / unity-error 四个文件通道，交互式运行不退出编辑器）+ 外部冒烟 `Tools/game-mcp/scripts/events-smoke.mjs`；产物落 `Logs/game-agent/`（`m4-events-ready.json` / `m4-events-node.json` / `m4-events-verdict.json`）。
+
+| 坑 | 现象 | 处置 |
+|---|---|---|
+| 订阅 `EventId.OpenUI / CloseUI` 会静默丢事件 | `EventManager:Broadcast` 在「CS 侧持有该 eventId 引用」时只走 `EventNotify.Fire*`，**不派发到 Lua 的 messenger**（`EventManager.lua:44-50`）；且 `Messenger` 的监听表是弱键（`Messenger.lua:57` `__mode="k"`），回调没有别的强引用会被 GC 掉 | 窗口开关改为**轮询 diff**：`WindowProvider.Collect()` 本来每帧就要读，比对「就绪窗口集合」的前后差异产出 `window.opened / window.closed`；零侵入、零丢事件，语义还更准（以「是否 Open 且 View 已绑节点」为准） |
+| toast 不能改 `UIUtil` | `UIUtil.ShowTips` 是业务函数，包一层就等于改业务 | 改为轮询读 `UICommonMessageBar` 的 `Panel/msgItem{1,2}/doTween/Text` 当前文本，文本变化即产出 `toast`（本工程只有这一个提示条窗口） |
+| 桥连上时窗口已经开着 | 首次轮询会把所有既有窗口当成「刚打开」灌进事件环 | 首次轮询**只记基线**不产出事件（窗口与 toast 各一份基线标记） |
+| Lua 报错要订阅 `Logger.LogError` | 直接替换会吞日志 / 改行为 | 装**透传包装**：先原样调用原函数（异常照旧抛），再写缓冲；带重入保护，包装自身绝不打日志；`GameAgent.Reset()` 原样还原 |
+| 一条 Lua 报错会进两次事件环 | `Logger.LogError` 既被 Lua 包装记一条（`source=lua`），又经 `CS.GameFramework.Log.Error` 触发 `Application.logMessageReceived` 记一条（`source=unity`） | 两条都保留，靠 `data.source` 区分；桥自己的日志（前缀 `[GameAgent]`）在 `logMessageReceived` 侧过滤掉，否则「拉取失败 → 记日志 → 又成一条 error」会自激 |
+| `wait` 被队列 deadline 误杀 | 泵的默认 `deadlineMs=5000` 只管「排队多久没轮到」，却会把 `timeoutMs=60000` 的等待砍掉 | `wait` 跳过队列 deadline 判定，收敛上限只由自己的 `timeoutMs` 决定 |
+| `events` 截断时游标会跳过事件 | `limit` 截断后若仍把 `lastSeq` 推到全局 seq，客户端下次拉取会漏掉剩余事件 | 截断时 `lastSeq` 只推进到**已返回的最后一条**，并回 `more: true`；未截断才推进到全局 seq。另回累计 `evicted`，客户端据此判断「可能漏过事件」 |
+| observe 的节流缓存会给出落后于事件的 seq | 100ms 节流窗口内直接回缓存，但期间可能已有新事件入环 | 缓存建立时记下事件入环计数，计数变化即作废重采（契约要求「快照 seq ≥ 已发生事件」） |
+| 全量快照不能每帧取 | `wait(until=stable)` 逐帧取 screen 快照会吃掉 8ms 帧预算 | `stable / node` 按 50ms 轮询；`event` 只读事件环，逐帧查（不取快照） |
+| `ms > timeoutMs` 会永远不收敛 | 两个上限打架时让 timeout 悄悄赢掉，Agent 以为条件写错了 | 明确回 `INVALID_ARGS`，不静默截断 |
+| **一个坏预制体就能刷爆事件环** | `UICommonMessageBar` 里有「Placeholder for referenced MonoBehaviour in Prefab instance」占位对象缺 `CanvasRenderer`，`GraphicRaycaster.Raycast`（`GraphicRaycaster.cs:323`）每次射线都抛 `MissingComponentException`。首轮验收一次跑了 **12457 条**，512 条环被刷爆（`evicted=3683`），`window.opened` / `toast` 全被淘汰，25 项里挂了 16 项 | error 事件**必须限流**：Unity 侧同键（`logType + message`）1000ms 内只记一条 + 全局每秒 20 条上限；Lua 侧同消息连续出现只记前 3 条。被抑制的条数累加，随下一条真正入环的 error 以 `data.suppressed` 带出（不静默丢弃）；`stackTrace` 截断到 1024 字符并标 `stackTruncated` |
+| **桥自己的射线采样在制造异常** | observe 每帧对每个节点采 25 个候选点，每次 `es.RaycastAll` 都会触发上面那条异常 —— 等于桥自己每帧造几百条报错 | `GameAgentInput.SafeRaycastAll` 吞掉异常 + 熔断 30 帧；射线不可信时按「打不到任何元素」的保守语义处理（`TryClick` 落 direct 兜底，`HasReachablePoint` 视为未遮挡），绝不把异常冒出主线程泵 |
+| **实现层抛异常会让请求挂死** | `observe` 20s 无响应，Node 侧只看到「请求超时」，完全无从判断是桥挂了还是环境坏了 | 泵的 `Tick` 三段（事件 / act / wait）各自兜底；`Process` 整体兜底，任何异常都回一条 `GAME_ERROR` 回执（含异常类型与 message）。**请求永不挂死** |
+
 ## 1. 模块边界与落位
 
 ```
@@ -196,13 +216,15 @@ Assets/Editor/GameAgent/                     C# 桥（Editor 程序集，天然�
   GameAgentSession.cs     session.json 写入/清理、端口退避、陈旧判定
   GameAgentLog.cs         统一日志出口（Verbose 开关、token 掩码；Verbose 只读内存镜像，连接线程不碰 EditorPrefs）
   GameAgentObserve.cs     observe 分发、Lua 快照富化、归一化 rect、遮挡过滤（与 click 选点同源）、100ms 节流缓存、seq 分配、seq→digest 历史〔M2/M3〕
-  GameAgentAct.cs         act 分发 + 契约前置 7 步 + click 执行 + 回执组装 + 回执延后一帧〔M3〕
+  GameAgentAct.cs         act 分发 + 契约前置 7 步 + click 执行 + 回执组装 + 回执延后一帧 + effects 收集〔M3/M4〕
   GameAgentInput.cs       选点（中心优先 / 显式 point / 被挡采样）+ 射线命中校验 + ExecuteEvents 注入 + direct 兜底〔M3〕（input/set/drag 待 M5）
   GameAgentPolicy.cs      风险分级 + gm 闸 + `ProjectSettings/game-agent-policy.json` deny 规则〔M3〕
+  GameAgentEvents.cs      桥侧事件环（512 条 / 1MB / 单条 ≤4KB）、Lua 增量拉取、`logMessageReceived` 并入、`events` 方法、`CollectSince / CollectEffects`〔M4〕
+  GameAgentWait.cs        `wait` 四条件（stable / node / event / ms）逐帧判定、延迟响应、超时附快照、暂停即回 GAME_PAUSED〔M4〕
   GameAgentCapture.cs     帧末截图、降采样〔M9〕
   GameAgentLua.cs         LuaEnv.Global.GetInPath<LuaFunction> + Call<string> 统一包装；`GameAgent.*` 首次取不到时懒加载 provider
   GameAgentMenu.cs        菜单：开关、端口查看、导出 manifest 快照、allowGm 开关（EditorPrefs）
-  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器、M3 动作验收执行器（可重跑）
+  Spikes/                 M0 探针执行器、M1 桥验收执行器、M2 观察验收执行器、M3 动作验收执行器、M4 事件验收执行器（可重跑）
   Tests/                  帧编解码 / JSON / 协议层 / 契约一致性的 EditMode 单测
 
 Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（不新建顶层目录）
@@ -215,6 +237,7 @@ Assets/Main/LuaScripts/Util/GameAgent/       Lua provider + Pack 注册 API（�
   Provider/ControlProvider.lua  两路采集（Lua 组件表 + UGUI 补扫）与控件组装
   Provider/Digest.lua     规范化串 + FNV-1a 32 位
   Provider/Snapshot.lua   五视图组装与裁剪
+  Provider/EventBuffer.lua  事件环 Lua 半边：512 条环形缓冲、窗口开关轮询 diff、toast 文本轮询、Logger.LogError 透传包装、PushEvent〔M4〕
   Registry/*.lua          RegisterQuery / RegisterAction / RegisterAlias / RegisterSummary / RegisterPolicy
   Plan.lua                动作计划生成（macro 展开、参数代入）与条件评估
   Schema.lua              参数校验（类型/必填/范围/枚举）与 describe 输出
@@ -230,6 +253,7 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
   scripts/bridge-smoke.mjs   M1 桥冒烟（Node ≥ 22，零依赖）
   scripts/observe-smoke.mjs  M2 观察冒烟（Node ≥ 22，零依赖，带契约心跳）
   scripts/act-smoke.mjs      M3 动作冒烟（Node ≥ 22，零依赖，带契约心跳 + lua/pause/resume 文件通道）
+  scripts/events-smoke.mjs   M4 事件与等待冒烟（Node ≥ 22，零依赖，带契约心跳 + lua/pause/resume/unity-error 文件通道）
   bin/game-mcp            init / doctor 子命令
 ```
 
@@ -357,10 +381,18 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 
 ### 4.5 事件环（拉取式）
 
-- **Lua 侧**：`Provider` 维护环形缓冲（512 条），条目 `{ lseq, t, type, data }`；订阅 `EventId.OpenUI/CloseUI`、Lua `Logger.LogError`、Pack `PushEvent` 写入。
-- **桥侧**：每帧（及每次 `observe` / `events` 前）调 `GameAgent.DrainEvents(lastLseq)` 拉取新增条目，分配全局 `seq` 后并入桥自己的事件环（同为 512 条）；C# 侧 `Application.logMessageReceived` 的 Error / Exception 也并入（`error` 类型）。
+- **Lua 侧**（`Provider/EventBuffer.lua`）：512 条环形缓冲，条目 `{ lseq, type, data }`（`t` 由桥补，避免 Lua 侧取时间）。三路来源：
+  - `window.opened / window.closed`：**轮询 diff**（`WindowProvider.Collect()` 的就绪窗口集合前后比对），不订阅 `EventManager`——原因见 §0.22；
+  - `toast`：读 `UICommonMessageBar` 的 `Panel/msgItem{1,2}/doTween/Text` 当前文本，变化即产出（不改 `UIUtil`）；
+  - `error`：`Logger.LogError / LogErrorFormat` 的**透传包装**（`data.source = "lua"`）；
+  - `gameplay.*`：`GameAgent.PushEvent(type, dataJson)`（Pack 与验收钩子）。
+  - **首次轮询只记基线**，不把既有窗口 / 已在显示的提示当成新事件。单条 `data` 编码后超 4KB 时改存 `{ truncated, originalBytes, preview }`，不丢事件。
+- **桥侧**（`GameAgentEvents.cs`）：每帧（及每次 `observe` / `events` 前）调 `GameAgent.DrainEvents(lastLseq)` 拉增量，**用与快照同源的 `GameAgentObserve.NextSeq()` 分配全局 `seq`** 并入桥事件环（512 条 / 1MB / 单条 ≤ 4KB）；`Application.logMessageReceived` 的 Error / Exception / Assert 直接入环（`data.source = "unity"`，过滤桥自己 `[GameAgent]` 前缀的日志防自激）。
+- `events(since, type, limit)` → `{ events, lastSeq, more, evicted }`：返回前强制拉一次 Lua 缓冲；`limit` 截断时 `lastSeq` 只推进到已返回的最后一条并回 `more: true`；`evicted` 是累计淘汰数，客户端据此发现「可能漏过事件」。
+- observe 的节流缓存建立时记下事件入环计数，计数变化即作废——保证契约要求的「快照 seq ≥ 已发生事件」。
 - 内置事件类型：`window.opened / window.closed / toast / error / flow.changed`；Pack 自定义 `gameplay.<name>`。
 - 延迟上限：拉取式意味着事件最多晚一帧；`game_wait.until=event` 基于桥侧事件环游标，不会漏事件。
+- 泵的固定顺序：**先拉事件 → 再推进 act 延迟回执 → 再推进 wait**（act 的 `effects` 要收「到下一帧泵为止」的事件，wait 的事件游标靠它）。
 
 ### 4.6 回执（Receipt）组装
 
@@ -427,12 +459,15 @@ Tools/game-mcp/                             网关（独立 Node 工程，同仓
 
 ### 5.6 wait
 
-- `stable`：每帧比对 `digest`；连续 150ms 未变且 `flags.busy == false` → 收敛。
-- `node`：目标出现 / 可用 / 消失（`visible|enabled|gone`）。
-- `event`：从当前 `seq` 起等匹配事件（基于桥事件环游标，不漏事件）。
-- `ms`：硬上限 5000ms。
-- 全部带 `timeoutMs`（默认 5000，上限 60000）；超时 `ok=false, code=TIMEOUT` 并附当前 `state` 摘要。
-- Editor 暂停时 `wait` 不可能收敛 → 立即回 `GAME_PAUSED`（不空等）。
+`wait` 是只读方法但天然异步：请求进 `GameAgentWait` 的 Pending 队列，由主线程泵每帧推进，响应经泵的 `deferredSend` 发出（延迟响应同样进幂等缓存）。
+
+- `stable`：按 50ms 轮询取 screen 快照比对 `digest`；连续 150ms 未变且 `flags.busy == false` → 收敛（`busy` 期间重置稳定计时）。
+- `node`：按 50ms 轮询 `observe(node)`；`visible` = 控件可见，`enabled` = 可见且可用，`gone` = `NODE_NOT_FOUND`。
+- `event`：从注册时的全局 `seq` 起，逐帧查桥事件环（不取快照），按 `type` 与可选 `where`（对 `data` 字段做等值过滤）匹配；不漏事件。
+- `ms`：纯延时，硬上限 5000ms，且不得大于 `timeoutMs`（否则回 `INVALID_ARGS`，不静默截断）。
+- 全部带 `timeoutMs`（默认 5000，上限 60000）；超时回 `TIMEOUT` 并附当时 screen 快照。
+- Editor 暂停时 `wait` 不可能收敛 → 立即回 `GAME_PAUSED`（不空等；请求时与等待中都判）。
+- `wait` 跳过泵的队列 deadline 判定：队列 deadline 只管「排队多久没轮到」，收敛上限由 `timeoutMs` 决定。
 
 ### 5.7 幂等与并发
 
@@ -581,7 +616,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 | T1 | Editor 泵 + `TcpListener` + 最小 RFC6455（M0 已定）+ `session.json` + 生命周期钩子 + `ping/hello` | 脚本可握手；退出播放态 / 域重载后端口关闭、文件清理干净（两种域重载配置都测）｜**已完成（2026-12-25）**：77 项单测全绿 + Node 冒烟 7 项全绿 + 生命周期 4 项全绿；两种域重载配置仍只测了默认配置 |
 | T2 | Lua provider（`Observe(screen/window/node)` + `Resolve` + nodeId 生成 + 组件表采集 + digest） | 对 Demo 四窗口输出稳定 nodeId 与控件清单｜**已完成（2026-12-25）**：`observe` 五视图 + nodeId + 控件清单 + digest + 节流全部端到端通过（Node 冒烟 21 + 2 项全绿，`m2-observe-verdict.json` 为 `pass: true / failures: 0`）；实测踩坑见 §0.20，与原计划的偏差见实施计划 §4 |
 | T3 | 注入原语 `click`（射线校验、遮挡、`stopClicking`、`direct` 兜底）+ 回执 + `GAME_PAUSED` | 「打开 DemoQuick → 关闭」全链路成功；遮挡与置灰返回正确错误码｜**已完成（2026-12-25）**：`act` 前置 7 步 + click 选点/注入 + 回执 + 幂等全部端到端通过（Node 冒烟 24 项全绿，`m3-act-verdict.json` 为 `pass: true / failures: 0`）；实测踩坑见 §0.21，与原计划的偏差见实施计划 §5 |
-| T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照 |
+| T4 | 事件拉取（`DrainEvents`）+ 全局 seq + `events` + `wait` | 事件不漏、`stable` 收敛、超时带快照｜**已完成（2026-12-28）**：桥事件环 + Lua 事件缓冲 + `events` / `wait` 四条件全部端到端通过（Node 冒烟 26 项全绿，`m4-events-verdict.json` 为 `pass: true / failures: 0`）；同轮复跑 M2（21+2）与 M3（24）回归均 `pass: true`。实测踩坑见 §0.22（含 error 限流 / 射线熔断 / 泵兜底 / `state.transitioning`），与原计划的偏差见实施计划 §6；**遗留**：`UIUtil.ShowTips` 因预制体缺 `doTween/Text` 节点全线不可用，toast 轮询来源在本工程无法验证（已记入 verdict 的 `knownIssues`） |
 | T5 | `input / set / drag` + 写入回读（**前置：补 `DemoAgentFixture` 夹具窗口**，已获批） | 输入框 / 开关 / 滑条 / 滚动各自通过用例 |
 | T6 | Pack 注册 API + `query` + `invoke`（`Plan` + 桥逐步执行 + `Evaluate`）+ alias + describe / manifest | 新增一条 query 与一条 macro 只改 Pack 文件 |
 | T7 | 风险分级、policy 双侧校验、`gm` 开关（EditorPrefs）、审计、限流、幂等 | `external` / `gm` 默认不可用；审计可还原操作链 |

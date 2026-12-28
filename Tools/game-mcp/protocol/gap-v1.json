@@ -103,8 +103,14 @@
     {
       "name": "events",
       "readonly": true,
-      "params": { "since": "number?", "type": "string?", "limit": "number?" },
-      "result": { "events": "Event[]", "lastSeq": "number" }
+      "params": { "since": "number?", "type": "string?", "limit": "number?（默认 200，上限 512）" },
+      "result": {
+        "events": "Event[]（seq 升序）",
+        "lastSeq": "number（下次 since 直接用它）",
+        "more": "boolean?（本次被 limit 截断；为 true 时 lastSeq 只推进到已返回的最后一条）",
+        "evicted": "number?（桥 + Lua 环形缓冲累计淘汰条数；变大说明客户端可能漏过事件，应重新 observe）"
+      },
+      "notes": "返回前强制拉一次 Lua 事件缓冲，保证 since 游标不漏事件；未截断时 lastSeq 推进到桥当前全局 seq。"
     },
     {
       "name": "describe",
@@ -138,7 +144,7 @@
         "ms": "number?（until=ms，硬上限 5000）"
       },
       "result": "WaitResult",
-      "notes": "Editor 暂停时立即回 GAME_PAUSED，不空等"
+      "notes": "Editor 暂停时立即回 GAME_PAUSED，不空等（请求时与等待中都判）。until=stable 需连续 150ms digest 未变且 flags.busy == false；until=node 的 gone 以 NODE_NOT_FOUND 为准；until=event 基于桥事件环游标、逐帧查、不漏；until=ms 硬上限 5000 且不得大于 timeoutMs。超时回 TIMEOUT 并附当时 screen 快照。stable / node 按 50ms 轮询，不每帧取全量快照。"
     },
     {
       "name": "act",
@@ -253,7 +259,9 @@
       "layer": "string",
       "modal": "boolean",
       "focus": "boolean",
-      "closable": "boolean"
+      "closable": "boolean",
+      "state": "string?（桥侧扩展：Create | Loading | Open | Close | Destroying。窗口卡在 Loading 说明预制体或 Lua 组件路径对不上，永远打不开）",
+      "transitioning": "boolean?（桥侧扩展：正在播开关动画 / 加载中 / 有关闭计时器；它是 flags.busy 的来源）"
     },
     "Hint": {
       "kind": "guide | blocking | notice",
@@ -282,7 +290,12 @@
       "digestBefore": "string",
       "digestAfter": "string",
       "effects": "Effect[]（到下一帧泵为止进入事件环的 window.opened/closed、toast、error、flow.changed；去重截断 10 条）",
-      "state": { "flow": "string?", "windows": "string[]", "flags": "object" },
+      "state": {
+        "flow": "string?",
+        "windows": "string[]",
+        "transitioning": "string[]（正在过渡的窗口 id：Loading / Destroying / 有关闭计时器。flags.busy 为真时靠它定位是谁在动——一个永远打不开的窗口就能让 busy 永久为真，没有这一项 Agent 无从判断）",
+        "flags": "object"
+      },
       "elapsedMs": "number",
       "replayed": "boolean?",
       "noop": "boolean?（set 值未变）",
@@ -302,7 +315,9 @@
     "WaitResult": {
       "converged": "boolean",
       "waitedMs": "number",
-      "state": "object（level-0 快照摘要）"
+      "state": "object（level-0 快照摘要：{ flow, windows, transitioning, flags }；超时回执里的 error.data.snapshot 同源）",
+      "until": "string?（本次等待的条件，便于 Agent 复核）",
+      "atSeq": "number?（收敛时的全局 seq）"
     },
     "SessionFile": {
       "path": "<工程根>/Temp/game-agent/session.json",
@@ -330,7 +345,21 @@
   "eventTypes": {
     "builtin": ["flow.changed", "window.opened", "window.closed", "toast", "error", "guide.step", "network.reply"],
     "customPrefix": "gameplay.",
-    "buffer": { "luaRing": 512, "bridgeRing": 512, "maxBytes": 1048576, "maxItemBytes": 4096 }
+    "buffer": { "luaRing": 512, "bridgeRing": 512, "maxBytes": 1048576, "maxItemBytes": 4096 },
+    "sources": {
+      "window.opened / window.closed": "Lua provider 轮询窗口栈 diff（不订阅 EventManager：CS 持有引用时 Lua 监听收不到，且监听表是弱键）",
+      "toast": "Lua provider 读 UICommonMessageBar 的 Panel/msgItem{1,2}/doTween/Text 文本，变化即产出（不改 UIUtil）",
+      "error": "两路：Lua Logger.LogError 透传包装（data.source=lua）与桥侧 Application.logMessageReceived 的 Error/Exception/Assert（data.source=unity）",
+      "gameplay.*": "Pack 或验收钩子调 GameAgent.PushEvent 写入"
+    },
+    "firstPollBaseline": "桥连上后首次轮询只记基线，不把既有窗口 / 已在显示的提示当成新事件灌进环里",
+    "errorRateLimit": {
+      "why": "工程里一个坏预制体就能让某个组件每帧抛一次异常；整条进环会把 window.opened / toast 全部挤掉，Agent 只看到满屏报错而看不到「发生了什么」。error 事件因此必须限流。",
+      "unity": "同键（logType + message）1000ms 内只入环一条；全局每秒最多 20 条",
+      "lua": "同一条消息连续出现时只入环前 3 条",
+      "suppressed": "被抑制的条数累加，随下一条真正入环的 error 事件以 data.suppressed 带出；客户端据此知道中间还有 N 条同类报错，而不是被静默丢弃",
+      "stackTrace": "unity 来源的 stackTrace 截断到 1024 字符，超出时 data.stackTruncated = true（一条堆栈动辄几 KB，会顶掉几十条正常事件）"
+    }
   },
 
   "capabilities": [
@@ -357,7 +386,8 @@
       { "fn": "Resolve(nodeIdOrAlias)", "returns": "{ window, transformPath, kind, rect, state, component }" },
       { "fn": "Plan(id, argsJson, dryRun)", "returns": "{ kind: macro|handler, steps, risk, precondition } 或 handler 结果" },
       { "fn": "Evaluate(stepJson, stateJson)", "returns": "macro 非注入步骤的判定 / 执行结果" },
-      { "fn": "DrainEvents(lastLseq)", "returns": "Lua 事件缓冲新增条目" },
+      { "fn": "DrainEvents(lastLseq)", "returns": "Lua 事件缓冲新增条目 { events:[{lseq,type,data}], lastLseq, oldestLseq, evicted, capacity, dropped }" },
+      { "fn": "PushEvent(type, dataJson)", "returns": "写入 Lua 事件缓冲（Pack 的 gameplay.* / 验收钩子），回 { lseq, type }" },
       { "fn": "Policy()", "returns": "Pack 声明的策略段" }
     ]
   },

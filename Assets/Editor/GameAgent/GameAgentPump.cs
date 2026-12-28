@@ -1,11 +1,14 @@
 /**
- * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentLog
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentLog
  * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
  * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
  * 生命周期：进入播放态 → 起 socket → 写 session.json；退出播放态 / beforeAssemblyReload / quitting → 关 socket、删 session.json、清队列。
  * 状态必须能跨域重载恢复：钩子在 [InitializeOnLoad] 里重新安装，afterAssemblyReload 与 Initialize 都会尝试 EnsureRunning。
+ *
+ * 每帧泵的固定顺序（M4）：先拉事件环 → 再推进 act 延迟回执 → 再推进 wait。
+ * 事件必须先拉：act 回执的 effects 要收「到下一帧泵为止」进入事件环的事件，wait(until=event) 靠游标不漏。
  */
 
 using System;
@@ -309,6 +312,9 @@ public static class GameAgentPump
             SessionId = Guid.NewGuid().ToString("N")
         };
 
+        // Unity 日志钩子（Error/Exception/Assert → error 事件）跟着桥的开关走
+        GameAgentEvents.EnsureInstalled();
+
         WriteSession();
         GameAgentLog.Info("桥已就绪 session=" + context.SessionId + " token=" + GameAgentLog.Mask(context.Token));
     }
@@ -319,6 +325,11 @@ public static class GameAgentPump
         GameAgentServer current = server;
         if (current == null)
         {
+            // 幂等路径：桥已经停了，但事件环 / 等待队列仍可能有残留，一并清掉。
+            GameAgentObserve.Reset();
+            GameAgentAct.Reset();
+            GameAgentEvents.Reset();
+            GameAgentWait.Reset();
             GameAgentSession.Cleanup();
             return;
         }
@@ -351,9 +362,17 @@ public static class GameAgentPump
 
         current.Stop();
 
+        // Lua 侧也要复位：事件缓冲的 Logger 透传包装必须还原，否则桥关了包装还挂着。
+        // 失败无所谓（Lua VM 可能已经关了），随后 GameAgentLua.Reset() 会清函数缓存。
+        string luaJson;
+        GameAgentFault luaFault;
+        GameAgentLua.TryCall("GameAgent.Reset", new object[0], out luaJson, out luaFault);
+
         GameAgentLua.Reset();
         GameAgentObserve.Reset();
         GameAgentAct.Reset();
+        GameAgentEvents.Reset();
+        GameAgentWait.Reset();
         GameAgentSession.Cleanup();
 
         Idempotency.Clear();
@@ -442,8 +461,36 @@ public static class GameAgentPump
             return;
         }
 
-        // 延迟回执（act 注入后等一帧再取快照）必须每帧推进，与请求队列是否为空无关。
-        GameAgentAct.Tick();
+        // 顺序不能改：事件先入环，act 的 effects 与 wait 的事件游标才拿得到本帧的新事件。
+        // 每一段都单独兜底：一处抛异常不能带走后面两段，更不能带走请求队列（请求会挂死到超时）。
+        try
+        {
+            GameAgentEvents.Pump(false);
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("事件拉取异常: " + e.Message);
+        }
+
+        // 延迟回执（act 注入后等一帧再取快照）与等待（wait 逐帧判定）必须每帧推进，
+        // 与请求队列是否为空无关。
+        try
+        {
+            GameAgentAct.Tick();
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("act 推进异常: " + e.Message);
+        }
+
+        try
+        {
+            GameAgentWait.Tick();
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("wait 推进异常: " + e.Message);
+        }
 
         if (Queue.IsEmpty)
         {
@@ -481,8 +528,36 @@ public static class GameAgentPump
             return;
         }
 
+        try
+        {
+            ProcessCore(connection, request);
+        }
+        catch (Exception e)
+        {
+            // 兜底：任何实现层异常都必须变成一条 GAME_ERROR 回执。
+            // 不兜底的话客户端只会看到「请求超时」，完全无从判断是桥挂了还是环境坏了。
+            GameAgentLog.Error("处理请求 " + (request == null ? "?" : request.Method) + " 异常: " + e);
+            try
+            {
+                connection.Send(GameAgentProtocol.BuildErrorResponse(
+                    request == null ? null : request.Id,
+                    GameAgentFault.Create("GAME_ERROR",
+                        "桥处理请求时抛异常: " + e.GetType().Name + ": " + e.Message,
+                        "这是桥侧实现问题，附上 method 与参数排查")));
+            }
+            catch (Exception)
+            {
+                // 连接已断，Send 失败无所谓
+            }
+        }
+    }
+
+    private static void ProcessCore(GameAgentConnection connection, GameAgentRequest request)
+    {
         // 1) deadline：过期直接回 TIMEOUT，不执行。
-        if (request != null && request.EnqueuedTicks != 0)
+        //    wait 例外：它自己的 timeoutMs 才是收敛上限，队列 deadline 只管「排队多久还没轮到」，
+        //    用 5s 的默认 deadline 去砍一个 timeoutMs=60000 的等待会直接误杀。
+        if (request != null && request.EnqueuedTicks != 0 && request.Method != "wait")
         {
             double waitedMs = ElapsedMs(request.EnqueuedTicks, System.Diagnostics.Stopwatch.GetTimestamp());
             if (waitedMs > request.DeadlineMs)
@@ -519,9 +594,10 @@ public static class GameAgentPump
         string response;
         bool closeConnection;
 
-        // act 的回执延后到下一帧泵：延迟响应也要进幂等缓存，否则同 requestId 重试会重复注入。
+        // act 的回执延后到下一帧泵、wait 的响应延后到条件收敛或超时：
+        // 延迟响应也要进幂等缓存，否则同 requestId 重试会重复注入 / 重复等待。
         Action<string> deferredSend = null;
-        if (request != null && request.Method == "act")
+        if (request != null && (request.Method == "act" || request.Method == "wait"))
         {
             string key = idempotencyKey;
             GameAgentConnection target = connection;
