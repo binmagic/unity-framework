@@ -7,11 +7,13 @@
 #   Tools/build_platform.sh --all-ready [--validate-only] [--dry-run]
 #
 # 说明：
-# - targetKey 见 BuildTargets.asset（7 档位）：android_official / ios_official / taptap_app /
-#   wechat_minigame / douyin_minigame / taptap_minigame / minigame_4399
+# - targetKey 见 BuildTargets.asset（当前 7 档位）；可传枚举名（TapTapMiniGame）或下划线写法
+#   （taptap_minigame），未知档位会列出配置里现有的全部档位
 # - 因 wx / taptap / minihost SDK 互斥，每档位必须起独立 Unity 进程；本脚本按档位的 packageSet
 #   调用 switch_package_set.sh 后再跑 Unity -batchmode -executeMethod PlatformBuildRunner.BuildFromCommandLine
 # - --all-ready 从 BuildTargets.asset 读 ready=true 的档位（不再硬编码）
+# - 档位名 / 序号 / packageSet / outputDir 全部由 Tools/build_targets_query.py 从配置源读，
+#   脚本侧不再保留任何档位枚举；新增或改档位只改 BuildTargets.asset（+ 必要时 BuildTargetConfig.cs 枚举）
 # - --dry-run 只打印将执行的命令，不切包、不启动 Unity
 # - 每次 Unity 执行前后做 git status 差集，自动还原白名单内的构建副作用并告警白名单外的新增脏文件
 # - 构建失败时自动把 Package 集合切回切换前的状态（--no-rollback 可关闭）
@@ -72,16 +74,33 @@ if [[ "$ALL_READY" -eq 0 && -z "$TARGET" ]]; then
     exit 1
 fi
 
-# 档位 -> Package 集合（与 BuildTargetCatalog 默认值一致；新增档位时同步更新）
-package_set_for() {
-    case "$1" in
-        taptap_minigame)  echo "taptap" ;;
-        wechat_minigame)  echo "wechat" ;;
-        douyin_minigame)  echo "douyin" ;;
-        minigame_4399)    echo "4399" ;;
-        android_official|ios_official|taptap_app) echo "base" ;;
-        *) return 1 ;;
-    esac
+# 配置源查询器：档位名 / packageSet / outputDir / ready 全部从 BuildTargets.asset 读，
+# 脚本侧不再保留任何档位枚举（消除新增档位时的 drift）
+QUERY_SCRIPT="${SCRIPT_DIR}/build_targets_query.py"
+
+query() {
+    local args=("--root" "$PWD")
+    [[ -n "$CONFIG_PATH" ]] && args+=("--asset" "$CONFIG_PATH")
+    python3 "$QUERY_SCRIPT" "${args[@]}" "$@"
+}
+
+# 档位 -> 实际要切换的 Package 集合（配置里 packageSet 无对应 manifest 时回退 base 并告警）
+package_set_for() { query switch-set "$1"; }
+
+# 当前 Packages/manifest.json 属于哪个集合（按内容比对，识别不到返回空）
+detect_current_set() {
+    local cur="${ROOT_DIR}/Packages/manifest.json"
+    [[ -f "$cur" ]] || return 0
+    local s
+    while IFS= read -r s; do
+        [[ -n "$s" ]] || continue
+        local cand="${ROOT_DIR}/Packages/minigame/manifest.${s}.json"
+        [[ -f "$cand" ]] || continue
+        if diff -q <(tr -d '[:space:]' < "$cand") <(tr -d '[:space:]' < "$cur") >/dev/null 2>&1; then
+            echo "$s"; return 0
+        fi
+    done < <(query sets 2>/dev/null || true)
+    return 0
 }
 
 # 构建副作用白名单（与 Docs/platform_build_config_design.md §7 一致）
@@ -173,21 +192,6 @@ find_unity() {
     return 1
 }
 
-# 当前 Packages/manifest.json 属于哪个集合（按内容比对，识别不到返回空）
-detect_current_set() {
-    local cur="${ROOT_DIR}/Packages/manifest.json"
-    [[ -f "$cur" ]] || return 0
-    local s
-    for s in base wechat douyin taptap 4399; do
-        local cand="${ROOT_DIR}/Packages/minigame/manifest.${s}.json"
-        [[ -f "$cand" ]] || continue
-        if diff -q <(tr -d '[:space:]' < "$cand") <(tr -d '[:space:]' < "$cur") >/dev/null 2>&1; then
-            echo "$s"; return 0
-        fi
-    done
-    return 0
-}
-
 # 切换失败或构建失败时切回原集合（不带 --clean，避免再删一次 Library）
 rollback_set() {
     local original="$1"
@@ -205,35 +209,14 @@ rollback_set() {
     }
 }
 
-# 从 BuildTargets.asset 读 ready=true 的档位（避免 --all-ready 硬编码）
-ready_keys() {
-    local asset="${CONFIG_PATH:-${ROOT_DIR}/Assets/Editor/PlatformBuild/BuildTargets.asset}"
-    [[ -f "$asset" ]] || { echo "[build_platform] 找不到配置资产 ${asset}" >&2; return 1; }
-    python3 - "$asset" <<'PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-# targetKey 枚举序号 -> 档位名（与 BuildTargetConfig.BuildTargetKey 一致）
-names = {1: "android_official", 2: "ios_official", 3: "taptap_app",
-         4: "wechat_minigame", 5: "douyin_minigame", 6: "taptap_minigame", 7: "minigame_4399"}
-for block in re.split(r"\n\s*-\s+targetKey:", text)[1:]:
-    head = block.split("\n", 1)
-    m = re.match(r"\s*(\d+)", head[0])
-    if not m:
-        continue
-    key = names.get(int(m.group(1)))
-    if not key:
-        continue
-    rm = re.search(r"^\s*ready:\s*(\d+)", block, re.M)
-    if rm and rm.group(1) == "1":
-        print(key)
-PY
-}
+# 从 BuildTargets.asset 读 ready=true 的档位（枚举名，交给 Runner 按枚举名解析）
+ready_keys() { query ready-keys; }
 
 run_one() {
     local key="$1"
     local set_name
+    # 未知档位由查询器报错并列出配置里现有的全部档位（不再硬编码清单）
     if ! set_name="$(package_set_for "$key")"; then
-        echo "[build_platform] 未知 targetKey: ${key}（可选：android_official / ios_official / taptap_app / wechat_minigame / douyin_minigame / taptap_minigame / minigame_4399）" >&2
         return 1
     fi
 
@@ -310,17 +293,31 @@ run_one() {
     # 默认只告警不阻断构建（出包本身有价值：可归档、可验证流水线）；
     # 真正的硬门禁在上传侧 —— Tools/taptap_upload.sh 会现场重扫并拒绝上传缺失符号的包。
     if [[ "$SYMBOL_CHECK" -eq 1 ]]; then
-        local out_dir="${OUTPUT_DIR:-${ROOT_DIR}/../TapTapBuild}"
-        echo "[build_platform] R1 符号体检: ${out_dir}"
-        if python3 "${SCRIPT_DIR}/wasm_symbol_check.py" "$out_dir" \
-             --json "${out_dir}/symbol-report.json"; then
-            echo "[build_platform] R1 符号体检通过"
+        # 体检目录必须与 Runner 实际产物目录一致：命令行覆盖优先，否则读配置里的 outputDir
+        # （不再写死 ../TapTapBuild —— 多档位连跑时旧写法会检错目录）
+        local out_dir=""
+        if [[ -n "$OUTPUT_DIR" ]]; then
+            # 相对路径按进程 CWD 解析，与 Unity 侧 Path.GetFullPath 口径一致
+            out_dir="$(python3 -c 'import os,sys;print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$OUTPUT_DIR")"
+        elif out_dir="$(query output-dir "$key" 2>/dev/null)"; then
+            :
         else
-            local sym_rc=$?
-            echo "[build_platform] R1 符号体检未通过 rc=${sym_rc}（详见 ${out_dir}/symbol-report.json）" >&2
-            echo "[build_platform] 提示：包能打出但运行时调用缺失扩展即崩；补齐源码前不要上传" >&2
-            echo "[build_platform] 提示：Tools/taptap_upload.sh 会重扫并拒绝上传该包（除非显式 --skip-symbol-check）" >&2
-            [[ "$SYMBOL_CHECK_STRICT" -eq 1 ]] && return "$sym_rc"
+            echo "[build_platform] 档位 ${key} 未配置 outputDir，跳过 R1 符号体检（请用 --output-dir 指定）" >&2
+            out_dir=""
+        fi
+
+        if [[ -n "$out_dir" ]]; then
+            echo "[build_platform] R1 符号体检: ${out_dir}"
+            if python3 "${SCRIPT_DIR}/wasm_symbol_check.py" "$out_dir" \
+                 --json "${out_dir}/symbol-report.json"; then
+                echo "[build_platform] R1 符号体检通过"
+            else
+                local sym_rc=$?
+                echo "[build_platform] R1 符号体检未通过 rc=${sym_rc}（详见 ${out_dir}/symbol-report.json）" >&2
+                echo "[build_platform] 提示：包能打出但运行时调用缺失扩展即崩；补齐源码前不要上传" >&2
+                echo "[build_platform] 提示：Tools/taptap_upload.sh 会重扫并拒绝上传该包（除非显式 --skip-symbol-check）" >&2
+                [[ "$SYMBOL_CHECK_STRICT" -eq 1 ]] && return "$sym_rc"
+            fi
         fi
     fi
 }
