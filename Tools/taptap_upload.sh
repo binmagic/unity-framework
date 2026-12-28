@@ -16,6 +16,10 @@
 # - 上传路径必须位于当前工作目录内：脚本会 cd 到包体目录的父目录，再传相对路径。
 # - 真实写操作必须显式加 --yes（防误传），脚本不做交互提示。
 # - 默认强制与 build-manifest.json 对账（appId / version / zip sha256）；确认要绕过时显式加 --skip-manifest-check。
+# - 默认强制 R1 符号门禁：包能打出（插件用 -s ERROR_ON_UNDEFINED_SYMBOLS=0 绕过链接）不代表能跑，
+#   缺失的 XLua C 扩展会变成 wasm import 项，运行时一调用就崩。门禁优先现场重扫产物目录，
+#   扫不了（无未压缩 .wasm / 缺体检脚本）才回退读 symbol-report.json，并校验报告不比 manifest 旧。
+#   确认要传「已知会崩」的包时显式加 --skip-symbol-check。
 
 set -euo pipefail
 
@@ -35,9 +39,12 @@ CONFIRM=0
 FORCE_QR=0
 SKIP_MANIFEST_CHECK=0
 MANIFEST_PATH=""
+SKIP_SYMBOL_CHECK=0
+SYMBOL_REPORT_PATH=""
+SYMBOL_CHECKER="${SCRIPT_DIR}/wasm_symbol_check.py"
 
 usage() {
-    sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     cat <<'EOF'
 
 选项：
@@ -47,11 +54,13 @@ usage() {
   --pkg-dir <dir>    导出目录，默认 ../TapTapBuild（相对仓库根）
   --zip <name>       包体文件名，默认 game.zip（注意：真实上传用 game.zip，非 split 包）
   --qr <relpath>     自测二维码输出（相对包体目录父目录），默认 <pkgDirName>/self-test-<version>.png
-  --preflight        只做本地预检（zip 入口结构 + manifest 对账），不调 CLI
+  --preflight        只做本地预检（zip 入口结构 + manifest 对账 + R1 符号门禁），不调 CLI
   --dry-run          走 CLI 的 --dry-run 两阶段预演，不产生远端写入
   --force-qr         覆盖已存在的二维码文件
   --manifest <path>  build-manifest.json 路径，默认 <pkg-dir>/build-manifest.json
   --skip-manifest-check  跳过与 build-manifest.json 的 appId/版本/sha256 对账（不推荐）
+  --symbol-report <path>  符号报告路径，默认 <pkg-dir>/symbol-report.json（仅现场重扫不可用时读取）
+  --skip-symbol-check    跳过 R1 符号门禁（会打印告警；只有明确要传「已知会崩」的包才用）
   --yes              确认执行真实写入（上传 + 建开发版本）
   -h, --help         显示帮助
 EOF
@@ -70,6 +79,8 @@ while [[ $# -gt 0 ]]; do
         --force-qr)   FORCE_QR=1; shift ;;
         --manifest)   MANIFEST_PATH="$2"; shift 2 ;;
         --skip-manifest-check) SKIP_MANIFEST_CHECK=1; shift ;;
+        --symbol-report) SYMBOL_REPORT_PATH="$2"; shift 2 ;;
+        --skip-symbol-check) SKIP_SYMBOL_CHECK=1; shift ;;
         --yes)        CONFIRM=1; shift ;;
         -h|--help)    usage; exit 0 ;;
         *) echo "未知参数: $1" >&2; usage; exit 2 ;;
@@ -170,6 +181,121 @@ PY
         exit 2
     fi
     echo "      对账通过"
+fi
+
+# ---------------- R1 符号门禁：包能打出 ≠ 能跑 ----------------
+# 插件用 -s ERROR_ON_UNDEFINED_SYMBOLS=0 绕过链接，缺失的自定义 XLua C 扩展不会在链接期报错，
+# 但会变成 wasm 的 import 项 —— 运行时一调用对应 luaopen_* / pbn_* 就崩（网络层 GameEntry 直接调 pbn_decode）。
+# 门禁优先现场重扫产物目录（权威）；扫不了（无未压缩 .wasm / 缺体检脚本）才回退读 symbol-report.json，
+# 并校验报告不是上一次构建的残留（不早于 manifest、扫描的文件必须在当前包目录内）。
+if [[ -z "${SYMBOL_REPORT_PATH}" ]]; then
+    SYMBOL_REPORT_PATH="${PKG_DIR}/symbol-report.json"
+fi
+
+symbol_gate_fail() {
+    echo "[ERR] R1 符号门禁未通过，已中止上传" >&2
+    echo "[ERR] 该包缺失自定义 XLua C 扩展（插件用 -s ERROR_ON_UNDEFINED_SYMBOLS=0 绕过链接），运行时调用即崩" >&2
+    echo "[ERR] 补齐源码见 WebGLPlugins/README.md；确认要传「已知会崩」的包时显式加 --skip-symbol-check" >&2
+    exit 2
+}
+
+if [[ "${SKIP_SYMBOL_CHECK}" == "1" ]]; then
+    echo "[WARN] 已跳过 R1 符号门禁（--skip-symbol-check）：无法保证包在运行时不会因缺失扩展崩溃" >&2
+else
+    echo "[1c/4] R1 符号门禁"
+    LIVE_TMP="$(mktemp)"
+    LIVE_RC=99
+    HAS_WASM=0
+    if [[ -n "$(find "${PKG_DIR}" -type f -name '*.wasm' -print -quit 2>/dev/null)" ]]; then
+        HAS_WASM=1
+    fi
+    if [[ -f "${SYMBOL_CHECKER}" ]]; then
+        LIVE_RC=0
+        python3 "${SYMBOL_CHECKER}" "${PKG_DIR}" --quiet --json "${LIVE_TMP}" >/dev/null 2>&1 || LIVE_RC=$?
+    fi
+
+    if [[ "${LIVE_RC}" == "0" ]]; then
+        echo "      现场重扫通过：未发现缺失的 XLua C 扩展（${PKG_DIR}）"
+    elif [[ "${LIVE_RC}" == "1" ]]; then
+        echo "[ERR] 现场重扫发现缺失符号（运行时调用即崩）：" >&2
+        python3 - "${LIVE_TMP}" <<'PY' >&2
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:
+    print("      (读取现场报告失败: %s)" % e); raise SystemExit(0)
+for s in d.get("missing") or []:
+    print("      - %s" % s)
+PY
+        rm -f "${LIVE_TMP}"
+        symbol_gate_fail
+    elif [[ "${HAS_WASM}" == "1" ]]; then
+        # 目录里有 wasm 却扫不出结果 = 体检脚本缺失或解析失败：不能拿旧报告兜底，直接拒绝
+        echo "[ERR] 产物目录里有 .wasm 但现场重扫失败（rc=${LIVE_RC}），无法判定符号是否完整" >&2
+        echo "[ERR] 请手工执行: python3 ${SYMBOL_CHECKER} ${PKG_DIR}" >&2
+        rm -f "${LIVE_TMP}"
+        symbol_gate_fail
+    else
+        echo "      产物目录没有未压缩 .wasm（rc=${LIVE_RC}），回退读取符号报告: ${SYMBOL_REPORT_PATH}"
+        REPORT_CHECK="$(python3 - "${SYMBOL_REPORT_PATH}" "${PKG_DIR}" "${MANIFEST_PATH}" <<'PY'
+import json, os, sys, time
+rpath, pkg_dir, mpath = sys.argv[1:4]
+errs, notes = [], []
+if not os.path.isfile(rpath):
+    print("ERR\t找不到符号报告 %s（现场重扫不可用时必须提供报告，可显式加 --symbol-report）" % rpath)
+    print("FAIL"); raise SystemExit(0)
+try:
+    r = json.load(open(rpath, encoding="utf-8"))
+except Exception as e:
+    print("ERR\t读取符号报告失败: %s" % e); print("FAIL"); raise SystemExit(0)
+
+missing = r.get("missing") or []
+summary = r.get("summary") or {}
+files = r.get("files") or []
+notes.append("报告 target=%s files_scanned=%s r1_resolved=%s"
+             % (r.get("target") or "(空)", summary.get("files_scanned"), summary.get("r1_resolved")))
+
+if missing:
+    errs.append("符号报告记录 %d 个缺失符号: %s" % (len(missing), ", ".join(str(s) for s in missing)))
+if summary.get("r1_resolved") is False and not missing:
+    errs.append("summary.r1_resolved=false")
+if not files:
+    errs.append("符号报告没有扫描任何 wasm 文件")
+else:
+    pkg_real = os.path.realpath(pkg_dir)
+    outside = [f.get("path") for f in files
+               if not os.path.realpath(str(f.get("path") or "")).startswith(pkg_real + os.sep)]
+    if outside:
+        errs.append("符号报告扫描的文件不在当前包目录内（可能是别的产物）: %s"
+                    % ", ".join(str(x) for x in outside))
+
+# 报告不能比 manifest 旧：否则是上一次构建的残留，对当前包无参考价值
+if mpath and os.path.isfile(mpath):
+    r_mt, m_mt = os.path.getmtime(rpath), os.path.getmtime(mpath)
+    if r_mt + 1 < m_mt:
+        errs.append("符号报告比 build-manifest.json 旧（报告 %s < manifest %s），"
+                    "可能是上一次构建的残留；请重跑 Tools/wasm_symbol_check.py %s"
+                    % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r_mt)),
+                       time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m_mt)), pkg_dir))
+
+for n in notes: print("NOTE\t" + n)
+for e in errs: print("ERR\t" + e)
+print("OK" if not errs else "FAIL")
+PY
+)"
+        while IFS=$'\t' read -r kind msg; do
+            case "$kind" in
+                NOTE) echo "      $msg" ;;
+                ERR)  echo "[ERR] $msg" >&2 ;;
+            esac
+        done <<< "${REPORT_CHECK}"
+        if ! grep -qx "OK" <<< "${REPORT_CHECK}"; then
+            rm -f "${LIVE_TMP}"
+            symbol_gate_fail
+        fi
+        echo "      符号报告检查通过"
+    fi
+    rm -f "${LIVE_TMP}"
 fi
 
 if [[ "${PREFLIGHT_ONLY}" == "1" ]]; then

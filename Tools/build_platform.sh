@@ -16,6 +16,7 @@
 # - 每次 Unity 执行前后做 git status 差集，自动还原白名单内的构建副作用并告警白名单外的新增脏文件
 # - 构建失败时自动把 Package 集合切回切换前的状态（--no-rollback 可关闭）
 # - 构建成功后跑 R1 符号体检（Tools/wasm_symbol_check.py）；默认只告警，--strict-symbol-check 才阻断
+#   （出包本身有价值：可归档、可验证流水线）；上传侧的硬门禁在 Tools/taptap_upload.sh
 # - 真实上传不在此脚本内执行；出包后按 build-manifest.json 调对应上传脚本
 
 set -euo pipefail
@@ -306,6 +307,8 @@ run_one() {
     grep -E "\[PlatformBuildRunner\]|Build Finished|error CS" "$log" | tail -20 || true
 
     # R1 符号体检：链接期被插件豁免的缺失符号在这里暴露（§7 第 10 条）
+    # 默认只告警不阻断构建（出包本身有价值：可归档、可验证流水线）；
+    # 真正的硬门禁在上传侧 —— Tools/taptap_upload.sh 会现场重扫并拒绝上传缺失符号的包。
     if [[ "$SYMBOL_CHECK" -eq 1 ]]; then
         local out_dir="${OUTPUT_DIR:-${ROOT_DIR}/../TapTapBuild}"
         echo "[build_platform] R1 符号体检: ${out_dir}"
@@ -316,6 +319,7 @@ run_one() {
             local sym_rc=$?
             echo "[build_platform] R1 符号体检未通过 rc=${sym_rc}（详见 ${out_dir}/symbol-report.json）" >&2
             echo "[build_platform] 提示：包能打出但运行时调用缺失扩展即崩；补齐源码前不要上传" >&2
+            echo "[build_platform] 提示：Tools/taptap_upload.sh 会重扫并拒绝上传该包（除非显式 --skip-symbol-check）" >&2
             [[ "$SYMBOL_CHECK_STRICT" -eq 1 ]] && return "$sym_rc"
         fi
     fi
