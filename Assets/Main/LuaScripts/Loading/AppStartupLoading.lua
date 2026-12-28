@@ -1,7 +1,7 @@
 --[[
--- [INPUT]: 依赖 Framework 的 BaseClass/Singleton、EventManager/UIManager/UpdateManager 单例，依赖 App/Logger、Loading.MockServer、Game.LianLian.Manager.LianLianManager
+-- [INPUT]: 依赖 Framework 的 BaseClass/Singleton、EventManager/UIManager/UpdateManager 单例，依赖 App/Logger、Loading.MockServer
 -- [OUTPUT]: 对外提供 AppStartupLoading 单例，暴露 Startup/TransitionState/OnLogin/OnPushInitOk/Shutdown 等流程控制接口
--- [POS]: Loading 模块的启动加载状态机，串起权限→资源版本→下载→数据表→连服→登录→PushInit→场景→进游的十个状态；连连看简化版多数状态直连下一步，末态拉起 LianLianManager 并打开主界面
+-- [POS]: Loading 模块的启动加载状态机，串起权限→资源版本→下载→数据表→连服→登录→PushInit→场景→进游的十个状态；Demo 简化版多数状态直连下一步，末态打开 DemoLoading 进入演示流程
 -- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
 --]]
 
@@ -439,11 +439,8 @@ EnterGameState = BaseClass("EnterGameState", BaseState)
 function EnterGameState:OnEnter(args)
     Logger.Log("[Loading] EnterGameState:OnEnter")
 
-    -- 初始化连连看游戏管理器并打开主界面
-    local LianLianManager = require "Game.LianLian.DataCenter.LianLianManager"
-    LianLianManager:GetInstance()
-    UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianMain)
-    UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianDebug)
+    -- 打开 Demo 加载界面
+    UIManager:GetInstance():OpenWindow(UIWindowNames.DemoLoading)
 
     -- 关闭加载流程
     self._loading:Shutdown()
