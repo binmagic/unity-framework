@@ -680,6 +680,14 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 - 宏断言：工程 Scripting Define Symbols 不新增任何与桥相关的宏（本方案不需要宏）。
 - 端口断言：CI / 打包机不启动桥（无 `Temp/game-agent/session.json` 即视为通过）。
 
+### 10.4 M8 落地补充（2026-12-28）
+
+- **令牌桶（网关 `src/policy/policy.ts`）**：`TokenBucket` 容量=突发上限、按 `refillPerSecond` 连续补充；请求桶 `30 req/s`，动作桶 `120/60 = 2 动作/s`。相比滑动窗口避免窗口边界 2× 放行，内存 O(1)。超限仍回 `POLICY_DENIED` + hint「放慢节奏」。
+- **单请求主线程预算（桥 `GameAgentObserve`）**：`RequestBudgetMs = 16.0`（`GameAgentPump.FrameBudgetMs = 8.0` 是一帧处理请求队列的预算，两者不冲突）。`EnrichControls(controls, view, startedTicks, budgetMs, out degraded, out shown, out total)` 每 4 个控件查一次耗时；超预算停止富化，未核验控件 `rect: null`，`screen` 视图不纳入 `controls`，快照返回 `partial: true` + `truncated{shown,total,more}` 且**不进节流缓存**。`digest` 由 Lua provider 在富化前计算，不受降级影响，`expectSeq` 语义保持。网关渲染器 `renderTruncated` 已透出该行。
+- **GC 热点**：`GameAgentInput.RaycastPedByEs` 按 `EventSystem` 复用射线专用 `PointerEventData`（`Reset()` 后复用，只供 `HasReachablePoint` / `TryRaycastFirst`）；click/drag 的带状态 `PointerEventData` 不复用。`RaycastResults`、`WorldCorners` 早已复用；桥侧 `_ToID` 零使用。
+- **执行器**：`M8EditModeHarness.cs` 用 `TestRunnerApi`（本机 Unity 2022.3.62f3c1 的 `-runTests` 命令行未触发执行）；`M8LifecycleHarness.cs` 状态全落 `SessionState` 以跨域重载续跑，覆盖默认域重载与 `DisableDomainReload | DisableSceneReload` 两种配置，最后还原 `EditorSettings`。
+- **门禁**：`Tools/game-mcp/scripts/structure-gate.mjs`（`npm run gate`）四条断言静态扫描 1201 个 `.cs` + `ProjectSettings.asset` + `Temp/game-agent/session.json`，4/4 通过。
+
 ## 11. 实施顺序（每步可独立验收）
 
 | # | 任务 | 验收 |
@@ -706,7 +714,7 @@ Editor 没有移动端帧预算压力，但**不能卡编辑器**：超预算时
 | R5 | 帧末截图在 URP + `EditorApplication.update` 时序下的可用性 | 未验证 | T9 前置 spike；失败则长期标 `UNSUPPORTED` |
 | R6 | 状态变化检测不完备（纯数据驱动刷新） | 无法全量挂钩 | digest 只覆盖关键状态；`diff` 语义在文档中明确「非逐帧」 |
 | R7 | 引导存根 | `hints` 无真实数据 | P0 降级空 hints + `IsCanOpenUI` 结果；引导恢复后再接 |
-| R8 | 域重载 / Enter Play Mode Options 两种配置 | 桥的初始化与清理时机不同 | T1 / T10 专项覆盖；钩子按 §7.3 四种清理时机实现 |
+| R8 | ~~域重载 / Enter Play Mode Options 两种配置~~ | **已结论（M8 `m8-lifecycle-verdict.json`）**：默认域重载与关闭域重载各跑一遍进出播放态，`bridgeUp=true` 且 `cleanExit=true`，设置已还原 | T1 / T10 专项覆盖；钩子按 §7.3 四种清理时机实现 |
 | R9 | Editor 暂停 / 失焦 / 最小化 | 暂停时动作无效；失焦时 update 频率可能下降 | `GAME_PAUSED` + `flags.paused`；`ping` 回报帧间隔，必要时提示用户保持 Editor 可见 |
 | R10 | 客户端 MCP 能力随版本变化 | instructions / structuredContent / 图片支持会变 | 「只把 tools 当契约」；适配表按版本维护，`doctor` 提示不匹配 |
 | R11 | Lua 侧无法回调 C# 带来的表达力限制 | 事件与 macro 条件都要走拉取 / 评估 | 已在 §4.5、§5.5 定型；若后续确需回调，只能把类型放进运行时程序集并重新生成 wrap（首版不做） |

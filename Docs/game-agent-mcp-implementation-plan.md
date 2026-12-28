@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿）；M6 Pack 与自定义能力已完成（§8，含端到端验收，38 项全绿，M2/M3/M4/M5 回归均 pass）；M7 网关 game-mcp 已完成（§9，含真实桥端到端验收 38 项全绿 + mock 桥协议回归 87 项全绿，**尚未提交**）；下一步 M8 安全与工程化。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿）；M6 Pack 与自定义能力已完成（§8，含端到端验收，38 项全绿，M2/M3/M4/M5 回归均 pass）；M7 网关 game-mcp 已完成（§9，含真实桥端到端验收 38 项全绿 + mock 桥协议回归 87 项全绿，已拆 3 commit 提交于 `fc08ac9`，未推送）；M8 安全与工程化已完成（§10，含双域重载生命周期专项全绿、结构门禁 4/4、EditMode 桥侧用例 100% 通过，未提交）；下一步 M9 增强（P1/P2）。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -381,6 +381,27 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 | T8.2 | 限流与预算 | 令牌桶 30 req/s、120 动作/min（超限 `POLICY_DENIED` + hint「放慢节奏」）；单请求主线程预算 ≤ 16ms，超时降级返回 partial + `truncated`；预分配 `PointerEventData` 与 results 列表复用；**桥自身不使用 `_ToID` 驻留**（避免污染驻留表） | T1.2 | 压测下 Editor 不卡；超预算走降级而非硬等 |
 | T8.3 | 测试套件 | `Assets/Editor/GameAgent/Tests/`（零 asmdef，沿用 `UIRecognize/Tests` 已验证方案）：纯函数单测（nodeId 生成、digest、裁剪、schema 校验、policy 匹配、帧编解码若走备选）+ PlayMode 集成（遮挡、`expectSeq` 过期、`stopClicking`、输入回读、拖拽滚动、`dryRun`、macro 失败即停、事件不漏、`wait` 四条件、超时、`GAME_PAUSED`、退出播放态 `BRIDGE_UNREACHABLE`）；**生命周期专项**：两种域重载配置各跑一遍进出播放态 | M1–M6 | 技术实现 §10.1 用例全绿 |
 | T8.4 | 结构门禁 | CI 断言：`Assets/Editor/GameAgent/**` 之外无桥源文件；`Assembly-CSharp` 中无 `GameAgent` 类型引用；Scripting Define Symbols 无桥相关宏；打包机无 `Temp/game-agent/session.json` | T8.3 | 四条断言可执行 |
+
+### 10.1 落地结果（已完成，未提交）
+
+- **T8.1**：五级风险与双侧策略闸在 M6/M7 已落地并验收（`gmHiddenInManifest`、`registerRejectsGm`、external/debug 硬闸、deny 并集 / allowGm 与）；本轮补齐 `GameAgentPolicy.cs` 过期注释与纯函数单测。
+- **T8.2**：
+  - 网关 `RateLimiter` 由滑动窗口改为**令牌桶**（容量=突发上限、连续补充；30 req/s + 120 动作/min，超限 `POLICY_DENIED` + hint「放慢节奏」），mock 回归新增「1.1s 后令牌补回」断言。
+  - 桥 `GameAgentObserve.RequestBudgetMs = 16.0`：`EnrichControls` 每 4 个控件查一次预算，超预算立即停止富化、未核验控件标 `rect: null`，快照返回 `partial: true` + `truncated{shown,total,more}`，且不进节流缓存；`GameAgentPump` 记录单请求耗时超预算诊断。网关渲染器已能透出 `truncated:` 行。
+  - `GameAgentInput` 为射线专用 `PointerEventData` 建按 `EventSystem` 索引的复用池（`HasReachablePoint` / `TryRaycastFirst`），`RaycastResults` 与 `WorldCorners` 早有复用；click/drag 的带状态 `PointerEventData` 不进池。桥侧 `_ToID` 零使用。
+- **T8.3**：
+  - `Assets/Editor/GameAgent/Tests/GameAgentEngineeringTests.cs`（10 项）：五级风险、`RiskOf`、gm / external / debug 硬闸、策略文件缺失时 gm 仍拒、预算常量、`Truncated` 契约形状、两项预算降级路径单测。
+  - 修正 2 项 M1 遗留过期单测（`observe` 已实现、`act` 暂停校验在管线第 6 步），全工程 EditMode **312 通过 / 5 失败**；5 项失败全部在无关包 `UIRecognize` / `UnitySkills`（既有基线，桥侧用例 100% 通过）。
+  - §10.1 的 PlayMode 集成用例由 M2–M7 冒烟覆盖（遮挡、expectSeq、stopClicking、输入回读、拖拽滚动、dryRun、macro 失败即停、事件不漏、wait 四条件、超时、GAME_PAUSED、退出播放态 BRIDGE_UNREACHABLE），本轮复跑 M7 真实桥 38/38 全绿。
+  - 生命周期专项 `M8LifecycleHarness.cs`：默认域重载 / 关闭域重载两种配置各跑一遍进出播放态，`bridgeUp` 与 `cleanExit` 全绿，设置已还原。
+- **T8.4**：`Tools/game-mcp/scripts/structure-gate.mjs`（`npm run gate`），4/4 通过；扫描 1201 个 `.cs`，运行时程序集零引用、无桥编译宏、无 `session.json` 残留。
+- **执行器**：`M8EditModeHarness.cs` 用 `TestRunnerApi`（本机 Unity 2022.3.62f3c1 的 `-runTests` 命令行未触发执行），`M8LifecycleHarness.cs` 验两种域重载。
+
+### 10.2 M8 遗留
+
+- 全工程 EditMode 的 5 项无关包失败属既有基线，未在本里程碑修（不在桥范围内）。
+- 真实客户端（Claude Code / Codex）接入与「第二个 Agent 行为一致」仍留 M9 / P1；根 `CLAUDE.md`、`policy.json` 仍未落地。
+- 单请求 16ms 预算降级路径已有纯函数单测，真实大控件量场景下的触发频率尚未做压测量化（P1）。
 
 ## 11. M9 增强（P1 / P2，2–4 人日）
 
