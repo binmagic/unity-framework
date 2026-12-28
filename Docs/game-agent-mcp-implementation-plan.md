@@ -4,7 +4,7 @@
 > 对应技术实现：[game-agent-mcp-technical-design.md](./game-agent-mcp-technical-design.md)
 > 状态：**只排计划，不写代码**。范围与词汇以设计草案为准，落点与代码约束以技术实现为准，本文只负责「先做什么、谁依赖谁、怎么算做完」。
 > **Q1–Q6 已全部拍板（见 §14）**，计划按定稿执行；后续如需推翻，走「只增不改 + 回填两份文档」。
-> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿）；M6 Pack 与自定义能力已完成（§8，含端到端验收，38 项全绿，M2/M3/M4/M5 回归均 pass）；下一步 M7 网关 game-mcp。**
+> **进度：M0 探针已完成（§2），`gap-v1` 契约已冻结于 `Tools/game-mcp/protocol/gap-v1.json`；M1 桥骨架已完成（§3，含端到端验收）；M2 观察已完成（§4，含端到端验收）；M3 动作（click 先行）已完成（§5，含端到端验收）；M4 事件与等待已完成（§6，含端到端验收）；M5 其余动词 + 测试夹具已完成（§7，含端到端验收，29 项全绿）；M6 Pack 与自定义能力已完成（§8，含端到端验收，38 项全绿，M2/M3/M4/M5 回归均 pass）；M7 网关 game-mcp 已完成（§9，含真实桥端到端验收 38 项全绿 + mock 桥协议回归 87 项全绿，**尚未提交**）；下一步 M8 安全与工程化。**
 > **运行环境：仅 Unity Editor（Play 模式）**。桥代码全部落 `Assets/Editor/`，运行时程序集零改动。
 
 ## 0. 计划基线：已核实的环境事实
@@ -332,6 +332,46 @@ harness 会临时改 `EditorPrefs` 的 `GameAgent.Enabled`，结束时无论成�
 | T7.8 | mock 桥（并行用） | 一个 Node 侧 mock 桥，按冻结协议回假快照 / 回执 | M0 冻结协议 | 网关在桥未完成时也能跑协议回归 |
 
 **M7 验收（整体）**：**Claude Code 端到端**跑通设计草案 P0 的四条验收（首个 Agent 已定，Q4）；同一任务在第二个 Agent 上行为一致（回执结构、错误码、守则生效）。
+
+### 9.1 落地结果（已完成，未提交）
+
+**验收结论**：`m7-gateway-verdict.json` = `{"pass":true,"failures":0}`；`gateway-smoke.mjs` 打**真实桥** 38 项全绿；`test/gateway-regress.mjs` 打 **mock 桥**协议回归 87 项全绿。验收方式与 M1–M6 不同：客户端不再直连桥的裸 WebSocket，而是用 MCP SDK 客户端拉起 `dist/game-mcp.js` 走 stdio——验的是 Agent 真正看到的那一层（工具面、双通道输出、错误码、守则、策略闸、审计）。
+
+**新增文件**
+
+- 网关 `Tools/game-mcp/`：`package.json` / `tsconfig.json` / `build.mjs` / `.gitignore`；`src/{index,server,gateway,tools,rules,types,errors,paths,version}.ts`、`src/bridge/{ws,session,client}.ts`、`src/policy/{policy,audit}.ts`、`src/render/text.ts`、`src/cli/{agents,init,doctor}.ts`；打包产物 `dist/game-mcp.js`（约 860KB，`.gitignore` 已排除）。
+- 验收：`Assets/Editor/GameAgent/Spikes/M7GatewayHarness.cs`、`Tools/game-mcp/scripts/gateway-smoke.mjs`、`Tools/game-mcp/test/{mock-bridge,gateway-regress}.mjs`。
+
+**关键设计决策**
+
+- **传输自研最小 RFC6455 客户端**（握手 / 客户端掩码 / 分片重组 / ping-pong / close / UTF-8 校验 / 帧与消息上限），不依赖 Node ≥ 22 的全局 `WebSocket`——`engines.node >= 18` 才名副其实。
+- **已写进 socket 的请求绝不自动重试**：动作重放等于二次注入；只有「连接还没建立」才允许重来。握手期必须能识别 `id` 为 null 的 unsolicited 错误帧（桥是单连接的，第二个连接会收到 `BRIDGE_BUSY` 后被关）。
+- **`confirm` 是纯网关侧语义，不进桥协议**——进了协议就等于允许 Agent 自己绕过确认。命中 `requireConfirmRisk` 时回 `POLICY_DENIED` + hint「需用户确认后带 `confirm: true` 重试」。
+- **策略双侧合并**：网关 `policy.json`（`--policy` / `GAME_AGENT_POLICY` / `<工程根>/Tools/game-mcp/policy.json`）+ 桥侧 `ProjectSettings/game-agent-policy.json`，deny 规则取**并集**、`allowGm` 取**与**——网关不能替用户打开 gm。网关额外镜像桥侧的 `external / debug` 硬闸，只为早一步给出可执行 hint，最终裁决仍在桥。
+- **`observe` 的 `filter` 桥未实现 → 网关侧实现**（kind / tag / text），并在结果里标 `_gatewayFilter` 与文本说明，不假装是桥能力。`sinceSeq` 落成「不返回更旧的快照」（落后则等 150ms 重试一次，仍落后回 `NODE_STALE`）；`view=diff` 的基线是「上一次 observe」而非 `sinceSeq`，文本里如实说明。
+- **`game_set` 必须显式给 `kind`**（桥契约要求），与设计草案表格的 `node, value` 有偏差，已在工具描述里写明。
+- **渲染截断按 token 预算分级丢弃**（L0 全量 → L1 缩短 label → L2 丢非交互控件 → L3 gameplay 只留标量 → 硬截断），头部 / `truncated` / `…` 说明必须保留，且**丢弃说明自身计入预算**。
+- **守则单一真源**（`src/rules.ts`）：12 条 + 反模式，三层送达（server instructions / `game_help` / 根 `CLAUDE.md` 短桩）。server instructions 开头必须自成一段——Codex 只读前 512 字符。
+- **`game_help` 在桥不可用时仍回守则**（能力目录段如实报「桥未连上」），不把 Editor 状态问题伪装成游戏问题。
+
+**实现踩坑（都已修）**
+
+1. `M7GatewayHarness` 里留了一句不存在的 `ServiceControlChannel()` 调用 → batchmode 直接 `Scripts have compiler errors` abort（CS0103），改名为 `ServiceLuaChannel` / `ServiceControlRequest` 后通过。
+2. 冒烟断言写成 `receipt.target.id`，真实桥回执的 target 字段是 **`node`**（`{node, label, alias}`），只有 observe 的 control 才用 `id`——`clickNode` 因此假失败一次（动作本身成功、窗口也开了）。
+3. mock 回归里用 `spawnSync` 跑 CLI 会卡住同进程 mock 桥的事件循环，`doctor` 假报 `BRIDGE_UNREACHABLE` → `runCli` 改为异步 `spawn`。
+4. 默认 30 req/s 是给 Agent 的，冒烟连发几十条会把自己打满 → G1/G2 用临时 `--policy` 放宽，限流另在 mock 回归里单独验。
+5. 桥对 `observe` 有 100ms 单槽节流缓存 → 取 `diff` 基线前先取一份不同 `detail` 的快照，不依赖时序。
+6. 桥是**单连接**：G1（功能）→ G2（策略）→ `doctor` 必须顺序跑，`doctor` 拿到 `BRIDGE_BUSY` 时重试。
+7. 夹具必须**后开**：先在 DemoMain 独占栈顶时跑 observe / query / click / invoke，再通过控制通道请求「打开 `DemoAgentFixture` + 缩放到屏幕内」跑 input / set / drag；先开夹具会让 DemoMain 被遮住、click 回 `NODE_OCCLUDED`。
+
+### 9.2 M7 遗留（进 M8 / M9 / P1）
+
+- **「Claude Code 端到端 + 第二个 Agent 行为一致」尚未做**：本轮用 MCP SDK 客户端驱动网关（不经 LLM 的端到端），能断言回执结构 / 错误码 / 守则生效，但没验真实客户端的接入与模型侧行为。按 Q4 留到 M9 / P1。
+- **根 `CLAUDE.md` 尚未创建**（按 Q1 由 T7.6 的首次 `game-mcp init` 创建）：本轮未执行 `init` 写仓库根文件，`doctor` 如实报 `!` 并给修复建议。
+- 网关策略文件 `Tools/game-mcp/policy.json` 与桥侧 `ProjectSettings/game-agent-policy.json` 均未落地，当前按缺省（`requireConfirmRisk=[irreversible,external]`、30 req/s、120 动作/min）。
+- **Streamable HTTP 传输未做**（P0 只要 stdio）。
+- `screenshot` 仍 `UNSUPPORTED`（M9 T9.1）；网关与 `doctor` 都如实报告，不让 Agent 以为截图可用。
+- 网关侧已有滑动窗口限流，但令牌桶与「单请求主线程预算 ≤ 16ms、超时降级」属 M8 T8.2。
 
 ## 10. M8 安全与工程化（2–3 人日）
 

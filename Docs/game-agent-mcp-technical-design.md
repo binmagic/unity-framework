@@ -602,6 +602,49 @@ M6 落地补充（实现与设计草案的差异 / 踩坑）：
 - `game-mcp init [--agent claude-code|codex|workbuddy|antigravity|generic|all]`：按内置客户端适配表写 MCP 配置（幂等替换同名 server）；**带标记的短桩块只写仓库根 `CLAUDE.md`**（`<!-- game-agent:begin/end -->`，可重复运行、`--remove` 清除）——**不创建也不修改 `AGENTS.md`**（使用者在外部自行处理），其他客户端仅输出可人工粘贴的短桩片段。适配表路径与键名以各客户端官方文档为准，作为可更新数据文件维护。
 - `game-mcp doctor`：检查 Editor 是否在 Play 模式（`session.json` 存在且 `pid` 存活）、端口 / token 是否通、`hello` 握手、`gapVersion` 兼容、策略文件、各客户端配置是否指向本工程、根 `CLAUDE.md` 标记块是否存在；输出可执行的修复建议（如「请先进入 Play 模式」），对缺失的其他客户端规则文件只给建议、不代写。
 
+### 8.6 落地补充（M7 已实现，尚未提交）
+
+**形态**：Node ≥ 18（实测 v22）+ TypeScript（strict + `noUncheckedIndexedAccess`）+ `@modelcontextprotocol/sdk` 1.32.3 + zod 3.25.76，esbuild 打包单文件 `dist/game-mcp.js`（约 860KB，ESM + `#!/usr/bin/env node`）。本轮只做 **stdio**；Streamable HTTP 未做。stdout 只走 MCP，任何日志走 stderr（`GAME_MCP_DEBUG=1`）；stdin `end`/`close`、SIGINT/SIGTERM、exit 都主动断桥——否则会在 Editor 里留一条僵尸连接占住单连接名额。
+
+**桥客户端**（`src/bridge/*`）
+
+- 传输自研最小 RFC6455 客户端（握手校验 `101` 与 `Sec-WebSocket-Accept`、客户端掩码、分片重组、ping/pong、close、文本帧 `TextDecoder(fatal)` 校验、帧 1MB / 消息 8MB 上限，超限 close 1009），不依赖 Node ≥ 22 的全局 `WebSocket`。
+- **已写进 socket 的请求绝不自动重试**（动作重放 = 二次注入）；只有连接未建立才允许重来。握手期必须能识别 `id` 为 null 的 unsolicited 错误帧并收敛所有在途请求。
+- 超时：`params.timeoutMs` 存在 → `timeoutMs + 10000`（上限 120s）；`wait` / `invoke` 默认 45s，其余 20s。心跳 5s 发 ping，连续 12s 无入站数据判死。
+- 会话发现：主根（`--project` / `GAME_AGENT_PROJECT` / cwd / 网关所在仓库向上找 `ProjectSettings/ProjectVersion.txt`）→ 扫主根下一层「像 Unity 工程」的目录（上限 64）；多存活候选回 `BRIDGE_BUSY` 并列 pid，`GAME_AGENT_SESSION=<pid>` 覆盖；pid 判活用 `process.kill(pid, 0)`（`EPERM` 视为存活）；陈旧会话回 `BRIDGE_UNREACHABLE` 并列候选。
+
+**工具面**（`src/tools.ts`，恒定 13 个）
+
+- 每个工具都有 zod `inputSchema` + `annotations`（只读 `readOnlyHint: true`，动作 `readOnlyHint: false`）。
+- `game_help` 带 `topic: rules | quickstart`（缺省两者都给），**桥不可用时仍回守则**，能力目录段如实报「桥未连上」。
+- `game_click` 支持 `wait: "stable"`：网关侧便利——动作成功后再追加一次 `wait(until=stable)`，文本里附等待结果。
+- 失败一律 `isError: true`：网关级错误 `structuredContent = { ok:false, error:{ code, message, hint, retryable, snapshot?, jsonRpcCode } }`；回执级失败（`receipt.ok === false`）`structuredContent` 仍是回执本身（`error.code` 可读）。文本首行 `✗ <code> <message>`、次行 `hint:`。
+- 桥回给只读方法的不是对象时，网关显式回 `GAME_ERROR`（「桥回给 X 的结果不是对象」）——不让下游解引用炸成对 Agent 毫无意义的 `Cannot read properties of null`。
+
+**策略与审计**（`src/policy/*`）
+
+- 载入顺序：`--policy` / `GAME_AGENT_POLICY` > `<工程根>/Tools/game-mcp/policy.json` > 网关目录 `policy.json`；桥侧固定读 `<工程根>/ProjectSettings/game-agent-policy.json`。deny 规则取**并集**，`allowGm` 取**与**。规则匹配与桥同构：精确相等或 `*` 结尾前缀。
+- 风险推导与桥侧 `GameAgentPolicy.RiskOf` 同构（`gm.*`→`debug`、`core.*`→`safe`、其余 `state_changing`）；`invoke` 先 `describe(kind=action)`（60s 缓存）取声明的 `risk` / `bypassUi`，拿不到就按 `state_changing` 高估。
+- 网关镜像桥侧硬闸：`external` / `debug` 在 `allowGm && session.allowGm` 不成立时直接拒，hint 指向「菜单 Tools/Game Agent」。
+- `confirm` 只在网关消费、**不下发桥**；命中 `requireConfirmRisk` 时回 `POLICY_DENIED` + hint「先向用户说明并取得明确同意，再带 `confirm: true` 重试；不要自行确认」。
+- 限流：请求与动作各一个滑动窗口（缺省 30 req/s、120 动作/min），超限回 `POLICY_DENIED` + hint「放慢节奏」。
+- 审计 `Logs/game-agent/<YYYY-MM-DD>.jsonl`，字段 `{ ts, session, tool, actionId, target, params(脱敏), risk, ok, code, seqBefore, seqAfter, elapsedMs, gm, bypassUi, dryRun, confirmed }`。**只审计动作与被拒操作，不审计只读**（审计要能还原操作链，而不是复述观察）。脱敏：`game_input` 的 `text` 只记 `{ length }`；键名命中 `password / passwd / secret / token / credential / auth / apikey / api_key` 一律 `<redacted>`；写失败只失败一次，不拖垮操作。
+
+**渲染**（`src/render/text.ts`）
+
+- 快照头部：`[gap/1] <title> · flow=<state>(machine=…) · seq=N · digest=xxxxxxxx · flags{…}`（暂停 / cached / scene 追加在尾部）；窗口段 `windows(N 自顶向下):`；控件行 `id alias · kind · 「label」 · state verbs=…`（≤ 120 字符）；另有 `chain:` / `tree:` / `diff:` / `hints(N):` / `gameplay:` / `truncated:` 各段。
+- 截断按预算分级（L0 → L1 缩短 label → L2 只留可交互控件 → L3 gameplay 只留标量 → 硬截断）；硬截断先从后往前丢控件行、再丢其它非必须行，头部 / `truncated:` / `…` 必须保留，**丢弃说明自身计入预算**。
+- token 估计：CJK 约 1 token/字，其余约 4 字符/token（只用于分级，不追求精确）。`screen` 预算 800，其余视图 1200。
+- `filter` 是网关侧过滤（桥未实现），结果标 `_gatewayFilter: { applied, kept, total, filter }` 并在文本末尾说明；`view=diff` + `sinceSeq` 时文本明确「桥侧 diff 的基线是上一次 observe，不是 sinceSeq」。
+
+**init / doctor**（`src/cli/*`）
+
+- 客户端适配表（可更新数据）：Claude Code 项目级 `<root>/.mcp.json`（`mcpServers`，stdio `command`/`args`）、用户级 `~/.claude.json`；Codex `~/.codex/config.toml` 或项目级 `.codex/config.toml`（`[mcp_servers.game-mcp]` + `command`/`args`/`startup_timeout_sec = 20`/`tool_timeout_sec = 180`）；WorkBuddy `~/.workbuddy/mcp.json`（**不是** `.mcp.json`）；Antigravity 全局 `~/.gemini/config/mcp_config.json`、工作区 `<workspace>/.agents/mcp_config.json`；`generic` 只打印不写文件。
+- `init` 幂等（重复运行不产生重复块）、`--dry-run` / `--remove` / `--scope` / `--no-claude-md`；根 `CLAUDE.md` 标记块不完整时**拒绝覆盖**并要求人工检查；**不创建也不修改 `AGENTS.md`**，只打印可粘贴短桩片段。
+- `doctor` 会**实测一次 `screenshot`** 并如实报告 `UNSUPPORTED`（声明与实现不一致会骗到 Agent）；有阻断项时 exit 1。
+
+**验收**：`M7GatewayHarness.cs`（batchmode，`-executeMethod M7GatewayHarness.RunBatch`，不加 `-quit`）+ `Tools/game-mcp/scripts/gateway-smoke.mjs`（MCP SDK 客户端驱动网关打真实桥，38 项全绿）；`Tools/game-mcp/test/gateway-regress.mjs` + `test/mock-bridge.mjs`（mock 桥协议回归，87 项全绿）。桥是单连接的，冒烟按 G1（功能）→ G2（策略）→ `doctor` 顺序跑；夹具通过 harness 的控制通道**后开**（先开会让 DemoMain 被遮住、click 回 `NODE_OCCLUDED`）。
+
 ## 9. 性能与稳定性预算（Editor 放宽）
 
 | 项 | 预算 | 手段 |
