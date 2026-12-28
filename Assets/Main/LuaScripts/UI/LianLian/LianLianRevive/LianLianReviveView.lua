@@ -37,9 +37,22 @@ function LianLianReviveView:OnEnable()
     if self.titleText then
         self.titleText:SetText("复活")
     end
+
+    -- 广告入口按 caps × 配置表显隐（绝不按平台名分支，services_design §6）
+    local mg = DataCenter.MiniGameManager
+    local adEnabled = mg:IsAdEnabled("reward")
+    if self.videoBtn then
+        self.videoBtn:SetActive(adEnabled)
+    end
     if self.descText then
-        local reviveTimes = data.reviveTimes or 0
-        self.descText:SetText(string.format("观看视频可恢复3点生命值\n剩余复活次数: %d", 3 - reviveTimes))
+        if adEnabled then
+            local reviveTimes = data.reviveTimes or 0
+            self.descText:SetText(string.format("观看视频可恢复3点生命值\n剩余复活次数: %d", 3 - reviveTimes))
+            -- 预热激励视频（fire-and-forget；点击时 RequestRewardAd 未就绪会再 prepare）
+            mg:AdRewardPrepare(mg:GetAdUnitId("reward"))
+        else
+            self.descText:SetText("广告未开通，暂不能看视频复活")
+        end
     end
 end
 

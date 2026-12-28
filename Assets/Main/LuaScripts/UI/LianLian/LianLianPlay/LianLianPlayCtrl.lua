@@ -29,6 +29,12 @@ function LianLianPlayCtrl:GetHp()
     return self.manager and self.manager:getHp() or 0
 end
 
+--- 复活（激励视频看完后由 LianLian_Revive 事件转发）：恢复生命值并继续对局
+function LianLianPlayCtrl:Revive()
+    if not self.manager then self.manager = LianLianManager:GetInstance() end
+    self.manager:revive()
+end
+
 --- 获取当前盘面行列数（供 View 绘制/居中）
 --- @return number rows, number cols
 function LianLianPlayCtrl:GetBoardSize()

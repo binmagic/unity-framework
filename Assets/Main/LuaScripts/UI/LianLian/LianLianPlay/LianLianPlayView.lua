@@ -882,6 +882,7 @@ function LianLianPlayView:OnAddListener()
     self:AddUIListener("LianLian_ItemShowTip", self.OnShowTip)
     self:AddUIListener("LianLian_ItemUpdate", self.OnItemUpdate)
     self:AddUIListener("LianLian_GameOver", self.OnGameOver)
+    self:AddUIListener("LianLian_Revive", self.OnRevive)
     self:AddUIListener("LianLian_PlayClear", self.OnPlayClear)
     self:AddUIListener("LianLian_Move", self.OnMove)
     self:AddUIListener("LianLian_MatchFail", self.OnMatchFail)
@@ -1094,6 +1095,11 @@ function LianLianPlayView:OnGameOver(data)
     else
         UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianLose, data)
     end
+end
+
+--- 复活成功（激励视频看完，LianLianReviveCtrl 广播）→ 通知游戏管理器恢复生命值
+function LianLianPlayView:OnRevive()
+    self.ctrl:Revive()
 end
 
 function LianLianPlayView:OnDisable()

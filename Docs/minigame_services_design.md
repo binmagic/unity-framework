@@ -1,6 +1,6 @@
 # 小游戏统一服务层设计：广告（云存档 / 排行榜 / 成就预留）
 
-> 状态：设计定稿（待评审）· **S1 已落地（2026-12-25 傍晚，编译 0 error + Mock 冒烟 25/25，见 §9.1）** · 日期：2026-12-25 · **同日范围收窄：本期只接广告，云存档/排行榜/成就暂不接（用户拍板，D11）**
+> 状态：设计定稿（待评审）· **S1+S2 已落地（2026-12-25，S1 编译 0 error + Mock 冒烟 25/25；S2 playmode 全流程 13/13，见 §9.1/§9.2）** · 日期：2026-12-25 · **同日范围收窄：本期只接广告，云存档/排行榜/成就暂不接（用户拍板，D11）**
 > 范围：四平台（微信 / 抖音 / TapTap / 4399）× **广告**；云存档/排行榜/成就的事实核查与设计要点保留在 §10「预留设计」，后续接入时按 §8 扩展 SOP 走，架构零改动
 > 上游：[minigame_plan.md](./minigame_plan.md) §1.3 能力矩阵 / §4 平台明细；[minigame_technical_design.md](./minigame_technical_design.md) §3 PlatformServices 构想
 > 关联：[taptap_implementation_plan.md](./taptap_implementation_plan.md) T4/T5、D4 决策；台账 [minigame_progress.md](./minigame_progress.md)
@@ -287,7 +287,7 @@ POST /mg/ad/grant   {uid, unitId, sceneTag, ended} → {ok}   # 风控：限频/
 | 阶段 | 内容 | 依赖 | 验收 |
 |---|---|---|---|
 | **S1 契约+骨架+TapTap 广告适配器** ✅ 2026-12-25 完成 | `IAdService`/模型/路由器/caps/错误码/EventId/MockAdProvider/TapTapAdService（dll 字段反射 dump 后 typed 编译验证）/Lua MiniGameManager 骨架 | 无（taptap 集合已在位） | ✅ 批处理编译 0 error；Mock 冒烟 25/25（命令→适配器→缓存全链路）；事件回传运行时链路留 S2 playmode/T3 |
-| **S2 Lua 广告 UI 与配置表** | 广告入口/发奖流程/降级提示 + `MiniGameAdConfig` | S1 | Mock 下广告 UI 全流程可玩；caps 驱动显隐与提示正确 |
+| **S2 Lua 广告 UI 与配置表** ✅ 2026-12-25 完成 | 广告入口/发奖流程/降级提示 + `MiniGameAdConfig` | S1 | ✅ Mock 下广告 UI 全流程可玩（playmode **PASS=13/FAIL=0**）；caps 驱动显隐与提示正确；Fire→Lua 运行时段全链路打通（§9.2） |
 | **S3 微信广告适配器** | `WX.*Ad` 激励视频/Banner/插屏；UV 门槛 caps 处理 | 切 wechat 集合 + P0 解 | 微信开发者工具跑通激励视频发奖 |
 | **S4 抖音广告适配器** | TTSDK 覆盖面核实 → C# 或 jslib | douyin 集合 + TTSDK 装包 + P0 解 | 抖音开发者工具跑通激励视频发奖 |
 | **S5 4399 广告适配器** | 激励视频单例 jslib；**按当前口径只做架构+mock，不实接** | 口径解除 + SDK 文件 | 架构编译通过；实接验收另排 |
@@ -315,6 +315,28 @@ POST /mg/ad/grant   {uid, unitId, sceneTag, ended} → {ok}   # 风控：限频/
 - **DataCenter 懒加载即单例**：`__index` 元表 require+New+缓存（GuideManager 同款 `BaseClass("XxxManager")` 不带 Singleton），MiniGameManager 沿用；方法风格①（local function + 末尾导出）。
 - **Lua JSON 用 rapidjson**（DataConfig/NetworkManager 同款）；Lua 调 SDK 用 `CS.GameEntry.Sdk:SendDataToNative/GetDataFromNative(key, "")`。
 - **广告不做登录前置拦截**（四端广告皆不强制登录）；`NotLogin` 错误码预留，§2 架构图该职责标注延后。
+
+### 9.2 S2 执行排期（2026-12-25 开工，合计 ~7h ≈ 1 人日）
+
+| 子任务 | 内容 | 产出 | 估时 | 状态 |
+|---|---|---|---|---|
+| S2.1 | conventions 摸底：UI MVC/Toast/配置表格式/事件桥/启动链 | 事实清单（见下） | 0.5h | ✅ 2026-12-25 |
+| S2.2 | `MiniGameAdConfig` 配置表（mock/taptap/wechat/douyin/4399 × reward/banner/interstitial × unitId × 开关）+ `TableName` 常量 + MiniGameManager 配置读取（GetAdConfig/GetAdUnitId/IsAdEnabled）+ `RequestRewardAd` 编排（未就绪先 prepare→show，ended==true 时 `PostEventLog.Record("ad_reward_grant")` 埋点） | `minigame_ad_config.lua`、`EnumType.lua`、`MiniGameManager.lua` | 1.5h | ✅ 2026-12-25 |
+| S2.3 | 广告入口接线：`LianLianReviveCtrl` 补 WatchVideo/Share/CloseSelf（View 已在调但 Ctrl 缺失——修复断链）；发奖走 RequestRewardAd(sceneTag=lianlian_revive)，ended 才 Broadcast `LianLian_Revive`；CANCEL/NO_FILL/CONFIG/NETWORK 降级提示走 LianLianToast；View OnEnable 按 caps+配置显隐 VideoBtn 并预热 prepare；`LianLianPlayView/Ctrl` 补 `LianLian_Revive` 监听→`LianLianManager:revive()`（原广播无消费者，断链） | Revive Ctrl/View、Play View/Ctrl | 1.5h | ✅ 2026-12-25 |
+| S2.4 | playmode 全流程验证工具：launcher 场景进 playmode→等启动完成→DoString 驱动（开 Revive 窗→WatchVideo→断言 revive_times/hp/窗口销毁；cancel 不发奖；no-fill 提示；caps=false 隐藏按钮）；覆盖 S1 遗留的 Fire→DispatchCSEvent→Lua 运行时段 | `MiniGameAdFlowPlaymodeTest.cs`（菜单+批处理） | 2.5h | ✅ 2026-12-25：playmode PASS=13/FAIL=0 |
+| S2.5 | 批处理编译 0 error + luac -p + 还原 Unity 副作用 + 文档回写 | 编译日志、台账/设计稿回写 | 1h | ✅ 2026-12-25：编译 0 error、luac 全过、宏噪声已还原 |
+
+**S2.1 摸底核实的事实：**
+- **广告入口现成**：`LianLianRevive`（复活弹窗，Dialog 层，prefab 已在）View 调 `ctrl:WatchVideo/Share/CloseSelf`，但 Ctrl 只有 `ReviveByVideo/ReviveByShare/GiveUp`（TODO 占位）——方法名断链，S2 修复并接广告。
+- **复活事件断链**：`LianLian_Revive` 广播全工程无监听者；`LianLianManager:revive()` 已存在（revive_times+1、hp 回满、广播 HpUpdate）。S2 在 LianLianPlayView 补监听→PlayCtrl:Revive()。
+- **Ctrl 无状态纪律**：UIBaseCtrl 空基类，调试模式强制 Ctrl 不存变量——广告 pending 状态全部放 MiniGameManager.pending（S1 已有），Ctrl 只传闭包。
+- **配置表格式**：`Assets/Main/DataTable/Lua/LuaDatatable/*.lua`（index 列映射 + data 行数组，Theme_Config 同款）；CustomLoader Editor 根路径含 `/Main/DataTable/Lua/`；`LocalController:instance():visitTable(TableName.X, function(id, lineData) ... return true 停止 end)`，lineData 经元表 `lineData.列名` 直读。
+- **caps.platform="mock"（Editor）**：配置表必须含 mock 平台行，否则 Editor 下 IsAdEnabled 恒 false。
+- **Toast**：`UIManager:OpenWindow(UIWindowNames.LianLianToast, {desc=..., duration=1.5})` 自动关闭。
+- **埋点**：`PostEventLog.Record(action, p1, p2)` 全局可用（Global.lua 加载，委托 CS.PostEventLog.Record）。
+- **事件链时延**：`SendDataToGame` 入队 → `Sdk.OnUpdate`（GameEntry.Update 每 0.25s 慢逻辑）才 HandleEvent→Fire→Lua；playmode 断言必须跨帧轮询，不能同步断言。
+- **启动链可批处理 playmode**：AppStartupLoading 简化版十状态直通（ConnectGame/Login 直接标记完成，PushInit 走 MockServer），末态开 LianLianMain+LianLianDebug，无后端依赖；launcher 场景 `Assets/launcher.unity`。
+- **窗口访问**：`UIManager:GetWindow(name)` → window.View.ctrl；窗口创建异步（LoadResAsync），断言前需等 View.activeSelf。
 
 ---
 

@@ -1577,6 +1577,9 @@ TableName =
     ActivityBarter = "activity_barter",
 
     Server_Badge = "server_badge",
+
+    -- 小游戏统一服务层（services_design §6）：平台 × 广告类型 × unitId × 开关
+    MiniGameAdConfig = "minigame_ad_config",
 }
 
 --EnumDestinationSignalType =

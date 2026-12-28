@@ -1,9 +1,12 @@
 --[[
--- [INPUT]: 依赖 Framework.Common.BaseClass、全局 EventManager/EventId（Global.lua 加载）、rapidjson、
---          CS.GameEntry.Sdk 的 SendDataToNative/GetDataFromNative（MG_* 命令串，services_design §3）
+-- [INPUT]: 依赖 Framework.Common.BaseClass、全局 EventManager/EventId/PostEventLog/LocalController/TableName
+--          （Global.lua 加载）、rapidjson、CS.GameEntry.Sdk 的 SendDataToNative/GetDataFromNative
+--          （MG_* 命令串，services_design §3）、配置表 minigame_ad_config（services_design §6）
 -- [OUTPUT]: 对外提供 MiniGameManager 类：统一服务层唯一 Lua 入口。Init 订阅 SDK_MiniGameService 并广播
 --          "MiniGameServiceHandle"；广告薄封装（AdRewardPrepare/AdRewardShow/AdBanner*/AdInterstitialShow，
---          reqId 自增 + pending 回调表）；同步读 GetCaps/IsAdRewardReady/GetLastResult
+--          reqId 自增 + pending 回调表）；同步读 GetCaps/IsAdRewardReady/GetLastResult；
+--          配置读取 GetAdConfig/GetAdUnitId/IsAdEnabled（caps × minigame_ad_config 双重判定）；
+--          RequestRewardAd 一站式编排（启用检查→未就绪先 prepare→show→ended==true 埋点 ad_reward_grant→回调）
 -- [POS]: DataCenter 模块的小游戏统一服务层管理器（D11：本期只接广告；云存档/排行榜/成就预留），
 --        注册于 DataCenter.Managers（懒加载单例）；GameMain.Start 点火 Init（启动即订阅，先于任何服务调用）
 -- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md；命令/键/payload 契约与 Docs/minigame_services_design.md §3 一致
@@ -20,6 +23,7 @@ local function __init(self)
     self.reqIdSeq = 0
     self.pending = {}       -- reqId → callback(payload)（可选，事件广播恒发）
     self.caps = nil         -- MG_CAPS 解析缓存
+    self.adConfigCache = {} -- adType → {unitId, enabled} | false（查无此行）
     self.serviceHandler = nil
 end
 
@@ -31,6 +35,7 @@ local function __delete(self)
     self.reqIdSeq = nil
     self.pending = nil
     self.caps = nil
+    self.adConfigCache = nil
     self.serviceHandler = nil
 end
 
@@ -104,6 +109,84 @@ local function GetLastResult(self, reqId)
     return nil
 end
 
+-- ================= 广告配置读取（minigame_ad_config × caps 双重判定） =================
+
+--- 当前平台的某类广告配置行：{unitId, enabled}；查无返回 nil（结果缓存，false=查无）
+local function GetAdConfig(self, adType)
+    local cached = self.adConfigCache[adType]
+    if cached ~= nil then
+        if cached == false then return nil end
+        return cached
+    end
+    local caps = self:GetCaps()
+    local platform = caps and caps.platform or ""
+    local found = nil
+    LocalController:instance():visitTable(TableName.MiniGameAdConfig, function(id, line)
+        if line.platform == platform and line.ad_type == adType then
+            found = { unitId = line.unit_id or "", enabled = (line.enabled == 1) }
+            return true -- 命中即停
+        end
+    end)
+    self.adConfigCache[adType] = found or false
+    return found
+end
+
+--- 当前平台某类广告的 unitId（未配置返回 ""；禁止业务硬编码广告位 id）
+local function GetAdUnitId(self, adType)
+    local cfg = self:GetAdConfig(adType)
+    return cfg and cfg.unitId or ""
+end
+
+--- 广告是否可用：caps 能力开 && 配置行 enabled && unitId 非空（UI 显隐与降级提示的唯一依据）
+local function IsAdEnabled(self, adType)
+    local caps = self:GetCaps()
+    if not caps or not caps.ad or caps.ad[adType] ~= true then return false end
+    local cfg = self:GetAdConfig(adType)
+    return cfg ~= nil and cfg.enabled and cfg.unitId ~= ""
+end
+
+--- 一站式激励视频：启用检查 → 未就绪先 prepare → show → ended==true 埋点 → callback(payload)
+--- callback 收统一 payload {errCode, data:{ended,...}}；未启用时合成 errCode=1(UNSUPPORTED)/7(CONFIG)，
+--- 业务只判 errCode==0 且 data.ended==true 才发奖（D6）。sceneTag 透传回，用于「哪个场景发的奖」。
+local function RequestRewardAd(self, adType, sceneTag, callback)
+    local caps = self:GetCaps()
+    if not caps or not caps.ad or caps.ad[adType] ~= true then
+        if callback then
+            callback({ service = "ad", action = "rewardShow", reqId = "", errCode = 1, data = {} })
+        end
+        return nil
+    end
+    local cfg = self:GetAdConfig(adType)
+    if not cfg or not cfg.enabled or cfg.unitId == "" then
+        if callback then
+            callback({ service = "ad", action = "rewardShow", reqId = "", errCode = 7, data = {} })
+        end
+        return nil
+    end
+
+    local unitId = cfg.unitId
+    local function doShow()
+        return self:AdRewardShow(unitId, sceneTag, function(payload)
+            if payload.errCode == 0 and payload.data and payload.data.ended == true then
+                -- 发奖埋点（一期客户端发奖+埋点；T5 切服务端权威发奖 /mg/ad/grant）
+                PostEventLog.Record("ad_reward_grant", unitId, sceneTag or "")
+            end
+            if callback then callback(payload) end
+        end)
+    end
+
+    if self:IsAdRewardReady(unitId) then
+        return doShow()
+    end
+    return self:AdRewardPrepare(unitId, function(payload)
+        if payload.errCode == 0 and payload.data and payload.data.ready == true then
+            doShow()
+        elseif callback then
+            callback(payload) -- prepare 失败（NO_FILL/NETWORK/...）原样上抛，不自动重试（官方纪律）
+        end
+    end)
+end
+
 -- ================= 广告薄封装（异步命令，结果经事件回传） =================
 
 local function NextReqId(self)
@@ -162,6 +245,10 @@ MiniGameManager.RefreshCaps = RefreshCaps
 MiniGameManager.GetCaps = GetCaps
 MiniGameManager.IsAdRewardReady = IsAdRewardReady
 MiniGameManager.GetLastResult = GetLastResult
+MiniGameManager.GetAdConfig = GetAdConfig
+MiniGameManager.GetAdUnitId = GetAdUnitId
+MiniGameManager.IsAdEnabled = IsAdEnabled
+MiniGameManager.RequestRewardAd = RequestRewardAd
 MiniGameManager.NextReqId = NextReqId
 MiniGameManager.SendAdCommand = SendAdCommand
 MiniGameManager.AdRewardPrepare = AdRewardPrepare
