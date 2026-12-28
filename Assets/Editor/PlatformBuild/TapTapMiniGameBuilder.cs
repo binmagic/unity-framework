@@ -217,13 +217,15 @@ public static class TapTapMiniGameBuilder
     }
 
     /// <summary>按显式参数校验已有产物，不依赖旧 Profile 资产</summary>
-    public static void ValidateArtifactBatch(string dir, int expectedOrientation, string cdn)
+    public static void ValidateArtifactBatch(string dir, int expectedOrientation, string cdn,
+        string expectedAppId = null, string expectedVersion = null)
     {
         int code = 0;
         try
         {
             if (string.IsNullOrEmpty(dir)) dir = ResolveDst(DefaultOutputRoot);
-            TapTapArtifactReport report = TapTapArtifactValidator.Validate(dir, expectedOrientation, cdn);
+            TapTapArtifactReport report = TapTapArtifactValidator.Validate(
+                dir, expectedOrientation, cdn, expectedAppId, expectedVersion);
             Debug.Log("[TapTapMiniGameBuilder] ValidateArtifact " + dir + "\n" + report.Summary());
             if (!report.Ok) code = 1;
         }
@@ -293,8 +295,9 @@ public static class TapTapMiniGameBuilder
 
             if (exitGui) messages.Add("导出末尾抛出了 ExitGUIException（已视为成功，以产物校验为准）");
 
-            // 4. 产物校验
-            TapTapArtifactReport report = TapTapArtifactValidator.Validate(dst, info.orientation, info.cdn);
+            // 4. 产物校验（含 appId / productVersion 与 Profile 对账，防止旧包或错渠道 ID 出包）
+            TapTapArtifactReport report = TapTapArtifactValidator.Validate(
+                dst, info.orientation, info.cdn, info.appId, info.appVersion);
             Debug.Log("[TapTapMiniGameBuilder] 产物校验 " + dst + "\n" + report.Summary());
             messages.Add("产物校验: " + report.Summary());
             foreach (string w in report.Warnings) Debug.LogWarning("[TapTapMiniGameBuilder] " + w);

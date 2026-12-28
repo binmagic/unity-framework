@@ -80,7 +80,7 @@ MonoBehaviour:
     buildTargetName: Android+iOS
     packageSet: taptap_app
     defineSymbols: TAPTAP_APP
-    appId: 1224861
+    appId: 
     developerId: 
     appVersion: 0.1.0
     bundleId: 

@@ -15,6 +15,7 @@
 # - 分包（enable_split）CLI 固定关闭、不可用 CLI 上传；需要分包请去开发者后台（见 Docs/taptap_export_report.md R1）。
 # - 上传路径必须位于当前工作目录内：脚本会 cd 到包体目录的父目录，再传相对路径。
 # - 真实写操作必须显式加 --yes（防误传），脚本不做交互提示。
+# - 默认强制与 build-manifest.json 对账（appId / version / zip sha256）；确认要绕过时显式加 --skip-manifest-check。
 
 set -euo pipefail
 
@@ -32,6 +33,8 @@ PREFLIGHT_ONLY=0
 DRY_RUN=0
 CONFIRM=0
 FORCE_QR=0
+SKIP_MANIFEST_CHECK=0
+MANIFEST_PATH=""
 
 usage() {
     sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -44,9 +47,11 @@ usage() {
   --pkg-dir <dir>    导出目录，默认 ../TapTapBuild（相对仓库根）
   --zip <name>       包体文件名，默认 game.zip（注意：真实上传用 game.zip，非 split 包）
   --qr <relpath>     自测二维码输出（相对包体目录父目录），默认 <pkgDirName>/self-test-<version>.png
-  --preflight        只做本地预检（zip 入口结构），不调 CLI
+  --preflight        只做本地预检（zip 入口结构 + manifest 对账），不调 CLI
   --dry-run          走 CLI 的 --dry-run 两阶段预演，不产生远端写入
   --force-qr         覆盖已存在的二维码文件
+  --manifest <path>  build-manifest.json 路径，默认 <pkg-dir>/build-manifest.json
+  --skip-manifest-check  跳过与 build-manifest.json 的 appId/版本/sha256 对账（不推荐）
   --yes              确认执行真实写入（上传 + 建开发版本）
   -h, --help         显示帮助
 EOF
@@ -63,6 +68,8 @@ while [[ $# -gt 0 ]]; do
         --preflight)  PREFLIGHT_ONLY=1; shift ;;
         --dry-run)    DRY_RUN=1; shift ;;
         --force-qr)   FORCE_QR=1; shift ;;
+        --manifest)   MANIFEST_PATH="$2"; shift 2 ;;
+        --skip-manifest-check) SKIP_MANIFEST_CHECK=1; shift ;;
         --yes)        CONFIRM=1; shift ;;
         -h|--help)    usage; exit 0 ;;
         *) echo "未知参数: $1" >&2; usage; exit 2 ;;
@@ -93,6 +100,77 @@ if echo "${ROOT_LIST}" | grep -q "^[^/]*/game\.json$"; then
 fi
 ZIP_SIZE="$(du -h "${ZIP_PATH}" | awk '{print $1}')"
 echo "      OK: 根级 game.json + game.js，大小 ${ZIP_SIZE}，条目 $(echo "${ROOT_LIST}" | wc -l | tr -d ' ')"
+
+# ---------------- manifest 对账：防止传旧包 / 错版本 / 错渠道 ----------------
+if [[ -z "${MANIFEST_PATH}" ]]; then
+    MANIFEST_PATH="${PKG_DIR}/build-manifest.json"
+fi
+if [[ "${SKIP_MANIFEST_CHECK}" == "1" ]]; then
+    echo "[WARN] 已跳过 build-manifest.json 对账（--skip-manifest-check），无法保证不是旧包" >&2
+elif [[ ! -f "${MANIFEST_PATH}" ]]; then
+    echo "[ERR] 找不到 ${MANIFEST_PATH}，无法确认包体来源；请重新出包或显式加 --skip-manifest-check" >&2
+    exit 2
+else
+    echo "[1b/4] 与 build-manifest.json 对账: ${MANIFEST_PATH}"
+ZIP_SHA="$(shasum -a 256 "${ZIP_PATH}" | awk '{print $1}')"
+ZIP_BYTES="$(wc -c < "${ZIP_PATH}" | tr -d ' ')"
+MANIFEST_CHECK="$(python3 - "${MANIFEST_PATH}" "${ZIP_NAME}" "${ZIP_SHA}" "${ZIP_BYTES}" "${APP_ID}" "${VERSION}" <<'PY'
+import json, sys
+mpath, zip_name, zip_sha, zip_bytes, cli_app_id, cli_ver = sys.argv[1:7]
+errs, notes = [], []
+try:
+    m = json.load(open(mpath, encoding="utf-8"))
+except Exception as e:
+    print("ERR\t读取 manifest 失败: %s" % e); raise SystemExit(0)
+
+# 1. zip 的 sha256 与字节数必须命中 manifest 记录的同名产物
+arts = m.get("artifacts") or []
+hit = None
+for a in arts:
+    parts = str(a).split("|")
+    if len(parts) >= 3 and parts[0] == zip_name:
+        hit = parts
+        break
+if hit is None:
+    errs.append("manifest 未记录产物 %s（记录的是: %s）" % (zip_name, ", ".join(str(a).split("|")[0] for a in arts) or "无"))
+else:
+    notes.append("%s sha256=%s… size=%s" % (zip_name, zip_sha[:16], zip_bytes))
+    if hit[2] != zip_sha:
+        errs.append("%s sha256 不一致：磁盘 %s…，manifest %s…（包体被改动或不是本次构建产物）"
+                    % (zip_name, zip_sha[:16], hit[2][:16]))
+    if hit[1].isdigit() and int(hit[1]) != int(zip_bytes):
+        errs.append("%s 字节数不一致：磁盘 %s，manifest %s" % (zip_name, zip_bytes, hit[1]))
+
+# 2. manifest 结果必须是 SUCCESS
+if m.get("result") != "SUCCESS":
+    errs.append("manifest result=%s（不是 SUCCESS，禁止上传）" % m.get("result"))
+
+# 3. appId / 版本：命令行显式传了就必须与 manifest 一致
+m_app = str(m.get("appId") or "")
+m_ver = str(m.get("appVersion") or "")
+notes.append("manifest appId=%s appVersion=%s targetKey=%s" % (m_app or "(空)", m_ver or "(空)", m.get("targetKey")))
+if cli_app_id and m_app and cli_app_id != m_app:
+    errs.append("--app-id %s 与 manifest appId %s 不一致（会传到错误渠道）" % (cli_app_id, m_app))
+if cli_ver and m_ver and cli_ver != m_ver:
+    errs.append("--version %s 与 manifest appVersion %s 不一致（会建错版本）" % (cli_ver, m_ver))
+
+for n in notes: print("NOTE\t" + n)
+for e in errs: print("ERR\t" + e)
+print("OK" if not errs else "FAIL")
+PY
+)"
+    while IFS=$'\t' read -r kind msg; do
+        case "$kind" in
+            NOTE) echo "      $msg" ;;
+            ERR)  echo "[ERR] $msg" >&2 ;;
+        esac
+    done <<< "${MANIFEST_CHECK}"
+    if ! grep -qx "OK" <<< "${MANIFEST_CHECK}"; then
+        echo "[ERR] manifest 对账未通过，已中止上传" >&2
+        exit 2
+    fi
+    echo "      对账通过"
+fi
 
 if [[ "${PREFLIGHT_ONLY}" == "1" ]]; then
     echo "[DONE] preflight only"

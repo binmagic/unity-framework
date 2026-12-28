@@ -23,7 +23,8 @@ public static class PlatformBuildRunner
     {
         BuildTargetCatalog catalog = BuildTargetCatalog.LoadOrDefault();
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("配置源: " + (File.Exists(BuildTargetCatalog.DefaultAssetPath) ? BuildTargetCatalog.DefaultAssetPath : "内存默认（尚未生成资产）"));
+        bool hasAsset = AssetDatabase.LoadAssetAtPath<BuildTargetCatalog>(BuildTargetCatalog.DefaultAssetPath) != null;
+        sb.AppendLine("配置源: " + (hasAsset ? BuildTargetCatalog.DefaultAssetPath : "内存默认（尚未生成资产）"));
         foreach (BuildTargetConfig c in catalog.targets)
         {
             List<string> problems = ValidateConfig(c, false);
@@ -64,7 +65,7 @@ public static class PlatformBuildRunner
 
     /// <summary>
     /// 批处理入口：-buildTargetKey &lt;key&gt; [-configPath &lt;asset&gt;] [-appId &lt;id&gt;]
-    /// [-outputDir &lt;dir&gt;] [-buildVersion &lt;x.y.z&gt;] [-validateOnly]
+    /// [-outputDir &lt;dir&gt;] [-buildVersion &lt;x.y.z&gt;] [-keepArchives &lt;n&gt;] [-validateOnly]
     /// 注意：不能用 -version（Unity 内置参数，会打印版本后直接退出）
     /// </summary>
     public static void BuildFromCommandLine()
@@ -167,6 +168,9 @@ public static class PlatformBuildRunner
                 return new List<string>();
             }
 
+            string archiveNote = ArchivePreviousArtifacts(effective, context);
+            if (!string.IsNullOrEmpty(archiveNote)) context.Messages.Add(archiveNote);
+
             problems = step.Execute(effective, context);
             if (problems.Count > 0) return problems;
 
@@ -176,6 +180,74 @@ public static class PlatformBuildRunner
         finally
         {
             snapshot.Restore();
+        }
+    }
+
+    // ===== 产物归档（§7 第 7 条） =====
+
+    /// <summary>保留的历史产物归档份数（可用 -keepArchives &lt;n&gt; 覆盖，0 = 不归档）</summary>
+    private const int DefaultKeepArchives = 5;
+
+    /// <summary>
+    /// 构建前把上一版产物目录整体挪到 &lt;outputDir&gt;-archive/&lt;version&gt;-&lt;timestamp&gt;/，
+    /// 保证出问题时能取回上一个可用包（产物目录本身每次构建都会被覆盖）。
+    /// 归档失败只告警，不阻断构建。
+    /// </summary>
+    private static string ArchivePreviousArtifacts(BuildTargetConfig config, BuildContext context)
+    {
+        int keep = DefaultKeepArchives;
+        string keepArg = GetArgValue("-keepArchives");
+        if (!string.IsNullOrEmpty(keepArg))
+        {
+            int parsed;
+            if (int.TryParse(keepArg, out parsed) && parsed >= 0) keep = parsed;
+        }
+        if (keep == 0) return "[归档] -keepArchives 0，跳过产物归档";
+
+        string outputDir = Path.GetFullPath(context.OutputDir);
+        if (!Directory.Exists(outputDir)) return null;
+        // 空目录无需归档
+        if (Directory.GetFileSystemEntries(outputDir).Length == 0) return null;
+
+        string archiveRoot = outputDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + "-archive";
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string version = string.IsNullOrEmpty(context.AppVersion) ? "unknown" : context.AppVersion;
+        string target = Path.Combine(archiveRoot, version + "-" + stamp);
+
+        try
+        {
+            Directory.CreateDirectory(archiveRoot);
+            Directory.Move(outputDir, target);
+            // 立即重建空目录：插件导出假定 dst 存在，缺失时部分版本会直接失败
+            Directory.CreateDirectory(outputDir);
+            string note = "[归档] 上一版产物已归档: " + target;
+            PruneArchives(archiveRoot, keep);
+            return note;
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[PlatformBuildRunner] 产物归档失败（继续构建）: " + e.Message);
+            return "[归档] 失败: " + e.Message;
+        }
+    }
+
+    /// <summary>只保留最近 keep 份归档，其余删除</summary>
+    private static void PruneArchives(string archiveRoot, int keep)
+    {
+        try
+        {
+            string[] dirs = Directory.GetDirectories(archiveRoot);
+            if (dirs.Length <= keep) return;
+            Array.Sort(dirs, StringComparer.Ordinal);
+            for (int i = 0; i < dirs.Length - keep; i++)
+            {
+                Directory.Delete(dirs[i], true);
+                Debug.Log("[PlatformBuildRunner] 已清理旧归档: " + dirs[i]);
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[PlatformBuildRunner] 清理旧归档失败: " + e.Message);
         }
     }
 
@@ -207,13 +279,25 @@ public static class PlatformBuildRunner
         }
 
         // 单一事实源守卫：旧 TapTapBuildInfo.asset 若存在，其 appId 必须与配置源一致，否则拒绝构建
-        if (config.targetKey == BuildTargetKey.TapTapMiniGame && File.Exists(TapTapBuildInfo.DefaultAssetPath))
+        // 注意：不能先用 File.Exists 判相对路径（依赖进程 CWD），直接用 AssetDatabase 加载
+        if (config.targetKey == BuildTargetKey.TapTapMiniGame)
         {
             TapTapBuildInfo legacy = AssetDatabase.LoadAssetAtPath<TapTapBuildInfo>(TapTapBuildInfo.DefaultAssetPath);
             if (legacy != null && !string.IsNullOrEmpty(legacy.appId) && legacy.appId != config.appId)
             {
                 problems.Add("旧配置源 " + TapTapBuildInfo.DefaultAssetPath + " 的 appId=" + legacy.appId +
                              " 与单一配置源 appId=" + config.appId + " 不一致（请统一，勿保留双源）");
+            }
+        }
+
+        // taptap_app 渠道 AppID 尚未核实，禁止沿用小游戏 AppID（两者是不同实体）
+        if (config.targetKey == BuildTargetKey.TapTapApp)
+        {
+            BuildTargetConfig mini = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetKey.TapTapMiniGame);
+            if (mini != null && !string.IsNullOrEmpty(config.appId) && config.appId == mini.appId)
+            {
+                problems.Add("taptap_app.appId 与小游戏 AppID 相同（" + config.appId +
+                             "）；TapTap 平台游戏是独立商店实体，请用 taptap-cli identity list-games 核实后填写");
             }
         }
         return problems;
@@ -237,17 +321,27 @@ public static class PlatformBuildRunner
         public string Text;
         public bool Existed;
 
-        public static FileSnapshot Capture(string path)
+        /// <summary>把工程内相对路径（Assets/...）转成绝对路径；File.* 依赖进程 CWD，不能直接用相对路径</summary>
+        public static string ToAbsolute(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath)) return assetPath;
+            // 注意：不能用 Path.IsPathRooted —— 同名实例字段 Path 会遮蔽 System.IO.Path
+            if (System.IO.Path.IsPathRooted(assetPath)) return System.IO.Path.GetFullPath(assetPath);
+            string projectRoot = Directory.GetParent(Application.dataPath).FullName;
+            return System.IO.Path.GetFullPath(System.IO.Path.Combine(projectRoot, assetPath));
+        }
+
+        public static FileSnapshot Capture(string assetPath)
         {
             FileSnapshot s = new FileSnapshot();
-            s.Path = path;
-            s.Existed = File.Exists(path);
+            s.Path = ToAbsolute(assetPath);
+            s.Existed = File.Exists(s.Path);
             if (s.Existed)
             {
-                try { s.Text = File.ReadAllText(path); }
+                try { s.Text = File.ReadAllText(s.Path); }
                 catch (Exception e)
                 {
-                    Debug.LogWarning("[PlatformBuildRunner] 文件快照读取失败 " + path + ": " + e.Message);
+                    Debug.LogWarning("[PlatformBuildRunner] 文件快照读取失败 " + s.Path + ": " + e.Message);
                     return null;
                 }
             }
@@ -336,6 +430,12 @@ public static class PlatformBuildRunner
         return BuildTargetGroup.WebGL;
     }
 
+    /// <summary>互斥的平台宏：应用某档位时必须先剔除其它档位的宏，否则会出现双平台宏共存</summary>
+    private static readonly string[] ExclusivePlatformDefines =
+    {
+        "TAPTAP_MINIGAME", "WECHAT_MINIGAME", "DOUYIN_MINIGAME", "MINIGAME_4399", "TAPTAP_APP",
+    };
+
     private static List<string> ApplySettings(BuildTargetConfig config)
     {
         List<string> problems = new List<string>();
@@ -351,10 +451,18 @@ public static class PlatformBuildRunner
                 if (s.Length > 0) configured.Add(s);
             }
         }
+        HashSet<string> exclusive = new HashSet<string>(ExclusivePlatformDefines, StringComparer.Ordinal);
         foreach (string raw in current.Split(';'))
         {
             string s = raw.Trim();
             if (s.Length == 0 || configured.Contains(s)) continue;
+            // 其它档位的平台宏必须剔除：ProjectSettings 里已提交 TAPTAP_MINIGAME;MINIGAME，
+            // 若只追加不剔除，切到微信/抖音档位会出现双平台宏共存
+            if (exclusive.Contains(s))
+            {
+                Debug.Log("[PlatformBuildRunner] 剔除其它档位宏: " + s);
+                continue;
+            }
             symbols.Add(s);
         }
         foreach (string s in configured) symbols.Add(s);
@@ -436,15 +544,33 @@ public static class PlatformBuildRunner
     private static BuildTargetKey ParseKey(string arg)
     {
         if (string.IsNullOrEmpty(arg)) return BuildTargetKey.None;
+
+        // Enum.TryParse 会把纯数字/未定义数值当成合法值（"6" → TapTapMiniGame，"99" → 99），
+        // 必须先拒绝数字并要求 IsDefined，否则传错数字仍会静默打出某个档位的包
+        bool allDigits = true;
+        foreach (char ch in arg)
+        {
+            if (ch < '0' || ch > '9') { allDigits = false; break; }
+        }
+        if (allDigits)
+        {
+            Debug.LogError("[PlatformBuildRunner] -buildTargetKey 不接受数字: " + arg + "，请用档位名");
+            return BuildTargetKey.None;
+        }
+
         BuildTargetKey key;
-        if (Enum.TryParse<BuildTargetKey>(arg, true, out key)) return key;
+        if (Enum.TryParse<BuildTargetKey>(arg, true, out key) && Enum.IsDefined(typeof(BuildTargetKey), key))
+            return key;
 
         // 规范化下划线/连字符后按枚举名匹配：wechat_minigame -> WeChatMiniGame
         string normalized = arg.Replace("_", "").Replace("-", "").ToLowerInvariant();
         foreach (string name in Enum.GetNames(typeof(BuildTargetKey)))
         {
             if (name.ToLowerInvariant() == normalized)
-                return (BuildTargetKey)Enum.Parse(typeof(BuildTargetKey), name);
+            {
+                BuildTargetKey parsed = (BuildTargetKey)Enum.Parse(typeof(BuildTargetKey), name);
+                if (parsed != BuildTargetKey.None) return parsed;
+            }
         }
 
         switch (normalized)

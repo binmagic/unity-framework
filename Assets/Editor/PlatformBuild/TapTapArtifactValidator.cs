@@ -51,7 +51,8 @@ public static class TapTapArtifactValidator
     };
 
     /// <summary>校验导出目录。expectedOrientation: 0 纵向 / 1 横向 / &lt;0 跳过方向比对；cdn: 文本扫描白名单主机</summary>
-    public static TapTapArtifactReport Validate(string root, int expectedOrientation = -1, string cdn = null)
+    public static TapTapArtifactReport Validate(string root, int expectedOrientation = -1, string cdn = null,
+        string expectedAppId = null, string expectedVersion = null)
     {
         TapTapArtifactReport report = new TapTapArtifactReport();
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
@@ -85,6 +86,30 @@ public static class TapTapArtifactValidator
                 report.Notes.Add("插件字段 convertToolVersion=" + toolVer);
 
             ValidateGameJson(gameJsonText, expectedOrientation, report);
+
+            // 产物内身份与配置源对账（防止用旧包 / 错渠道 ID 出包后直接上传）
+            if (!string.IsNullOrEmpty(expectedAppId))
+            {
+                string artifactAppId;
+                if (!TryReadString(gameJsonText, "appId", out artifactAppId))
+                    report.Errors.Add("game.json 缺少 appId，无法与配置源对账");
+                else if (artifactAppId != expectedAppId)
+                    report.Errors.Add("game.json appId=" + artifactAppId + " 与配置源 appId=" + expectedAppId +
+                                      " 不一致（产物可能是旧包或错渠道，禁止上传）");
+                else
+                    report.Notes.Add("game.json appId=" + artifactAppId + "（与配置源一致）");
+            }
+            if (!string.IsNullOrEmpty(expectedVersion))
+            {
+                string artifactVersion;
+                if (!TryReadString(gameJsonText, "productVersion", out artifactVersion))
+                    report.Errors.Add("game.json 缺少 productVersion，无法与配置源对账");
+                else if (artifactVersion != expectedVersion)
+                    report.Errors.Add("game.json productVersion=" + artifactVersion + " 与配置源 appVersion=" +
+                                      expectedVersion + " 不一致（产物可能是旧包，禁止上传）");
+                else
+                    report.Notes.Add("game.json productVersion=" + artifactVersion + "（与配置源一致）");
+            }
         }
 
         // 真实的分包能力记录在 game_wasm_split.zip 内的 game.json（磁盘那份被 PostProcess 改回 false 了）

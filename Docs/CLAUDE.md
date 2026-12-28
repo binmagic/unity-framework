@@ -40,7 +40,7 @@ taptap_export_report.md: TapTap 小游戏导出实跑报告（2026-12-25）。�
 
 minigame_cloud_auth_design.md: 无自研后端的小游戏账号与云存档方案（2026-12-28）。核实四端云能力（微信云开发可用、抖音云函数白名单制、TapTap 需 TDS 工单、4399 无），选型腾讯云开发 CloudBase HTTP 云函数作四端统一入口；含 /auth/platform/login 等接口契约、数据模型、CloudAuthBackend 与现有 IAuthBackend 接线、四端域名白名单、C1–C3 分期。
 
-platform_build_config_design.md: 配置驱动的多平台打包设计（2026-12-28）。把 7 个目标（Android/iOS/TapTap 平台游戏/微信/抖音/TapTap 小游戏/4399）收敛成「BuildTargets.asset 单一配置源 + PlatformBuildRunner 六步流水线 + IBuildStep」，澄清 TapTap 小游戏与 TapTap 平台游戏的关系，锁定 SDK 互斥下的外部逐目标编排、PlayerSettings 快照还原、分期与验收；第一档 taptap_minigame（AppID 1224861）同步落地。
+platform_build_config_design.md: 配置驱动的多平台打包设计（2026-12-28）。把 7 个目标（Android/iOS/TapTap 平台游戏/微信/抖音/TapTap 小游戏/4399）收敛成「BuildTargets.asset 单一配置源 + PlatformBuildRunner 六步流水线 + IBuildStep」，澄清 TapTap 小游戏与 TapTap 平台游戏的关系，锁定 SDK 互斥下的外部逐目标编排、PlayerSettings 快照还原、分期与验收；第一档 taptap_minigame（AppID 1224861）同步落地。§7「风险与回退」10 条已全部落代码防线：产物版本归档（`TapTapBuild-archive/`，保留 5 份）、上传前 manifest 对账（sha256/字节数/appId/版本）、切集合失败回滚、`--all-ready` 读配置、R1 符号体检（`Tools/wasm_symbol_check.py`，实测扫出 13 个缺失符号，当前包不可上传）。
 minigame_services_design.md: 小游戏统一服务层设计（2026-12-25 定稿待评审；同日 D11 范围收窄：**本期只接广告**，云存档/排行榜/成就暂不接）。MiniGameServices 路由器 + IAdService + 四平台广告适配器 + Mock、MG_AD_* 命令串契约与错误归一化、ended 发奖纪律（4399 onComplete/全局单例、TapTap dll 广告字段待编译验证、微信 UV>1000 门槛）、Lua MiniGameManager 与 MiniGameAdConfig、扩展 SOP、分期 S1–S5（广告）；§10 预留设计保留云存档/排行榜/成就的全部已核实事实（TapTap TapCloudSave/排行榜/TapAchievement API、微信/抖音开放数据域 nativeView、抖音 KV ttgame 格式）、契约草案与 D7/D8/D10 预留决策，将来接入零架构改动。
 
 minigame_step0_spike.md: Step 0 基线冻结与三端 spike 清单。锁定微信/抖音/TapTap 的包集合、构建设置、产物形态、SDK 初始化/登录探测、真机验收与退出门槛；配套 `Assets/Editor/MiniGameStep0/Step0Diagnostics.cs` 生成环境报告与 WebGL 基线构建报告。

@@ -61,7 +61,9 @@ public sealed class BuildTargetCatalog : ScriptableObject
             BuildTargetKey.TapTapApp, RuntimeKind.Android, ClientForm.APK, DistributionChannel.TapTap,
             "TapTap 平台游戏（原生包）", "Android+iOS", "taptap_app", "TAPTAP_APP", false,
             "需另接 TapSDK Unity 插件、核实渠道 AppID、原生签名与渠道参数");
-        tapTapApp.appId = "1224861"; // 与 TapTap 小游戏共用渠道，商店 AppID 待核实
+        // appId 留空：TapTap 平台游戏是独立商店实体，不能沿用小游戏 AppID；
+        // Runner 会拦截与小游戏相同的 appId。核实后用 taptap-cli identity list-games 填入
+        tapTapApp.appId = "";
         tapTapApp.appVersion = "0.1.0";
         catalog.targets.Add(tapTapApp);
 
