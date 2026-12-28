@@ -1,8 +1,10 @@
 /**
  * [INPUT]: 依赖 GameAgentJson、GameAgentProtocol(GameAgentFault/IGameAgentContext)、GameAgentSession、GameAgentLog、System.IO
  * [OUTPUT]: 对外提供 GameAgentPolicy（动作风险分级、gm 闸、deny 规则、策略文件读取）
- * [POS]: game-mcp 桥侧策略闸。桥是策略的最终裁决方（网关侧只做提示与审计）；
- *        M3 只落地动作管线需要最小集，完整风险分级与限流在 M8（T8.1/T8.2）补齐
+ * [POS]: game-mcp 桥侧策略闸（T8.1）。桥是策略的最终裁决方（网关侧只做提示与审计）；
+ *        五级风险 safe / state_changing / irreversible / external / debug，
+ *        external 与 gm.* 默认拒绝，gm 开关只走 Editor 菜单 / EditorPrefs（不从网络侧设置）。
+ *        限流与主线程预算在网关 RateLimiter 与 GameAgentObserve 落地（T8.2）。
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
  * 策略文件（可选）：<工程根>/ProjectSettings/game-agent-policy.json

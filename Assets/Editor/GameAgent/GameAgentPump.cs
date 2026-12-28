@@ -632,7 +632,15 @@ public static class GameAgentPump
             };
         }
 
+        long dispatchStart = System.Diagnostics.Stopwatch.GetTimestamp();
         GameAgentProtocol.Dispatch(request, context, deferredSend, out response, out closeConnection);
+        double dispatchMs = ElapsedMs(dispatchStart, System.Diagnostics.Stopwatch.GetTimestamp());
+        if (dispatchMs > GameAgentObserve.RequestBudgetMs)
+        {
+            GameAgentLog.VerboseLog("请求 " + (request == null ? "?" : request.Method) +
+                " 主线程耗时 " + dispatchMs.ToString("F1") + "ms 超过单请求预算 " +
+                GameAgentObserve.RequestBudgetMs.ToString("F0") + "ms（observe 已降级返回 partial）");
+        }
 
         if (request != null && request.Method == "hello" && !closeConnection)
         {

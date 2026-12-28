@@ -2,7 +2,8 @@
  * [INPUT]: 依赖 GameAgentLua（C#→Lua 调用）、GameAgentJson、GameAgentProtocol、GameAgentLog、
  *          UnityEngine(Transform/RectTransform/Camera/Screen)、UnityEngine.UI、UnityEngine.EventSystems
  * [OUTPUT]: 对外提供 GameAgentObserve（observe 分发、快照获取 TrySnapshot、Lua 快照富化、归一化 rect、
- *          射线遮挡判定、100ms 节流缓存、seq 分配、seq→digest 历史供 expectSeq 校验）
+ *          射线遮挡判定、100ms 节流缓存、seq 分配、seq→digest 历史供 expectSeq 校验、
+ *          单请求主线程预算 16ms 超时降级 partial + truncated）
  * [POS]: game-mcp 桥的观察能力实现。Lua provider 出语义与结构，本类补几何与命中（Lua 侧无法构造 Vector3[]，见 Provider/Tree.lua）
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
@@ -15,6 +16,9 @@
  *
  * M4 起 TrySnapshot 取快照前先拉一次事件环（GameAgentEvents.Pump），保证契约要求的
  * 「快照的 seq ≥ 已发生事件」；BuildStateSummary 抽成公共方法供 act 回执与 wait 结果共用。
+ *
+ * M8 起 EnrichControls 受单请求主线程预算（RequestBudgetMs）约束：超预算立即停止几何富化，
+ * 返回 partial + truncated，把未核验的控件标为省略，而不是硬等或让 Editor 卡住。
  */
 
 using System;
@@ -28,6 +32,9 @@ public static class GameAgentObserve
 {
     /// <summary>节流窗口（契约 observe.throttleMs）。</summary>
     public const int ThrottleMs = 100;
+
+    /// <summary>单请求主线程预算（T8.2）：几何富化超过此值降级返回 partial + truncated。</summary>
+    public const double RequestBudgetMs = 16.0;
 
     /// <summary>seq → digest 历史容量（供 act 的 expectSeq 校验）。</summary>
     private const int DigestHistoryCapacity = 128;
@@ -218,10 +225,16 @@ public static class GameAgentObserve
         }
 
         // 几何富化：rect + 遮挡（tree 视图无 controls，跳过）
+        // T8.2：受单请求主线程预算约束；超预算降级返回 partial + truncated，不硬等。
+        bool degraded = false;
+        int shown = 0;
+        int total = 0;
         GameAgentJson controls = data["controls"];
         if (controls != null && controls.IsArray)
         {
-            GameAgentJson filtered = EnrichControls(controls, view);
+            long enrichStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            GameAgentJson filtered = EnrichControls(controls, view, enrichStart, RequestBudgetMs,
+                out degraded, out shown, out total);
             if (filtered != null)
             {
                 data.Set("controls", filtered);
@@ -263,12 +276,29 @@ public static class GameAgentObserve
         // 契约 observe.notes：命中节流缓存时标 cached: true；未命中显式给 false，便于客户端断言。
         result.Set("cached", false);
 
+        if (degraded)
+        {
+            result.Set("partial", true);
+            GameAgentJson truncated = GameAgentJson.NewObject();
+            truncated.Set("shown", shown);
+            truncated.Set("total", total);
+            truncated.Set("more", "主线程预算 " + RequestBudgetMs.ToString("F0") +
+                "ms 降级：未核验的控件已省略；用 observe(view=window/node) 缩小范围");
+            result.Set("truncated", truncated);
+            GameAgentLog.Warn("observe 超出主线程预算（" + RequestBudgetMs.ToString("F0") +
+                "ms），降级返回 partial: shown=" + shown + " / total=" + total);
+        }
+
         RecordDigest(seq, result["digest"] != null ? result["digest"].AsString(null) : null);
 
-        cachedKey = key;
-        cachedResult = result;
-        cachedAtTicks = now;
-        cachedAppendedCount = GameAgentEvents.AppendedCount;
+        // 降级快照不完整，不能进节流缓存——否则下一次同参数请求会拿到 cached: true 的残片。
+        if (!degraded)
+        {
+            cachedKey = key;
+            cachedResult = result;
+            cachedAtTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            cachedAppendedCount = GameAgentEvents.AppendedCount;
+        }
 
         return true;
     }
@@ -379,14 +409,44 @@ public static class GameAgentObserve
     /// 给每个控件算归一化 rect；screen 视图额外做遮挡过滤。
     /// 返回重建后的数组（GameAgentJson 数组没有删除 API，只能重建）；非 screen 视图返回 null 表示原数组可用。
     /// </summary>
-    private static GameAgentJson EnrichControls(GameAgentJson controls, string view)
+    /// <summary>供单测以小 budgetMs 直接验证降级路径（生产路径传 RequestBudgetMs）。</summary>
+    internal static GameAgentJson EnrichControls(
+        GameAgentJson controls,
+        string view,
+        long startedTicks,
+        double budgetMs,
+        out bool degraded,
+        out int shown,
+        out int total)
     {
         Camera uiCamera = ResolveUiCamera();
         bool filterOccluded = view == "screen";
         GameAgentJson kept = filterOccluded ? GameAgentJson.NewArray() : null;
+        degraded = false;
+        shown = 0;
+        total = controls.Count;
+        int processed = 0;
 
         for (int i = 0; i < controls.Count; i++)
         {
+            // 每 4 个控件查一次预算，避免 Stopwatch 调用本身成为热点。
+            // 超预算立即停止富化：未核验的控件标 rect: null，screen 视图直接不纳入 controls。
+            if ((i & 3) == 0 &&
+                ElapsedMs(startedTicks, System.Diagnostics.Stopwatch.GetTimestamp()) >= budgetMs)
+            {
+                degraded = true;
+                for (int j = i; j < controls.Count; j++)
+                {
+                    GameAgentJson rest = controls[j];
+                    if (rest != null && rest.IsObject)
+                    {
+                        rest.Set("rect", GameAgentJson.Null());
+                    }
+                }
+                break;
+            }
+
+            processed++;
             GameAgentJson control = controls[i];
             if (control == null || !control.IsObject)
             {
@@ -434,6 +494,7 @@ public static class GameAgentObserve
             }
         }
 
+        shown = kept != null ? kept.Count : processed;
         return kept;
     }
 

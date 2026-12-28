@@ -253,54 +253,74 @@ export function checkPolicy(policy: PolicyData, input: PolicyCheckInput): Policy
   return { ok: true };
 }
 
-/** 滑动窗口限流：请求速率与动作速率各一个窗口。 */
+/**
+ * 令牌桶（T8.2）：容量 = 突发上限，按固定速率连续补充。
+ * 相比滑动窗口，令牌桶允许有界突发、不会在窗口边界出现「一次放行 2× 配额」，
+ * 且 O(1) 内存，适合长驻网关进程。
+ */
+class TokenBucket {
+  private tokens: number;
+  private lastRefillMs: number;
+
+  constructor(
+    private readonly capacity: number,
+    private readonly refillPerSecond: number,
+    now = Date.now(),
+  ) {
+    this.tokens = capacity;
+    this.lastRefillMs = now;
+  }
+
+  tryConsume(now = Date.now()): boolean {
+    if (this.capacity <= 0) {
+      return true;
+    }
+    const elapsed = Math.max(0, now - this.lastRefillMs);
+    this.lastRefillMs = now;
+    this.tokens = Math.min(this.capacity, this.tokens + (elapsed * this.refillPerSecond) / 1000);
+    if (this.tokens < 1) {
+      return false;
+    }
+    this.tokens -= 1;
+    return true;
+  }
+}
+
+/** 令牌桶限流：请求速率与动作速率各一个桶。 */
 export class RateLimiter {
-  private readonly requests: number[] = [];
-  private readonly actions: number[] = [];
+  private readonly requests: TokenBucket;
+  private readonly actions: TokenBucket;
 
   constructor(
     private readonly maxRequestsPerSecond: number,
     private readonly maxStepsPerMinute: number,
-  ) {}
+  ) {
+    this.requests = new TokenBucket(maxRequestsPerSecond, maxRequestsPerSecond);
+    this.actions = new TokenBucket(maxStepsPerMinute, maxStepsPerMinute / 60);
+  }
 
   /** 所有桥请求都要过这一关。 */
   tryRequest(now = Date.now()): PolicyCheckResult {
-    if (this.maxRequestsPerSecond <= 0) {
+    if (this.requests.tryConsume(now)) {
       return { ok: true };
     }
-    this.#prune(this.requests, now - 1000);
-    if (this.requests.length >= this.maxRequestsPerSecond) {
-      return {
-        ok: false,
-        message: `请求速率超限（${this.maxRequestsPerSecond} req/s）`,
-        hint: '放慢节奏：一次 observe 就够，别循环刷',
-      };
-    }
-    this.requests.push(now);
-    return { ok: true };
+    return {
+      ok: false,
+      message: `请求速率超限（${this.maxRequestsPerSecond} req/s）`,
+      hint: '放慢节奏：一次 observe 就够，别循环刷',
+    };
   }
 
   /** 只有会改变状态的动作（act / invoke）计入动作预算。 */
   tryAction(now = Date.now()): PolicyCheckResult {
-    if (this.maxStepsPerMinute <= 0) {
+    if (this.actions.tryConsume(now)) {
       return { ok: true };
     }
-    this.#prune(this.actions, now - 60000);
-    if (this.actions.length >= this.maxStepsPerMinute) {
-      return {
-        ok: false,
-        message: `动作速率超限（${this.maxStepsPerMinute} 动作/min）`,
-        hint: '放慢节奏：先 game_wait 等落定，别连点',
-      };
-    }
-    this.actions.push(now);
-    return { ok: true };
-  }
-
-  #prune(bucket: number[], cutoff: number): void {
-    while (bucket.length > 0 && (bucket[0] as number) < cutoff) {
-      bucket.shift();
-    }
+    return {
+      ok: false,
+      message: `动作速率超限（${this.maxStepsPerMinute} 动作/min）`,
+      hint: '放慢节奏：先 game_wait 等落定，别连点',
+    };
   }
 }
 

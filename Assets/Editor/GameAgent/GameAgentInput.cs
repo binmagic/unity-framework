@@ -81,6 +81,28 @@ public static class GameAgentInput
 {
     private static readonly List<RaycastResult> RaycastResults = new List<RaycastResult>(32);
 
+    /// <summary>
+    /// 射线专用 PointerEventData 池（T8.2）：observe 对每个控件采 25 个点，
+    /// HasReachablePoint / TryRaycastFirst 每次 new 会在稳态制造大量 GC。
+    /// 这两个函数只做 SafeRaycastAll，不派发事件、也不跨帧持有状态，可安全复用。
+    /// click / drag 的 PointerEventData 带按压与拖拽状态，不进这个池。
+    /// </summary>
+    private static readonly Dictionary<EventSystem, PointerEventData> RaycastPedByEs =
+        new Dictionary<EventSystem, PointerEventData>();
+
+    private static PointerEventData GetRaycastPed(EventSystem es)
+    {
+        PointerEventData ped;
+        if (!RaycastPedByEs.TryGetValue(es, out ped) || ped == null)
+        {
+            ped = new PointerEventData(es);
+            RaycastPedByEs[es] = ped;
+        }
+
+        ped.Reset();
+        return ped;
+    }
+
     /// <summary>自动采样的网格档位（每档内缩比例），中心点单列。</summary>
     private static readonly float[] SampleInset = { 0.1f, 0.25f, 0.4f };
 
@@ -379,7 +401,7 @@ public static class GameAgentInput
         }
 
         float[] candidates = Candidates();
-        PointerEventData ped = new PointerEventData(es);
+        PointerEventData ped = GetRaycastPed(es);
 
         for (int i = 0; i < candidates.Length; i += 2)
         {
@@ -489,7 +511,8 @@ public static class GameAgentInput
             return false;
         }
 
-        PointerEventData ped = new PointerEventData(es) { position = screenPoint };
+        PointerEventData ped = GetRaycastPed(es);
+        ped.position = screenPoint;
         if (!SafeRaycastAll(es, ped) || RaycastResults.Count == 0)
         {
             return false;
