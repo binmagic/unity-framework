@@ -87,8 +87,60 @@ LocalController:get_array_f_data(tableName, id, field, separator)
 - 同一字段首次解析使用的分隔符会决定后续缓存；不要在不同调用点混用分隔符。
 - 只读数组接口返回的共享空表禁止写入。
 
+## 复合字符串字段的解析
+
+复合 `#string` 字段在运行库 Lua 中仍是**原始字符串**，分隔符不会在导出期被拆开。必须调用 [StringUtil.lua](../LuaScripts/Common/StringUtil.lua) 提供的方法解析后使用。
+
+```lua
+-- 运行时调用 StringUtil 中的方法，解析后使用
+if goods.para1 ~= nil and goods.para1 ~= "" then
+    local para1 = goods.para1
+    local temp = string.split(para1, ';')
+    if temp ~= nil and #temp > 1 then
+        oneData.itemFlag = temp[1] .. temp[2]
+    end
+end
+```
+
+解析规则：
+
+- **必须用 `StringUtil`**，禁止在业务代码里手写 `string.gsub`、`string.find` 切分或逐字符解析。
+- **先判空再解析**：`string.split` 对 `nil` 会断言失败，空串返回空表。统一用 `if x ~= nil and x ~= "" then` 或 `string.IsNullOrEmpty(x)` 守卫。
+- **判长度再取下标**：避免越界取到 `nil`。
+- **分隔符显式写出**：不要依赖默认分隔符，`string2table_*` 默认内层是 `=` 而非 `,`。
+- **注意参数顺序相反**：`string2table_*(str, 外层分隔符, 内层分隔符)`；`string2array2d_*(str, 内层分隔符, 外层分隔符)`。写错不报错但结果全错。
+- **`string2array_s` 不传第二个参数**：传 `sep2` 会触发 `Logger.Error`，二维场景改用 `string2array2d_s`。
+- **解析结果只读**：返回值可能被共享或缓存，业务需要修改时先复制。
+- **一次解析、就近缓存**：同一字段在多处使用时解析一次并复用，不要在循环内重复解析。
+- **字段引用走读取入口**：先用 `LocalController` / `GetTableData` 取出原始字符串，再交给 `StringUtil` 解析。
+
+源表侧的分隔符层级规则（`|` 最外、`;` 中间、`,` 最内）和合法写法示例见 [数据表通用规范](../../.claude/datatable-pipeline.md) 第 3.6 节。
+
+## 枚举字段
+
+字段值是枚举编号时，代码侧必须有对应枚举定义，读取方用枚举常量比较，不写魔法数字。
+
+```lua
+BuildingUnlockConditionType =
+{
+    Always = 1,              -- 无条件（始终解锁）
+    BuildingCompleted = 2,   -- 建筑完成（"2;建筑ID"）
+    PlayerLevel = 3,         -- 玩家等级（"3;等级"）
+    BuildingLevel = 4,       -- 建筑等级（"4;建筑ID,等级"）
+    ItemPossession = 5,      -- 物品持有（"5;物品ID,数量"）
+    Hero = 6,                -- 英雄条件（"6;英雄ID"）
+    TechnologyCompleted = 7, -- 科技完成（"7;科技ID"）
+}
+```
+
+- 不同枚举值允许有不同数量的参数，解析方必须按枚举值分支处理，不能假设参数个数固定。
+- 解析后必须校验枚举值是否已定义，未知值要有明确兜底，不能静默当成"无条件"。
+- 新增枚举值时同步更新枚举定义、源表第 3 行说明和所有分支代码。
+
 ## 修改与回归
 
 - 新增或修改读取逻辑时，同步核对源表第 4 行、Lua `index`、调用方键名、默认值和空行分支。
 - 修改数据后核对主键唯一性、行数、必填字段、数组或对象结构以及调用方受影响记录。
+- 复合字符串字段修改后，核对分隔符层级、解析方法参数顺序和判空守卫是否同步更新。
+- 枚举字段修改后，核对枚举定义、源表说明行和所有分支代码是否一致。
 - 只有用户明确授权时才运行 Unity、Node、导出命令或测试；未授权时做静态检查并在交付中说明。
