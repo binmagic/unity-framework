@@ -185,6 +185,41 @@ local function readComponentText(cmp, node)
     return nil
 end
 
+--- 取控件文本：自身文本 → 树节点子树 → 组件 transform 重建子树（防止组件表与树索引失配）。
+local function resolveLabel(cmp, node)
+    local own = GameAgentControlProvider.MakeLabel(readComponentText(cmp, node))
+    if own ~= nil then
+        return own
+    end
+
+    local found = Tree.FindLabel(node, 5)
+    if found ~= nil then
+        local cleaned = GameAgentControlProvider.MakeLabel(found)
+        if cleaned ~= nil then
+            return cleaned
+        end
+    end
+
+    local t = nil
+    if cmp ~= nil then
+        t = cmp.transform
+    end
+    if Tree.IsNull(t) and node ~= nil then
+        t = node.transform
+    end
+    if not Tree.IsNull(t) then
+        local sub = Tree.Walk(t)
+        if sub ~= nil and sub.root ~= nil then
+            found = Tree.FindLabel(sub.root, 5)
+            if found ~= nil then
+                return GameAgentControlProvider.MakeLabel(found)
+            end
+        end
+    end
+
+    return nil
+end
+
 --- 仅靠 IPointerClickHandler 命中、且祖先已被 Lua 组件表认领的节点，不单独成控件。
 -- 按钮里的文字 / 图标节点常带转发点击的处理器，单列出来会与父按钮重复（同一控件两个 id），
 -- Agent 会不知道该点哪个。祖先被认领但自身有原生交互组件（真按钮嵌在 cell 里）的照常保留。
@@ -265,19 +300,32 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
             if Tree.IsNull(cmpTransform) then
                 result.stats.skippedInactive = result.stats.skippedInactive + 1
             else
-                -- 用组件自带 transform 造一个最小节点
-                node = {
-                    transform = cmpTransform,
-                    gameObject = nil,
-                    instanceId = id,
-                    name = "?",
-                    depth = 0,
-                    parent = nil,
-                    children = {},
-                    activeSelf = true,
-                    activeInHierarchy = true,
-                    probe = { kinds = {}, pointerClick = false, text = nil, hasText = false },
-                }
+                -- 组件表键是 gameObject InstanceID，可能与树索引失配。
+                -- 此时不能造 children / probe 全空的最小节点：按钮子节点上的 Text/TMP 文本
+                -- 会因此完全取不到（而自身带 GetText 的标题组件不受影响）。
+                -- 先用组件自带 transform 反查真实树节点，查不到就重走该子树。
+                local okId, transformId = pcall(function() return cmpTransform:GetInstanceID() end)
+                if okId and tree ~= nil then
+                    node = tree.byId[transformId]
+                end
+                if node == nil and not Tree.IsNull(cmpTransform) then
+                    local subTree = Tree.Walk(cmpTransform)
+                    node = subTree ~= nil and subTree.root or nil
+                end
+                if node == nil then
+                    node = {
+                        transform = cmpTransform,
+                        gameObject = nil,
+                        instanceId = id,
+                        name = "?",
+                        depth = 0,
+                        parent = nil,
+                        children = {},
+                        activeSelf = true,
+                        activeInHierarchy = true,
+                        probe = { kinds = {}, pointerClick = false, text = nil, hasText = false },
+                    }
+                end
             end
         end
 
@@ -356,16 +404,9 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
                             end
                         end
 
-                        local label = nil
-                        local ownText = readComponentText(cmp, node)
-                        if ownText ~= nil then
-                            label = GameAgentControlProvider.MakeLabel(ownText)
-                        else
-                            local found = Tree.FindLabel(node, 3)
-                            if found ~= nil then
-                                label = GameAgentControlProvider.MakeLabel(found)
-                            end
-                        end
+                        -- 自身文本清洗后为空（如空白 / 纯富文本标签）时，继续下探子节点文本，
+                        -- 组件表与树索引失配时还会从组件 transform 重建子树兜底。
+                        local label = resolveLabel(cmp, node)
 
                         local value = nil
                         if mapEntry.readValue ~= nil and cmp ~= nil then
@@ -512,15 +553,20 @@ function GameAgentControlProvider.CollectWindow(windowEntry, opts)
                         end
                     end
 
-                    local labelText = node.probe.hasText and node.probe.text or nil
+                    local labelText = GameAgentControlProvider.MakeLabel(
+                        node.probe.hasText and node.probe.text or nil
+                    )
                     if labelText == nil then
-                        labelText = Tree.FindLabel(node, 3)
+                        local found = Tree.FindLabel(node, 3)
+                        if found ~= nil then
+                            labelText = GameAgentControlProvider.MakeLabel(found)
+                        end
                     end
 
                     local control = {
                         id = nodeId,
                         kind = entry.kind,
-                        label = GameAgentControlProvider.MakeLabel(labelText),
+                        label = labelText,
                         state = state,
                         actions = entry.actions or {},
                         window = windowEntry.name,

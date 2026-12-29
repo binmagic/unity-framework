@@ -5,6 +5,9 @@
  * [POS]: game-mcp M2 provider 的结构真源。一次遍历同时服务：UGUI 补扫、label 查找、tree 视图
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
+ * label 下探规则：FindLabel 在子树里找首个带文本的节点；带文本且挂了点击转发的子节点
+ * （UIButton 里的 Label 常见）不算独立交互控件，否则父按钮永远取不到自己的 label。
+ *
  * 为什么放在 Lua 而不是 C#：nodeId 路径算法（Provider/NodeId.lua）只有一份实现，
  * 补扫命中的节点必须与 Lua 组件表命中的节点用同一套路径规则，否则同一控件会出现两种 id。
  *
@@ -89,6 +92,28 @@ GameAgentTree.IsNull = isNull
 
 local nativeTypes = nil
 
+--- 文本组件类型按优先级排列。
+-- TMP_Text 是抽象基类，XLua 下 GetComponent(typeof(TMP_Text)) 可能拿不到具体文本组件；
+-- 工程自身（UITextMeshProUGUI.lua）用的是 typeof(CS.TMPro.TextMeshProUGUI)，
+-- 所以先探具体类，再退回抽象基类与 UGUI Text。
+local TEXT_TYPE_PATHS = {
+    "TMPro.TextMeshProUGUI",
+    "TMPro.TextMeshPro",
+    "TMPro.TMP_Text",
+    "UnityEngine.UI.Text",
+}
+
+local function ensureTextTypes()
+    local out = {}
+    for i = 1, #TEXT_TYPE_PATHS do
+        local t = typeOf(TEXT_TYPE_PATHS[i])
+        if t ~= nil then
+            out[#out + 1] = t
+        end
+    end
+    return out
+end
+
 local function ensureTypes()
     if nativeTypes ~= nil then
         return nativeTypes
@@ -103,6 +128,7 @@ local function ensureTypes()
         dropdown = typeOf("UnityEngine.UI.Dropdown"),
         text = typeOf("UnityEngine.UI.Text"),
         tmpText = typeOf("TMPro.TMP_Text"),
+        textTypes = ensureTextTypes(),
         tmpInput = typeOf("TMPro.TMP_InputField"),
         tmpDropdown = typeOf("TMPro.TMP_Dropdown"),
         pointerClick = typeOf("UnityEngine.EventSystems.IPointerClickHandler"),
@@ -165,21 +191,16 @@ local function probeNode(go, types)
         end
     end
 
-    -- 文本：TMP 优先（工程主力），退回 UGUI Text
-    local tmp = getComponent(go, types.tmpText)
-    if not isNull(tmp) then
-        local text = tryCall(function() return tmp.text end)
-        if type(text) == "string" then
-            info.text = text
-            info.hasText = true
-        end
-    else
-        local uguiText = getComponent(go, types.text)
-        if not isNull(uguiText) then
-            local text = tryCall(function() return uguiText.text end)
-            if type(text) == "string" then
+    -- 文本：具体 TMP 类优先，依次兜底到 TMP 抽象基类与 UGUI Text
+    local textTypes = types.textTypes or {}
+    for i = 1, #textTypes do
+        local cmp = getComponent(go, textTypes[i])
+        if not isNull(cmp) then
+            local text = tryCall(function() return cmp.text end)
+            if type(text) == "string" and text ~= "" then
                 info.text = text
                 info.hasText = true
+                break
             end
         end
     end
@@ -294,17 +315,19 @@ function GameAgentTree.FindLabel(node, maxDepth)
 
     for i = 1, #node.children do
         local child = node.children[i]
-        -- 子节点自身是交互控件时不算外层 label
-        local childIsControl = false
+        -- 子节点自身是交互控件时不算外层 label。
+        -- 但「带文本 + 转发点击」的子节点（如 UIButton 里的 Label 挂了点击转发）不算独立交互控件，
+        -- 否则按钮的 label 会被误跳过；纯 IPointerClickHandler 的无文本装饰节点仍跳过。
+        local childIsNativeControl = false
+        local childHasText = child.probe ~= nil and child.probe.hasText == true
         if child.probe ~= nil then
             for _ in pairs(child.probe.kinds) do
-                childIsControl = true
+                childIsNativeControl = true
                 break
             end
-            if child.probe.pointerClick then
-                childIsControl = true
-            end
         end
+        local childIsControl = childIsNativeControl
+            or (child.probe ~= nil and child.probe.pointerClick == true and not childHasText)
 
         if not childIsControl then
             local text, id = GameAgentTree.FindLabel(child, limit - 1)
