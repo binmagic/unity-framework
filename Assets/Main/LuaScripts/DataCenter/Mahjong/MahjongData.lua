@@ -4,9 +4,12 @@
 --   mk_fullname / mk_gamelevel / mk_score / mk_match_coins / mk_fbcoins
 --   mk_mahjong_hints / mk_mahjong_shuffle / mk_theme / mk_avatar / free_highlight
 -- 范式：BaseClass 单例 + 懒加载（与 DataCenter Manager 一致），用冒号方法风格
+-- 初始值与得分公式来自 mahjong_config 配表（经 DataCenter.Mahjong.MahjongConfig 读取），
+-- 配表缺失时回退到代码内默认值，行为与配表化之前一致。
 --]]
 local BaseClass = BaseClass
 local PP = CS.UnityEngine.PlayerPrefs
+local Config = require "DataCenter.Mahjong.MahjongConfig"
 
 local MahjongData = BaseClass("MahjongData")
 
@@ -21,10 +24,10 @@ function MahjongData:Load()
     self.fullName = PP.GetString("mk_fullname", "Good Player")
     self.topPassedLevel = PP.GetInt("mk_gamelevel", -1)
     self.currentLevel = 0
-    self.coins = PP.GetInt("mk_match_coins", 500)
+    self.coins = PP.GetInt("mk_match_coins", Config.GetNumber("init_coins", 500))
     self.fbCoins = PP.GetInt("mk_fbcoins", 0)
-    self.hints = PP.GetInt("mk_mahjong_hints", 5)
-    self.shuffles = PP.GetInt("mk_mahjong_shuffle", 5)
+    self.hints = PP.GetInt("mk_mahjong_hints", Config.GetNumber("init_hints", 5))
+    self.shuffles = PP.GetInt("mk_mahjong_shuffle", Config.GetNumber("init_shuffles", 5))
     self.themeIndex = PP.GetInt("mk_theme", 0)
     self.avatarIndex = PP.GetInt("mk_avatar", 0)
     self.freeHighlight = PP.GetInt("free_highlight", 0) == 1
@@ -77,7 +80,15 @@ function MahjongData:PassLevel()
     PP.Save()
 end
 
--- 分数（对应 ScoreController：base 240 + 40*combo，上限 600）
+-- 分数：base + step * combo，上限 max（配表 mahjong_config，默认 240 / 40 / 600）
+local function CalcMatchScore(combo)
+    local s = Config.GetNumber("match_score_base", 240)
+        + Config.GetNumber("match_score_combo_step", 40) * combo
+    local max = Config.GetNumber("match_score_max", 600)
+    if s > max then s = max end
+    return s
+end
+
 function MahjongData:SetScore(v) self.score = v end
 function MahjongData:GetScore() return self.score end
 function MahjongData:AddScore(v) self.score = self.score + v end
@@ -88,9 +99,7 @@ function MahjongData:SaveLevelScore(level, score)
     self:SaveScores()
 end
 function MahjongData:GetMatchScore()
-    local s = 240 + 40 * self.combo
-    if s > 600 then s = 600 end
-    return s
+    return CalcMatchScore(self.combo)
 end
 function MahjongData:OnMatch() self.combo = self.combo + 1 end
 function MahjongData:OnFailedMatch() self.combo = 0 end
@@ -99,9 +108,7 @@ function MahjongData:GetCombo() return self.combo end
 function MahjongData:GetMaxLevelScore(matchesCount)
     local total = 0
     for c = 0, matchesCount - 1 do
-        local s = 240 + 40 * c
-        if s > 600 then s = 600 end
-        total = total + s
+        total = total + CalcMatchScore(c)
     end
     return total
 end

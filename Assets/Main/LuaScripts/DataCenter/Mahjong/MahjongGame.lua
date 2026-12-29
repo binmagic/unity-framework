@@ -14,15 +14,15 @@
 local MahjongGame = {}
 MahjongGame.__index = MahjongGame
 
-local Levels = require "DataCenter.Mahjong.Config.MahjongLevels"
 local Board = require "DataCenter.Mahjong.MahjongBoard"
 local View = require "Scene.Mahjong.MahjongView"
 local Data = require "DataCenter.Mahjong.MahjongData"
 local Assets = require "DataCenter.Mahjong.MahjongAssets"
 local Achievements = require "DataCenter.Mahjong.MahjongAchievements"
+local Config = require "DataCenter.Mahjong.MahjongConfig"
 
--- 牌槽容量：顶部 4 格
-local TRAY_CAPACITY = 4
+-- 牌槽容量：顶部 4 格（配表 mahjong_config.tray_capacity，缺表回退 4）
+-- 配表在运行时才可读，故不做模块级常量，改为实例懒加载缓存
 
 -- 调试开关：打开后打印点击/入槽/消除/撤销/洗牌等玩法日志，排查完可置 false
 local DEBUG = true
@@ -47,7 +47,21 @@ function MahjongGame.New(opts)
     self.won = false          -- 本关已通关：锁定撤销 / 洗牌 / 提示，避免存档与局面不一致
     self.loseReason = nil     -- "tray"（牌槽满）/ "nomoves"（无安全可点牌）
     self.trayView = nil       -- 牌槽视图（由 MahjongPlayView 注入）：飞行动画 / 槽位高亮
+    self.trayCapacity = nil   -- 牌槽容量缓存（首次使用时读配表）
     return self
+end
+
+--- 牌槽容量（配表 mahjong_config.tray_capacity，缺表 / 缺键回退 4）
+function MahjongGame:GetTrayCapacity()
+    if not self.trayCapacity then
+        self.trayCapacity = Config.GetNumber("tray_capacity", 4)
+    end
+    return self.trayCapacity
+end
+
+--- 关卡是否可用：主表（mahjong_level）与牌位表（mahjong_level_cell）都存在
+function MahjongGame:HasLevel(level)
+    return Config.HasLevelCells(level) and Config.GetLevel(level) ~= nil
 end
 
 --- 注入牌槽视图（窗口创建时调用；传 nil 解绑）
@@ -71,20 +85,25 @@ end
 function MahjongGame:GetStartLevel()
     local level = self.data:GetTopPassedLevel() + 2
     if level < 1 then level = 1 end
-    if not Levels[level] then level = 1 end
+    if not self:HasLevel(level) then level = 1 end
     return level
 end
 
 -- 加载关卡（level 从 1 开始）
 function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
-    if not Levels[level] then
-        Logger.LogError("[MahjongGame] 关卡不存在: " .. tostring(level))
+    local levelCfg = Config.GetLevel(level)
+    local cells = Config.GetLevelCells(level)
+    if not levelCfg or not cells or #cells == 0 then
+        Logger.LogError("[MahjongGame] 关卡不存在或牌位为空: " .. tostring(level))
         return false
     end
-    DLog("LoadLevel level=%d tiles=%d", level, #Levels[level].cells)
+    DLog("LoadLevel level=%d cells=%d", level, #cells)
     self.data:SetCurrentLevel(level - 1)   -- C# CurrentLevel 从 0 开始
     Assets.SetThemeIndex(self.data:GetThemeIndex())
-    self.board = Board.New(Levels[level])
+    -- 几何尺寸来自 mahjong_level；牌位来自 mahjong_level_cell（复合 #string，读取层已解析）
+    -- levelCfg 是本层新建的业务表，可安全写入
+    levelCfg.cells = cells
+    self.board = Board.New(levelCfg)
     self.board:FillSprites(self.opts.themeSpriteCount or Assets.GetSpriteCount())
     self.data:SetScore(0)
     self.data:OnFailedMatch()
@@ -127,7 +146,7 @@ end
 -- 牌槽 ≤2 格时任意点一张都安全；只剩 1 格空位时，新牌必须与牌槽**最后一张**相邻同图案才能消
 function MahjongGame:HasSafeMove()
     if not self.board then return false end
-    if #self.tray <= TRAY_CAPACITY - 2 then return true end
+    if #self.tray <= self:GetTrayCapacity() - 2 then return true end
     local last = self.tray[#self.tray]
     if not last then return true end
     for _, t in ipairs(self.board:GetFreeTiles()) do
@@ -169,7 +188,7 @@ end
 
 -- 点击一张牌（核心交互）：可选牌飞入牌槽 → 尝试配对消除 → 判胜负
 function MahjongGame:OnTileClicked(tileId)
-    if self.busy or self.paused or self.won or not self.board or #self.tray >= TRAY_CAPACITY then
+    if self.busy or self.paused or self.won or not self.board or #self.tray >= self:GetTrayCapacity() then
         DLog("OnTileClicked ignored busy=%s paused=%s won=%s board=%s tray=%d tileId=%s",
             tostring(self.busy), tostring(self.paused), tostring(self.won),
             tostring(self.board ~= nil), #self.tray, tostring(tileId))
@@ -229,7 +248,7 @@ function MahjongGame:OnTileClicked(tileId)
             self.data:AddScore(self.data:GetMatchScore())
             self.data:OnMatch()
         end
-    elseif #self.tray >= TRAY_CAPACITY then
+    elseif #self.tray >= self:GetTrayCapacity() then
         -- 3) 牌槽满且没有相邻可消对 → 失败
         DLog("Tray full lose tray=%d", #self.tray)
         self.data:OnFailedMatch()
@@ -369,7 +388,7 @@ function MahjongGame:UseShuffle()
     if not self.board or self.won then return false end
     if self.data:GetShuffles() <= 0 then return false end
     -- 牌槽已满的失败局面：先回退最后一次点牌腾出槽位，再洗牌救援
-    if #self.tray >= TRAY_CAPACITY then
+    if #self.tray >= self:GetTrayCapacity() then
         if #self.undoStack <= 0 then
             DLog("UseShuffle aborted: tray full and no undo snapshot")
             return false

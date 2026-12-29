@@ -1,21 +1,20 @@
 --[[
 -- 麻将成就系统（全 Lua 化，对齐原项目 Achievement / AchievementsController）
+-- 成就定义来自 mahjong_achievement 配表（经 DataCenter.Mahjong.MahjongConfig 读取）
 -- 存档 key 沿用原 C# 命名：achievement_count_<key> / achievement_stage_<key>
 -- 事件源：MahjongGame 在洗牌 / 提示 / 配对 / 通关时调用 OnEvent
 -- 奖励：+1 洗牌 + +1 提示（对应原 RewardsPU_shuffle1_hint1）；领取后计数清零、阶段 +1，可重复达成
 --]]
 local PP = CS.UnityEngine.PlayerPrefs
+local Config = require "DataCenter.Mahjong.MahjongConfig"
 
 local MahjongAchievements = {}
 MahjongAchievements.__index = MahjongAchievements
 
-local DEFS = {
-    { key = "useshuffle", title = "Use 1 Shuffle", target = 1, event = "shuffle" },
-    { key = "matchsprite_Tile Simple Bamboo 5", title = "Match 5 Bamboo 5",
-      target = 5, event = "match", spriteId = 5 },
-    { key = "winlevels", title = "Win 5 Levels", target = 5, event = "win" },
-    { key = "usehint", title = "Use 5 Hints", target = 5, event = "hint" },
-}
+-- 配表定义列表（按表主键升序）；表缺失时为空表，成就系统降级为「无成就」
+local function Defs()
+    return Config.GetAchievements()
+end
 
 local function countKey(key) return "achievement_count_" .. key end
 local function stageKey(key) return "achievement_stage_" .. key end
@@ -32,7 +31,7 @@ end
 function MahjongAchievements:Load()
     self.counts = {}
     self.stages = {}
-    for _, def in ipairs(DEFS) do
+    for _, def in ipairs(Defs()) do
         self.counts[def.key] = PP.GetInt(countKey(def.key), 0)
         self.stages[def.key] = PP.GetInt(stageKey(def.key), 0)
     end
@@ -41,7 +40,7 @@ end
 --- 返回成就列表（供 AchievementsView 渲染）
 function MahjongAchievements:GetList()
     local out = {}
-    for _, def in ipairs(DEFS) do
+    for _, def in ipairs(Defs()) do
         local cur = self.counts[def.key] or 0
         out[#out + 1] = {
             key = def.key,
@@ -51,7 +50,8 @@ function MahjongAchievements:GetList()
             achieved = cur >= def.target,
             stage = self.stages[def.key] or 0,
             spriteId = def.spriteId,
-            iconPath = def.spriteId and "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/MahjongTilesSimple/Tile Simple Bamboo 5.png" or nil,
+            -- 表中空串表示无图标；转回 nil，保持 View 侧 `if data.iconPath then` 的原有语义
+            iconPath = (def.iconPath ~= nil and def.iconPath ~= "") and def.iconPath or nil,
         }
     end
     return out
@@ -60,10 +60,11 @@ end
 --- 通知成就进度事件；payload 用于 match 事件传 spriteId
 function MahjongAchievements:OnEvent(eventName, payload)
     local changed = false
-    for _, def in ipairs(DEFS) do
+    for _, def in ipairs(Defs()) do
         if def.event == eventName then
             local hit = true
-            if def.spriteId then hit = (payload == def.spriteId) end
+            -- 配表中 sprite_id 为 0 表示不限图案
+            if def.spriteId and def.spriteId > 0 then hit = (payload == def.spriteId) end
             if hit then
                 local cur = self.counts[def.key] or 0
                 if cur < def.target then
@@ -81,7 +82,7 @@ end
 
 --- 领取奖励：需已达成；发放 +1 洗牌 + +1 提示，重置计数并递增阶段
 function MahjongAchievements:ClaimReward(key, game)
-    for _, def in ipairs(DEFS) do
+    for _, def in ipairs(Defs()) do
         if def.key == key then
             local cur = self.counts[key] or 0
             if cur < def.target then return false end

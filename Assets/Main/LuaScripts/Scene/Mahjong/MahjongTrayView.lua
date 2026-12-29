@@ -11,6 +11,8 @@ MahjongTrayView.__index = MahjongTrayView
 local Assets = require "DataCenter.Mahjong.MahjongAssets"
 local Tween = require "Scene.Mahjong.MahjongTween"
 
+local Config = require "DataCenter.Mahjong.MahjongConfig"
+
 local GameObject = CS.UnityEngine.GameObject
 local Object = CS.UnityEngine.Object
 local Vector2 = CS.UnityEngine.Vector2
@@ -18,12 +20,13 @@ local Vector3 = CS.UnityEngine.Vector3
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
 local UnityImage = typeof(CS.UnityEngine.UI.Image)
 
-local SLOT_COUNT = 4
 local SLOT_W, SLOT_H = 140, 174
 local SLOT_GAP = 14
 local PAD = 18
-local PANEL_W = SLOT_COUNT * SLOT_W + (SLOT_COUNT - 1) * SLOT_GAP + PAD * 2
 local PANEL_H = SLOT_H + PAD * 2
+-- 槽位数来自配表 mahjong_config.tray_capacity（缺表 / 缺键回退 4），
+-- 面板宽度按槽位数运行时计算，保证逻辑容量与视觉槽位始终一致
+local function PanelWidth(n) return n * SLOT_W + (n - 1) * SLOT_GAP + PAD * 2 end
 -- 顶部 HeaderGui 下方间距由 MahjongPlayView 按实际 Header 高度动态设置（SetTopOffset）
 local PANEL_Y = -330
 
@@ -62,13 +65,15 @@ function MahjongTrayView.New(root, uiContainer)
     self.uiContainer = uiContainer
     self.slots = {}
     self.scale = 1
+    self.slotCount = Config.GetNumber("tray_capacity", 4)
+    self.panelW = PanelWidth(self.slotCount)
     self.flying = {}       -- [tileId] = 飞行句柄：正在飞入槽的牌，槽内正式牌面先不显示
     self.flyers = {}       -- 飞行中的临时节点，销毁时统一清理
     self.flyCount = 0      -- 正在飞行的牌数：>0 时冻结牌槽显示
     self.pendingTray = nil -- 冻结期间收到的最新牌槽数据
     self.hintIndex = nil   -- 当前高亮的槽位
 
-    local go = NewRect("TrayGui", root, 0.5, 1, 0, PANEL_Y, PANEL_W, PANEL_H)
+    local go = NewRect("TrayGui", root, 0.5, 1, 0, PANEL_Y, self.panelW, PANEL_H)
     local rt = go.transform
     rt.anchorMin = Vector2(0.5, 1)
     rt.anchorMax = Vector2(0.5, 1)
@@ -82,8 +87,8 @@ function MahjongTrayView.New(root, uiContainer)
     self.panel = go
     self.panelRT = rt
 
-    for i = 1, SLOT_COUNT do
-        local x = -PANEL_W / 2 + PAD + SLOT_W / 2 + (i - 1) * (SLOT_W + SLOT_GAP)
+    for i = 1, self.slotCount do
+        local x = -self.panelW / 2 + PAD + SLOT_W / 2 + (i - 1) * (SLOT_W + SLOT_GAP)
         local slotGo = NewRect("Slot_" .. i, rt, 0.5, 0.5, x, 0, SLOT_W, SLOT_H)
         local sRaw = slotGo:AddComponent(UnityImage)
         sRaw.raycastTarget = false
@@ -130,7 +135,7 @@ end
 --- 真正把牌槽数据应用到 4 个槽位
 function MahjongTrayView:ApplyTray(tray)
     tray = tray or {}
-    for i = 1, SLOT_COUNT do
+    for i = 1, self.slotCount do
         local s = self.slots[i]
         local rec = tray[i]
         local hidden = rec ~= nil and self.flying[rec.id] ~= nil
@@ -165,7 +170,7 @@ function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotInd
     end
     local idx = slotIndex or 1
     if idx < 1 then idx = 1 end
-    if idx > SLOT_COUNT then idx = SLOT_COUNT end
+    if idx > self.slotCount then idx = self.slotCount end
     local slot = self.slots[idx]
 
     -- 起点：棋盘牌世界坐标 → 面板本地坐标（面板本地原点 = 面板 pivot）
