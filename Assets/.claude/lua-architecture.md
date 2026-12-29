@@ -1,9 +1,9 @@
 # LuaScripts 整体架构与编写规范
 
-基于 `Assets/Main/LuaScripts/` 全目录分析（9 个顶层目录，约 169 个 lua 文件）总结。
+基于 `Assets/Main/LuaScripts/` 全目录分析（8 个顶层目录）总结。
 这是 Lua 层的**总纲**，各专项规则见文末「配套文档」。
 
-> 本工程为「连连看（LianLian）」项目，从上游 SLG 母工程裁剪而来。母工程的 `Slg/`、`Scene/` 两个顶层目录**在本工程已不存在**，其位置由新业务目录 `Game/` 承接。下表与全文以本工程磁盘现实为准。
+> 本工程为「Demo」演示工程，从上游 SLG 母工程裁剪而来。母工程的 `Slg/`、`Scene/` 两个顶层目录及旧业务目录**在本工程已不存在**。下表与全文以本工程磁盘现实为准。
 
 ---
 
@@ -18,8 +18,7 @@
 | `Util/` | 8 | 游戏业务工具类（全局 require） | 本文 |
 | `DataCenter/` | 3 | 数据管理中枢 + 各业务 Manager | `datacenter-conventions.md` |
 | `Net/` | 6 | 网络协议：消息定义、路由、消息类 | `rules.md`（MsgDefines/MsgMap） |
-| `UI/` | 2 | UI 窗口（MVC：View/Controller/Component），当前仅 Config 路由 | `ui-*.md` |
-| `Game/` | 0 | 连连看业务模块（`Game/LianLian/`，当前为预留脚手架） | 本文「Game 说明」 |
+| `UI/` | 4 | UI 窗口（MVC：View/Controller/Component），当前含 Demo 演示流程 | `ui-*.md` |
 | `Loading/` | 3 | 启动加载流程、热更版本检测 | 本文 |
 
 ---
@@ -220,19 +219,11 @@ return XxxMessage
 
 ---
 
-## 八、Game 说明
+## 八、业务模块说明
 
-`Game/` 是本工程（连连看）的业务代码根目录，承接母工程 `Slg/` 的位置。当前为预留脚手架：
+当前工程为 UI 演示 Demo，无独立业务逻辑模块目录：窗口与交互全部在顶层 `UI/Demo/` 下（`DemoLoading`/`DemoMain`/`DemoQuick`/`DemoSecond`，`UIConfig` 路径前缀 `UI.Demo.`），共用背景图资源在 `Assets/_Art_Demo/UI/bg.png`，通过 `UIAssets.DemoBg` 引用。
 
-```
-Game/
-    LianLian/
-        Manager/    -- 业务管理器待落地（尚无 .lua）
-```
-
-连连看的 UI 窗口仍走顶层 `UI/`（`UIConfig` 路径前缀 `UI.LianLian.`），数据管理器规划落于 `Game/LianLian/`。业务代码填充时，遵循与顶层 UI/DataCenter 一致的 OOP/生命周期/命名规则。
-
-> 母工程曾有 `Scene/`（场景内动态对象管理器：血条、气泡、行军图标）与 `Slg/`（SLG 玩法 UI/DataCenter/Chat/Generated 并行体系）两个顶层目录，本工程已裁剪移除，相关约定不再适用。
+> 母工程曾有 `Scene/`（场景内动态对象管理器）与 `Slg/`（SLG 玩法 UI/DataCenter/Chat/Generated 并行体系）两个顶层目录，本工程已裁剪移除，相关约定不再适用。
 
 ---
 
@@ -274,7 +265,7 @@ Game/
 4. **禁止漏写文件末尾 `return 类变量`**
 5. **禁止 `__init` 字段在 `__delete` 中漏置 nil**（内存泄漏）
 6. **禁止把业务逻辑模块暴露到全局命名空间**（只有工具/单例/常量才进 Global.lua）
-7. **禁止新建顶层目录**（固定 9 个：Common/DataCenter/Framework/Game/Global/Loading/Net/UI/Util）
+7. **禁止新建顶层目录**（固定 8 个：Common/DataCenter/Framework/Global/Loading/Net/UI/Util）
 8. **禁止破坏 Global.lua 的 require 加载顺序**（有依赖关系）
 
 ---

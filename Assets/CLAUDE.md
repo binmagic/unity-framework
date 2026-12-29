@@ -17,10 +17,10 @@ unity-project/
 │   ├── _Art_{命名空间}/         # 美术资源根目录（png/精灵图/图集等，见下方规范）
 │   ├── Main/                   # 游戏核心资源和代码
 │   │   ├── Scripts/            # C# 代码（主仓库直接追踪，非子模块）
-│   │   ├── LuaScripts/         # Lua 热更新脚本（9 个顶层目录，~169 文件）
+│   │   ├── LuaScripts/         # Lua 热更新脚本（8 个顶层目录）
 │   │   ├── DataTable/          # 数据表和本地化
 │   │   ├── LuaTxt/             # Lua 文本资源
-│   │   └── Prefabs/            # 预制体（UI/LianLian 等）
+│   │   └── Prefabs/            # 预制体（UI/Demo 等）
 │   ├── Editor/                 # 编辑器扩展和工具
 │   ├── Plugins/                # 第三方插件（DLL、SDK 等）
 │   ├── Resources/              # Unity Resources 目录
@@ -43,9 +43,9 @@ unity-project/
 
 **所有美术资源一律放在 `Assets/_Art_{命名空间}/...` 下，不限于 UI 目录。**
 
-- **目录格式**：`Assets/_Art_{命名空间}/`，`{命名空间}` 为 PascalCase 的模块/项目标识，如 `_Art_LianLian`、`_Art_Mahjong`、`_Art_LastDay`、`_Art_Barrel`。一个模块一个目录。
+- **目录格式**：`Assets/_Art_{命名空间}/`，`{命名空间}` 为 PascalCase 的模块/项目标识，如 `_Art_Demo`、`_Art_Mahjong`、`_Art_LastDay`、`_Art_Barrel`。一个模块一个目录。
 - **归属资源**：各类 `.png`、精灵图（Sprite）、图集（SpriteAtlas / `.spriteatlasv2`）、`.jpg`/`.psd`/`.tga` 等图片源文件，以及由它们衍生的贴图、材质、美术字体、plist 等美术资产。
-- **内部组织**：按资源用途分子目录（参照 `_Art_LianLian/` 的 `ItemSprites/`、`Direction/`、`Line/`、`Skin/`、`Audio/`），不按 UI/非 UI 划分；目录需带标准 folder `.meta`。
+- **内部组织**：按资源用途分子目录（参照 `_Art_Demo/UI/` 等，按 UI、Audio、Effect 等用途分组），不按 UI/非 UI 划分；目录需带标准 folder `.meta`。
 - **路径引用**：代码中一律用 `Assets/_Art_{命名空间}/...` 完整路径，配合 `LoadSprite`、`UIAssets`、`VFXAssets` 等机制使用。
 - **禁止**：把美术资源散放在 `Assets/Main/Prefabs/`、`Assets/Main/Sprites/`、`Assets/{模块}/Sprites/` 等非 `_Art_` 目录；新建不带 `_Art_` 前缀的美术顶层目录；`{命名空间}` 用小写/下划线/自创缩写。
 - **音效例外**：框架 `SoundAssets` 播放的音效仍按 `SoundAssets` 规则放 `Assets/Main/Sound/`；模块自带音频可随美术包放 `Audio/`。
@@ -108,11 +108,10 @@ GameEntry.BuildAnimatorManager // 建筑动画
 | `Util/` | 游戏业务工具类（全局 require） |
 | `DataCenter/` | 数据管理中枢 + 各业务 Manager |
 | `Net/` | 网络协议：消息定义、路由、消息类 |
-| `UI/` | UI 窗口（MVC），当前仅 Config 路由 |
-| `Game/` | 连连看业务模块（`Game/LianLian/`，当前为预留脚手架） |
+| `UI/` | UI 窗口（MVC），当前含 Demo 演示流程 4 个窗口 |
 | `Loading/` | 启动加载流程、热更版本检测 |
 
-> 本工程为连连看，从上游 SLG 母工程裁剪而来：母工程的 `Slg/`、`Scene/` 顶层目录**已移除**，其位置由 `Game/` 承接。
+> 本工程为 Demo 演示工程，从上游 SLG 母工程裁剪而来：母工程的 `Slg/`、`Scene/` 顶层目录及旧业务目录**已移除**。
 
 **OOP 系统**: 所有类用 `BaseClass(name, super)`；类名=文件名=变量名三者一致；生命周期 `__init`（初始化字段）/ `__delete`（字段置 nil，一一对应）；单例继承 `Singleton` 用 `GetInstance()`；只读常量用 `ConstClass` 包装
 
@@ -130,7 +129,7 @@ GameEntry.BuildAnimatorManager // 建筑动画
 **UI 模块注册规则**:
 - `UIWindowNames.lua`: 窗口名常量表，格式 `Name = "Name",`（4空格缩进，key=value同名）
 - `UIConfig.lua`: 窗口路由表，格式 `[UIWindowNames.XXX] = "UI.路径.Config",`（tab缩进）
-- Config 路径前缀只允许 `UI.`（连连看窗口用 `UI.LianLian.`），禁止自创命名空间
+- Config 路径前缀只允许 `UI.`（Demo 窗口用 `UI.Demo.`），禁止自创命名空间
 - Lua 文件放 `LuaScripts/UI/` 下，不可新建顶层目录
 - 详细规则见 `Assets/.claude/rules.md`
 - 目录结构规范见 `Assets/.claude/ui-directory-structure.md`
@@ -289,7 +288,7 @@ ai, androidjni, animation, assetbundle, audio, cloth, director, imageconversion,
 
 本地化资源位于 `Assets/Main/DataTable/Localization/`，当前工程仅内置 `English`。
 
-> 母工程支持 16 种语言（含阿拉伯语 RTL），本连连看工程已裁剪至 English。C# 侧的 RTL 适配代码 `Assets/Main/Scripts/UI/Arabic/` 仍保留，接入多语言时可复用。
+> 母工程支持 16 种语言（含阿拉伯语 RTL），本工程已裁剪至 English。C# 侧的 RTL 适配代码 `Assets/Main/Scripts/UI/Arabic/` 仍保留，接入多语言时可复用。
 
 ---
 
@@ -304,7 +303,7 @@ ai, androidjni, animation, assetbundle, audio, cloth, director, imageconversion,
 
 Scripts、DataTable 均由**本仓库直接追踪**（工程根 `.gitmodules` 不存在，无 Git 子模块）。
 
-> 母工程曾将 `Assets/Main/Scripts`（barrelscript.git）与 `Assets/Main/DataTable`（barreldata.git）作为独立 Git 子模块。本连连看工程已并入主仓库统一追踪——修改 C# 或数据表直接提交到本仓库即可。
+> 母工程曾将 `Assets/Main/Scripts`（barrelscript.git）与 `Assets/Main/DataTable`（barreldata.git）作为独立 Git 子模块。本工程已并入主仓库统一追踪——修改 C# 或数据表直接提交到本仓库即可。
 
 ---
 

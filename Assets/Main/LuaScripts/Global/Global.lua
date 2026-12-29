@@ -68,7 +68,7 @@ LocalController = require "Common.LocalController"
 CommonUtil = require "Util.CommonUtil"
 UIStrCache = require "Util.UIStrCache"
 UIUtil = require "Util.UIUtil"
----@type SUSoundUtil
+---@type SoundUtil
 SoundUtil = require "Util.SoundUtil"
 
 -- ui base

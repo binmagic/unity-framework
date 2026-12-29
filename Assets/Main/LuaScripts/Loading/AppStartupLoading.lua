@@ -1,7 +1,7 @@
 --[[
--- [INPUT]: 依赖 Framework 的 BaseClass/Singleton、EventManager/UIManager/UpdateManager 单例，依赖 App/Logger、Loading.MockServer、Game.LianLian.Manager.LianLianManager
+-- [INPUT]: 依赖 Framework 的 BaseClass/Singleton、EventManager/UIManager/UpdateManager 单例，依赖 App/Logger、Loading.MockServer
 -- [OUTPUT]: 对外提供 AppStartupLoading 单例，暴露 Startup/TransitionState/OnLogin/OnPushInitOk/Shutdown 等流程控制接口
--- [POS]: Loading 模块的启动加载状态机，串起权限→资源版本→下载→数据表→连服→登录→PushInit→场景→进游的十个状态；连连看简化版多数状态直连下一步，末态拉起 LianLianManager 并打开主界面
+-- [POS]: Loading 模块的启动加载状态机，串起权限→资源版本→下载→数据表→连服→登录→PushInit→场景→进游的十个状态；Demo 简化版多数状态直连下一步，末态打开 DemoLoading 进入演示流程
 -- [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
 --]]
 
@@ -436,24 +436,13 @@ end
 -----------------------------------------------------------
 EnterGameState = BaseClass("EnterGameState", BaseState)
 
--- 阶段5入口开关：true=麻将样板验证入口，false=恢复原连连看入口
--- 验证完成后改回 false 即可恢复原流程，无需改动其他代码
-local MAHJONG_ENTRY_ENABLED = true
-
+-- 启动入口：麻将玩法（MahjongMain 主界面，点击 Start 进入 MahjongPlay）
+-- 如需切到 Demo 演示流程，把下面替换为 UIManager:GetInstance():OpenWindow(UIWindowNames.DemoLoading)
 function EnterGameState:OnEnter(args)
     Logger.Log("[Loading] EnterGameState:OnEnter")
 
-    if MAHJONG_ENTRY_ENABLED then
-        -- 麻将入口：打开 MahjongMain 主界面（原 1_Map_Simple），点击 Start 进入 MahjongPlay
-        local MahjongSceneLoader = require "Loading.Mahjong.MahjongSceneLoader"
-        MahjongSceneLoader.Load()
-    else
-        -- 原连连看入口
-        local LianLianManager = require "Game.LianLian.DataCenter.LianLianManager"
-        LianLianManager:GetInstance()
-        UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianMain)
-        UIManager:GetInstance():OpenWindow(UIWindowNames.LianLianDebug)
-    end
+    local MahjongSceneLoader = require "Loading.Mahjong.MahjongSceneLoader"
+    MahjongSceneLoader.Load()
 
     -- 关闭加载流程
     self._loading:Shutdown()

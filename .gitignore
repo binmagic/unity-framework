@@ -130,3 +130,23 @@ Assets/Editor/VEngine/Data/Groups/GameRes/_Art_LianLian.asset.meta
 # --- vibe coding ---
 .workbuddy
 .workbuddy/*
+
+# --- game-mcp 网关 ---
+Tools/game-mcp/node_modules
+Tools/game-mcp/dist
+
+# --- game-mcp 验收录制的回放脚本（每次验收重录，内容随界面变化）---
+Tools/game-mcp/replays/
+
+# =============== #
+#    xlsx2json    #
+# =============== #
+
+# --- 从 Tools/xlsx2json/.gitignore 同步（限定到工具目录）---
+/Tools/xlsx2json/package-lock.json
+/Tools/xlsx2json/json/
+/Tools/xlsx2json/node_modules/
+/Tools/xlsx2json/lua/
+/Tools/xlsx2json/configs/
+/Tools/xlsx2json/.claude/
+/Tools/xlsx2json/restore/

@@ -559,6 +559,9 @@ UIAssets =
     MahjongScoreFlyer = "Assets/_Art_Mahjong/Prefabs/MatchScoreFlyer.prefab",    -- 得分飘字
     MahjongHintTile = "Assets/_Art_Mahjong/Prefabs/Animations/HintTile/HintTile.prefab",       -- 提示高亮牌
     MahjongSelectedTile = "Assets/_Art_Mahjong/Prefabs/Animations/SelectedTile/SelectedTile.prefab", -- 选中牌
+
+    -- Demo 演示流程共用背景图
+    DemoBg = "Assets/_Art_Demo/UI/bg.png",
 }
 
 VFXAssets =
@@ -1239,8 +1242,6 @@ UICameraOffsetZ = -10
 -- datatable 表名
 TableName =
 {
-    -- 连连看
-    Theme = "Theme_Config",     -- 主题/元素配置
     AllianceResBuild = "alliance_res_build",
 	VisitorWelcome = "lw_base_visitor_welcome",
     HeroBattle_Skill = "herobattle_skill",
