@@ -4,6 +4,7 @@
  * [OUTPUT]: 对外提供 BuildTargetKey / RuntimeKind / ClientForm / DistributionChannel 枚举与 BuildTargetConfig（单档位配置条目）
  *          + ToTapTapBuildInfo() / ToMiniGame4399BuildInfo()
  * [POS]: 配置驱动打包的单一档位数据模型，由 BuildTargetCatalog 持有，供 PlatformBuildRunner 与各 IBuildStep 读取；不含任何密钥
+ *        档位数不写死：新增档位只追加枚举值 + 配置条目，禁止改动已有枚举数值（资产按数值序列化）
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -23,6 +24,9 @@ public enum BuildTargetKey
     DouyinMiniGame = 5,
     TapTapMiniGame = 6,
     MiniGame4399 = 7,
+    // 第 8 档：无第三方平台 SDK 的 Windows 原生独立客户端（.exe + *_Data）。
+    // 只允许追加新值：BuildTargets.asset 按数值序列化，改已有值会让配置资产错位。
+    WindowsOfficial = 8,
 }
 
 public enum RuntimeKind
@@ -34,6 +38,7 @@ public enum RuntimeKind
     DouyinMiniGame = 11,
     TapTapMiniGame = 12,
     MiniGame4399 = 13,
+    StandaloneWindows = 20,
 }
 
 public enum ClientForm
@@ -41,6 +46,8 @@ public enum ClientForm
     MiniGame = 0,
     APK = 1,
     IPA = 2,
+    /// <summary>桌面可执行文件（Windows .exe + *_Data 目录）</summary>
+    Executable = 3,
 }
 
 public enum DistributionChannel
@@ -52,7 +59,7 @@ public enum DistributionChannel
     MiniGame4399 = 4,
 }
 
-/// <summary>单个构建档位配置（7 档位之一）；字段定义见 Docs/platform_build_config_design.md §3.2</summary>
+/// <summary>单个构建档位配置；字段定义见 Docs/platform_build_config_design.md §3.2</summary>
 [Serializable]
 public sealed class BuildTargetConfig
 {
@@ -69,9 +76,9 @@ public sealed class BuildTargetConfig
     public string blockers = "";
 
     [Header("构建")]
-    [Tooltip("WebGL / Android / iOS / Android+iOS（后者表示双端渠道档位）")]
+    [Tooltip("WebGL / Android / iOS / Android+iOS（后者表示双端渠道档位）/ StandaloneWindows64 / StandaloneWindows")]
     public string buildTargetName = "WebGL";
-    [Tooltip("base / wechat / douyin / taptap / 4399 / taptap_app")]
+    [Tooltip("base / wechat / douyin / taptap / 4399 / taptap_app（Windows 官方独立客户端用 base）")]
     public string packageSet = "base";
     [Tooltip("分号分隔，追加到目标 BuildTargetGroup 现有宏（幂等）")]
     public string defineSymbols = "";
@@ -87,6 +94,9 @@ public sealed class BuildTargetConfig
     public string outputDir = "";
     [Tooltip("上传脚本路径（Runner 只记录，不自动执行真实上传）")]
     public string uploadScript = "";
+    [Tooltip("切到本档位后自动执行的平台钩子脚本（相对工程根）。留空则按约定找 Tools/platform_hooks/<TargetKey>.py；" +
+             "钩子只做该平台特有的收尾，失败只告警不回滚切换")]
+    public string postSwitchScript = "";
 
     [Header("TapTap 小游戏专属（映射到 TapTapBuildInfo / MiniGameConfig.asset）")]
     [Tooltip("0 = CDN / 1 = 小游戏包内")]
@@ -177,6 +187,25 @@ public sealed class BuildTargetConfig
             // 4399 档位不得沿用 TapTap 小游戏 AppID（同理，属不同商店实体）
             if (!string.IsNullOrEmpty(m4399AppId) && m4399AppId == appId)
                 errors.Add("m4399AppId 与档位通用 appId 相同（" + m4399AppId + "）；4399 与 TapTap 是不同商店实体，请分别填写");
+        }
+
+        if (targetKey == BuildTargetKey.WindowsOfficial)
+        {
+            // 首期口径：无第三方平台 SDK 的 Windows 原生独立客户端。
+            // 与「TapTap PC 渠道版」「TapTap 小游戏跑在 PC 浏览器」是三种不同目标，不能混用本档位。
+            if (buildTargetName != "StandaloneWindows64" && buildTargetName != "StandaloneWindows")
+                errors.Add("windows_official.buildTargetName 必须是 StandaloneWindows64 或 StandaloneWindows（当前 " + buildTargetName + "）");
+            if (runtimeKind != RuntimeKind.StandaloneWindows)
+                errors.Add("windows_official.runtimeKind 必须是 StandaloneWindows");
+            if (clientForm != ClientForm.Executable)
+                errors.Add("windows_official.clientForm 必须是 Executable");
+            if (distributionChannel != DistributionChannel.Official)
+                errors.Add("windows_official.distributionChannel 必须是 Official（渠道版请另建档位，不要伪装成官方客户端）");
+            // base 集合不含微信/抖音/TapTap 小游戏 SDK；带平台 SDK 的 PC 渠道版需要独立 packageSet
+            if (packageSet != "base")
+                errors.Add("windows_official.packageSet 必须是 base（当前 " + packageSet + "；带平台 SDK 的 PC 渠道版请另建档位与集合）");
+            // outputDir 为空会让归档守卫拒绝、相对路径回落工程根，必须显式配置
+            if (string.IsNullOrEmpty(outputDir)) errors.Add("windows_official.outputDir 为空（产物目录必须显式配置）");
         }
         return errors;
     }

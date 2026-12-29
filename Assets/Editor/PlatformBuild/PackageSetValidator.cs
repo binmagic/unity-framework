@@ -1,7 +1,10 @@
 /**
- * [INPUT]: 读取 Packages/minigame/manifest.*.json 与当前 Packages/manifest.json，依赖 UnityEditor 菜单
+ * [INPUT]: 读取 Packages/minigame/manifest.*.json 与当前 Packages/manifest.json，依赖 UnityEditor 菜单；
+ *          平台包隔离状态读 Assets/Editor/PlatformBuild/PlatformPackages.json（PlatformPackageIsolation）
  * [OUTPUT]: 对外提供 PackageSetValidator：ValidateFor(target) / DetectCurrent() / SwitchTo(set)，菜单 Build/Package Set/*
  * [POS]: 小游戏四平台构建隔离的入口守卫：校验当前 Package 集合与目标平台匹配，并提供编辑器内切换（切换后需重启 Unity）
+ *        已按宏隔离的平台包（embedded + defineConstraints）常驻工程但只在符号满足时编译，
+ *        「manifest 里有没有它」不再决定会不会被编译，因此不参与集合互斥校验——由 PlatformPackageIsolation.Verify 把关。
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -66,20 +69,32 @@ public static class PackageSetValidator
         bool hasTap = HasPackage(manifest, TapTapPackage);
         bool hasMinihost = HasMinihost(manifest);
 
-        // 任何平台都不允许 wx 与 taptap 共存
+        // 已按宏隔离的平台包（embedded + defineConstraints）：常驻工程，只在符号满足时编译。
+        // manifest 里有没有它不再决定会不会被编译，所以：
+        //   - 互斥判定要忽略它（否则「常驻」会被误判成冲突）
+        //   - 「目标需要该包」要认它（否则切到 base 集合后反而报缺包）
+        // 真正的门禁在 PlatformPackageIsolation.Verify（构建前硬校验）。
+        bool wxIsolated = IsIsolated(WeChatPackage);
+        bool tapIsolated = IsIsolated(TapTapPackage);
+        bool wxAvailable = hasWx || wxIsolated;
+        bool tapAvailable = hasTap || tapIsolated;
+        if (wxIsolated) hasWx = false;
+        if (tapIsolated) hasTap = false;
+
+        // 任何平台都不允许 wx 与 taptap 共存（仅对未隔离的包生效）
         if (hasWx && hasTap)
             problems.Add("manifest.json 同时包含 " + WeChatPackage + " 与 " + TapTapPackage + "（官方明确不兼容）");
 
         switch ((target ?? "").ToLowerInvariant())
         {
             case "wechat":
-                if (!hasWx) problems.Add("目标 wechat 需要 " + WeChatPackage + "，当前 manifest.json 中没有（请切到 manifest.wechat.json）");
+                if (!wxAvailable) problems.Add("目标 wechat 需要 " + WeChatPackage + "，当前 manifest.json 中没有（请切到 manifest.wechat.json）");
                 if (hasTap) problems.Add("目标 wechat 不允许存在 " + TapTapPackage);
                 if (hasMinihost) problems.Add("目标 wechat 不允许存在 minihost SDK");
                 break;
 
             case "taptap":
-                if (!hasTap) problems.Add("目标 taptap 需要 " + TapTapPackage + "，当前 manifest.json 中没有（请切到 manifest.taptap.json）");
+                if (!tapAvailable) problems.Add("目标 taptap 需要 " + TapTapPackage + "，当前 manifest.json 中没有（请切到 manifest.taptap.json）");
                 if (hasWx) problems.Add("目标 taptap 不允许存在 " + WeChatPackage + "（需先卸载 wx SDK）");
                 if (hasMinihost) problems.Add("目标 taptap 不允许存在 minihost SDK");
                 break;
@@ -216,6 +231,34 @@ public static class PackageSetValidator
     {
         return manifest.IndexOf("\"" + MinihostFragment, StringComparison.OrdinalIgnoreCase) >= 0
             || manifest.IndexOf("." + MinihostFragment + "\"", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>
+    /// 该包是否已按宏隔离（注册表里有它，且已以 embedded 形式落地）。
+    /// 已隔离的包常驻工程但只在符号满足时编译，不再参与集合互斥判定。
+    /// </summary>
+    public static bool IsIsolated(string packageName)
+    {
+        foreach (PlatformPackageIsolation.PackageEntry e in PlatformPackageIsolation.LoadRegistry())
+        {
+            if (!string.Equals(e.upmName, packageName, StringComparison.OrdinalIgnoreCase)) continue;
+            return PlatformPackageIsolation.IsEmbedded(e);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 当前 manifest 里是否存在「未按宏隔离」的平台 SDK 包。
+    /// 只有这类包才会因活动构建目标离开 WebGL 而编译失败；已隔离的包常驻但按符号开关，不受活动目标影响。
+    /// </summary>
+    public static bool HasUnisolatedPlatformSdk()
+    {
+        string manifest;
+        if (!TryRead(CurrentManifestPath, out manifest)) return false;
+        if (HasMinihost(manifest)) return true;
+        if (HasPackage(manifest, WeChatPackage) && !IsIsolated(WeChatPackage)) return true;
+        if (HasPackage(manifest, TapTapPackage) && !IsIsolated(TapTapPackage)) return true;
+        return false;
     }
 
     private static bool SameFileContent(string a, string b)

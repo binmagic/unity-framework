@@ -1,7 +1,8 @@
 # 多平台小游戏进度台账
 
 > 对应计划：[minigame_plan.md](./minigame_plan.md) · [minigame_technical_design.md](./minigame_technical_design.md)
-> 分支：`feature/minigame-step0` · 更新：2026-12-28（配置驱动打包 7 档位 + TapTap 小游戏正式 AppID 1224861 出包）
+> 分支：`feature/minigame-step0` · 更新：2026-12-29（新增第 8 档 `windows_official` 构建链路，详见 §1.12；未在 Windows 构建机实跑）
+> **集合 × 活动目标配对（2026-12-29 新增硬规则）**：装了 `com.taptap.minigame` / `com.qq.weixin.minigame` 时活动构建目标只能是 WebGL，否则编辑器报 `TapTouchInputOverride.cs CS0103: 'Tap' does not exist`（包内两个文件守卫不一致，见 [platform_build_config_design.md](./platform_build_config_design.md) §9.5）。一键配对切换：`Tools/switch_platform.sh <targetKey> --open`。
 > **当前口径：只做架构，不做 4399 实际对接。** 4399 只落「平台接口 + JS 桥接 + 构建/注入/校验流程」，不联调真实登录、不接上报调用点、不接支付/广告/分享真机。
 > 标记：✅ 完成 · 🟡 骨架/部分 · ⛔ 阻塞 · ❌ 未开始
 
@@ -178,6 +179,22 @@
 
 **未落地**：P2 其余 WebGL 三档（等 P0/SDK）；P3 原生三档（Android/iOS 签名与 TapSDK 插件）；正式包上传与自测码（CLI 已登录，未执行真实上传）。
 
+### 1.12 Windows 官方独立客户端接入（🟢 链路已落，2026-12-29，未实跑）
+
+> 设计：[platform_build_config_design.md](./platform_build_config_design.md) §9 · 流程：[BuildPakcage.md](../BuildPakcage.md) §2
+
+| 项 | 落点 | 说明 |
+|---|---|---|
+| 配置模型 | `BuildTargetConfig.cs` | 追加 `BuildTargetKey.WindowsOfficial = 8` / `RuntimeKind.StandaloneWindows = 20` / `ClientForm.Executable = 3`（只追加不改值）+ Windows 段 `Validate()`（目标名 / runtimeKind / clientForm / 渠道 / packageSet=base / outputDir 非空） |
+| 配置资产 | `BuildTargetCatalog.cs` / `BuildTargets.asset` | 第 8 档：`StandaloneWindows64` / `base` / 无专属宏 / `../WindowsBuild` / `ready=true` |
+| Runner | `PlatformBuildRunner.cs` | `GetBuildTargetGroup` → `TryGetBuildTargetGroup`（Standalone 显式映射，**未知目标报错不再回落 WebGL**）；`SettingsSnapshot` 增 Standalone 宏与 identifier；`ResolveStep` 注册 `WindowsBuildStep`；manifest 按 `clientForm` 扫描产物并新增 `buildTargetName`/`clientForm`；菜单文案动态化 + 新增 `Build/Platform/5`；`ParseKey` 增 `windows/win/win64/pc` |
+| 构建步骤 | `WindowsBuildStep.cs`（新增） | 前置校验（构建支持 / 对应架构 `xlua.dll` / 启用场景）→ 切活动目标 → `BuildPipeline.BuildPlayer` → 非 `Succeeded` 即失败并附错误摘要 → 产物校验（exe 非空 / `UnityPlayer.dll` / `*_Data` 非空） |
+| 外部编排 | `Tools/build_targets_query.py` / `Tools/build_platform.sh` | 新增 `build-target <key>`；R1 wasm 符号体检**仅对 WebGL 目标执行**；`find_unity` 增 Windows Hub 路径 |
+| 运行时 | `PlatformStandalone.cs` / `SDKManager.cs` | 占位实现 → **受控降级**：`Pay`/`SignOut` 不再抛 `NotImplementedException`（改回失败回调），`SignIn` 回 `errorNo`，`SendDataToNative` 按命令名只告警一次，`GetDataFromNative` 提供 `PAY_CheckPayEnv`/`PM_getVersionCode`/`STANDALONE_CAPS`；`SDKManager` 补 `UNITY_STANDALONE` 非 Editor 的 `VersionCode` 分支 |
+
+**未验证 / 待办**：Windows 构建机实跑（`-validateOnly` → 出包 → 核对 exe/`*_Data`/manifest）；按 Standalone 目标重生成 XLuaGen；桌面 PlayerSettings 如需按档位覆盖要同步扩快照；渠道版（TapTap PC / Steam）需另建档位 + 独立集合 + 桌面平台适配器。
+**口径**：Windows 官方独立客户端**不含第三方平台 SDK**，登录/支付/账号/广告一律显式不支持——能出 EXE ≠ 平台功能完整。
+
 ---
 
 ## 2. 未完成
@@ -243,6 +260,8 @@
 | 2026-12-25 | **构建后必须还原插件副作用**：`ProjectSettings.asset`（`webGL*` + 宏 `MOREMOUNTAINS_NICEVIBRATIONS`）、TMP 字体、Sirenix meta、`XLuaGen/link.xml`、`UnityConnectSettings.asset` 一律 `git checkout`；`Assets/TJ-WASM-SDK-V2/` 进 `.gitignore` | 只提交 `TapTapBuild*.cs`、`TapTapArtifactValidator.cs`、`Assets/TapTapMiniGame/Editor/MiniGameConfig.asset`（Appid 清空）、`.gitignore`、Docs |
 | 2026-12-25 | **导出用占位 AppID `taptap_minigame_test` 只在内存覆盖**（`-tapTapAppId`），不写进 `MiniGameConfig.asset` | 避免把假 AppID 提交/误发；正式 AppID 到了填资产或传参即可 |
 | 2026-12-28 | **D-A1~D-A4：无自研后端也要账号登录 → 方案 A（云函数 + BaaS），统一选腾讯云开发 CloudBase HTTP 云函数**（[minigame_cloud_auth_design.md](./minigame_cloud_auth_design.md)） | 四端 code 换 openid 需 AppSecret，不可放客户端；各家平台云能力不通用（抖音云函数白名单、TapTap 需 TDS 工单、4399 无），故统一 HTTP 云函数入口；客户端唯一替换点 `IAuthBackend`→`CloudAuthBackend`，UI/状态机/Provider 零改动；云存档一期走 CloudBase `server` Provider，TapTap 原生 `TapCloudSave` 后置；C1–C3 约 2~2.5 人日，排在 T5 |
+| 2026-12-29 | **Windows 首期只做「无第三方平台 SDK 的官方独立客户端」**（`windows_official`）；TapTap PC / Steam 等渠道版另建档位 + 独立集合 + 桌面平台适配器，不复用 `base`、不伪装 `Official` | 配置校验强制 `packageSet=base` / `distributionChannel=Official` / `clientForm=Executable`；`PlatformStandalone` 由占位实现改为受控降级（去掉裸 `NotImplementedException`，不支持能力显式回失败回调）；`buildTargetName` 未知值不再静默回落 WebGL；R1 符号体检只对 WebGL 目标执行 |
+| 2026-12-29 | **平台包按宏隔离（方案 A）：根治 `TapTouchInputOverride.cs(83,9) CS0103: The name 'Tap' does not exist`** —— 用户拍板选方案 A | 平台包以 embedded 形式落 `Packages/<upmName>`（优先于 manifest 同名依赖），包内全部 asmdef + 托管 dll 加 `defineConstraints=<symbol>`，符号只写进对应 `BuildTargetGroup`；符号不满足 ⇒ 整包既不编译也不被引用，编辑器停在任意活动目标都不报错。注册表 `PlatformPackages.json` 是唯一事实源（新增平台包只加一条，代码侧不加守卫）；`PlatformPackageIsolation`（Apply/Verify）+ `Tools/vendor_platform_package.sh`（落地+打补丁+校验）+ `Tools/platform_packages_query.py`（shell 侧查询器）。`build_platform.sh` / `switch_platform.sh` 默认**能不切集合就不切**，未隔离时自动退回老的「集合↔目标配对」兜底；`ValidateConfig` 加隔离硬门禁。**已实跑验证**：关闭 Unity 后 `bash Tools/vendor_platform_package.sh taptap --from-cache` exit=0，三次批处理日志 `error CS` 均为 0，`Assembly-CSharp-Editor.dll` 产出、`taptap.runtime.rsp` 消失 → CS0103 根治。动态菜单反射签名实测为 6 参重载，已按参数类型通用绑定，注册成功 16 项 |
 
 ---
 
@@ -255,3 +274,4 @@
 5. **统一服务层 S3 微信广告适配器（S1+S2 已落，见 §1.8/§1.9；12-28 合并 master 后广告入口在 DemoMain，见 §1.10）**：S2 已打通 Mock 下广告 UI 全流程（配置表/发奖/降级/caps 显隐，Demo 迁移后 playmode 9/9）；下一步按 [minigame_services_design.md](./minigame_services_design.md) §8 SOP 接 S3 微信（切 wechat 集合 + P0 解 + `WX.*Ad`，UV 门槛 caps 处理）/ S4 抖音（TTSDK 装包核实）/ S5 4399（只架构+mock）；真实广告位验证等 AppID + R1；云存档/排行榜/成就暂不接（预留设计 §10，口径解除后按 §8 SOP 接入）；身份层 `PlatformServices/AuthService` 仍随 T5 四端一起做，把 4399 的 `PlatformMiniGame4399` 收编为 `MiniGame4399Runtime`（现落点保留即可）；TapTap 登录按 D4-a/D5 维持直接实现（D2-b 命令串已落，见计划 §2.1）。
 6. 微信纵切（纵切通了，4399 的登录/上报调用点照同一套接上）。
 7. 等 4399 侧给 SDK 文件与转换工具/包体规则，再启动 Phase 4b 真机联调。
+| 2026-12-29 | **平台包不入库（本地 vendor + CI 加一步）、默认档位改 Windows、菜单切换后自动跑平台脚本、脚本跨平台** —— 用户要求 | `.gitignore` 忽略整个 `/Packages/com.taptap.minigame/`；`packages-lock.json` 保持 git 源（不提交 embedded 记录）；新增 `Tools/ci_bootstrap.sh`（幂等，一次落地注册表全部平台包；`--check-only` 可当 CI 门禁）。`BuildTargetCatalog.DefaultKey` 改为 `WindowsOfficial`，新增菜单 `Build/Platform/0. 切回默认档位（Windows）`；`switch_platform.sh` 无参数走默认档位（档位名由查询器新命令 `default-key` 从 C# 读，脚本不硬编码）。新增 `PlatformHookRunner`：切完平台自动执行 `Tools/platform_hooks/<TargetKey>.py`（或档位 `postSwitchScript`），挂载在 `SwitchTo` 末尾，菜单/面板/脚本效果一致；钩子只告警不回滚。示例 `WindowsOfficial.py` 复核 Standalone 目标与宏泄漏。新增 `Tools/_common.sh` 统一宿主差异（python3/python/py -3 验版本、找 Unity、判断 Unity 是否在跑），三脚本共用；查询器统一 LF 输出根治 Windows CRLF（原先 shell 侧靠 `strip_cr` 管道，会吞退出码）。`vendor_platform_package.sh` 修 `git clone` 的 URL 片段（改用 `--branch`）并删落地包的 `.git`。**未在 Unity 中编译**（工程规则）；C# 只做括号配平 / 符号引用核对 / 未使用参数清理 |

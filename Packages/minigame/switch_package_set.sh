@@ -8,6 +8,16 @@
 #
 # 作用: 把 Packages/minigame/manifest.<set>.json 复制为 Packages/manifest.json，
 #       删除 Packages/packages-lock.json；校验目标集合不含冲突插件。
+#
+# 配对规则: 含小游戏平台 SDK 的集合（wechat / taptap）只能配 WebGL 活动构建目标；
+#           Windows / Android / iOS 等原生日标必须用 base 集合。
+#           原因：com.taptap.minigame 的 TapTouchInputOverride.cs 在 UNITY_EDITOR 下无条件编译，
+#           而定义 Tap 的 Tap.cs 只在 UNITY_WEBGL 等宏下存在，活动目标离开 WebGL 就报
+#           CS0103: The name 'Tap' does not exist in the current context。
+#           根治方式（方案 A）：bash Tools/vendor_platform_package.sh taptap
+#           把平台包以 embedded 形式落到 Packages/ 并加 defineConstraints=TAPTAP_MINIGAME，
+#           之后包常驻工程、由符号开关，本脚本不再是出包前的必经步骤。
+# 一键切换（集合 + 活动目标）请用 Tools/switch_platform.sh <targetKey>。
 
 set -euo pipefail
 
@@ -61,8 +71,20 @@ if [ ! -f "$SRC" ]; then
     exit 1
 fi
 
+# Unity 是否在运行（Windows 用 tasklist，macOS/Linux 用 pgrep）
+# 注意：Git Bash 下 pgrep 看不到 Windows 进程名 Unity.exe，只靠 pgrep 会在 Windows 上漏检，
+#       导致 Unity 开着就改 manifest.json（被写回 / Library 被锁）。
+unity_running() {
+    if command -v tasklist >/dev/null 2>&1; then
+        if tasklist 2>/dev/null | grep -q "Unity\.exe"; then return 0; fi
+    fi
+    if pgrep -f "Unity.app/Contents/MacOS/Unity" >/dev/null 2>&1; then return 0; fi
+    if pgrep -x Unity >/dev/null 2>&1; then return 0; fi
+    return 1
+}
+
 # 必须关闭 Unity（有 Unity 进程时改 manifest 会被写回 / 锁住 Library）
-if pgrep -f "Unity.app/Contents/MacOS/Unity" >/dev/null 2>&1 || pgrep -x Unity >/dev/null 2>&1; then
+if unity_running; then
     echo "[switch] 检测到 Unity 正在运行，请先关闭 Unity 再切换 Package 集合。"
     exit 1
 fi

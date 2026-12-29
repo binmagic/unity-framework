@@ -1,0 +1,15 @@
+{
+  "packages": [
+    {
+      "key": "taptap",
+      "upmName": "com.taptap.minigame",
+      "source": "https://github.com/taptap/minigame-sdk-unity.git#2.0.22",
+      "version": "2.0.22",
+      "symbol": "TAPTAP_MINIGAME",
+      "buildTargetName": "WebGL",
+      "packageSets": ["taptap"],
+      "embeddedPath": "Packages/com.taptap.minigame",
+      "notes": "TapTap 小游戏 SDK。包内全部 asmdef 与托管 dll 加 defineConstraints=TAPTAP_MINIGAME：符号不满足时整包不编译也不被引用，编辑器停在任意目标都不会报 CS0103。原生插件（Editor/Brotli）不支持 defineConstraints，但已限定 Editor 平台，不进玩家包。"
+    }
+  ]
+}

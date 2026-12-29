@@ -394,3 +394,44 @@ MonoBehaviour:
     m4399ReqPay: 
     m4399ReqLog: 
     m4399ReqErrorLog: 
+  - targetKey: 8
+    runtimeKind: 20
+    clientForm: 3
+    distributionChannel: 0
+    displayName: "Windows \u5B98\u65B9\u72EC\u7ACB\u5BA2\u6237\u7AEF"
+    ready: 1
+    blockers:
+    buildTargetName: StandaloneWindows64
+    packageSet: base
+    defineSymbols:
+    appId:
+    developerId:
+    appVersion: 0.1.0
+    bundleId:
+    productName:
+    orientation: 0
+    outputDir: ../WindowsBuild
+    uploadScript:
+    taptapAssetLoadType: 1
+    taptapCdn:
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription:
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName:
+    androidKeyaliasName:
+    iosTeamId:
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId:
+    m4399AppId:
+    m4399PackageName:
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin:
+    m4399ReqPay:
+    m4399ReqLog:
+    m4399ReqErrorLog:

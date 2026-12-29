@@ -63,6 +63,10 @@ public class SDKManager : IGameController
        VersionCode = Platform.GetDataFromNative("PM_getVersionCode", "");
 #elif UNITY_WEBGL
        VersionCode = "1";
+#elif UNITY_STANDALONE
+       // Windows 独立客户端没有原生版本号通道；PlatformStandalone 用 Application.version 兜底。
+       // 缺这一分支时 VersionCode 保持 null，PushNoticeManager 等把它塞进 JSON 会出问题。
+       VersionCode = Platform.GetDataFromNative("PM_getVersionCode", "");
 #endif
 
 #if UNITY_ANDROID && !UNITY_WEBGL

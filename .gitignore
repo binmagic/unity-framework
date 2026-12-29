@@ -139,3 +139,12 @@ Assets/TJ-WASM-SDK-V2.meta
 /Tools/xlsx2json/configs/
 /Tools/xlsx2json/.claude/
 /Tools/xlsx2json/restore/
+
+# --- 平台包按宏隔离（方案 A）：embedded 平台包整体不入库 ---
+# 平台包以 embedded 形式落地到 Packages/<upmName> 才能打 defineConstraints 补丁（PackageCache 不可变）。
+# 但包体量大（taptap 39MB + Editor/.Babel/node_modules 25MB）且含第三方二进制，入库会污染仓库历史，
+# 所以改为「每人本地跑一次、CI 构建前加一步」：
+#   本地：bash Tools/vendor_platform_package.sh <key>
+#   CI  ：bash Tools/ci_bootstrap.sh
+# 包内 node_modules 由 vendor 脚本用 npm ci 恢复；Unity 本来也不导入隐藏目录。
+/Packages/com.taptap.minigame/

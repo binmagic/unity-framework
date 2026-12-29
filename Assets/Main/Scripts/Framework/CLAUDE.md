@@ -24,7 +24,7 @@ C# 框架核心层。承载游戏运行所需的全部底层子系统，业务(C
 按编译宏择一注入具体平台实现，屏蔽登录/支付/打点/推送等原生能力的平台差异，由 `GameEntry.Sdk` 持有。
 - **SDKManager.cs**: 子系统门面(实现 IGameController)，统一原生能力入口并分发原生回调事件。
 - **IPlatformNative.cs**: 平台抽象契约及 GamePlatform/LoginPlatform/PaymentChannel 枚举，各平台实现据此适配。
-- **PlatformAndroid.cs / PlatformIOS.cs / PlatformWebGL.cs / PlatformEditor.cs / PlatformStandalone.cs**: Android/iOS/微信小游戏/编辑器/PC 五套平台实现(编辑器与 PC 多为空实现桩)。
+- **PlatformAndroid.cs / PlatformIOS.cs / PlatformWebGL.cs / PlatformEditor.cs / PlatformStandalone.cs**: Android/iOS/微信小游戏/编辑器/PC 五套平台实现(编辑器多为空实现桩；PC 为受控降级实现——无第三方平台 SDK，登录/支付/账号/原生数据通道一律显式回失败回调而非抛异常或静默成功，能力矩阵可经 `GetDataFromNative("STANDALONE_CAPS")` 读取)。
 - **AnalyticsEvent.cs**: 数据打点语义层，集中定义事件名常量并封装业务打点触发方法(Firebase/AppsFlyer/FB)。
 - **HelpManager.cs**: 客服帮助模块(单例)，封装 AIHelp 相关展示入口(本工程裁剪后逻辑基本停用)。
 

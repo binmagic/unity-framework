@@ -9,10 +9,12 @@
 #
 # 用法：
 #   python3 Tools/build_targets_query.py keys                      # 全部档位（枚举名，每行一个）
+#   python3 Tools/build_targets_query.py default-key               # 默认档位（读 BuildTargetCatalog.DefaultKey）
 #   python3 Tools/build_targets_query.py ready-keys               # ready=true 的档位
 #   python3 Tools/build_targets_query.py package-set <key>        # 该档位配置里的 packageSet（原值）
 #   python3 Tools/build_targets_query.py switch-set <key>         # 实际要切换到的集合（原值；无对应 manifest 时回退 base）
 #   python3 Tools/build_targets_query.py output-dir <key>          # 绝对化后的 outputDir（空则 exit 3）
+#   python3 Tools/build_targets_query.py build-target <key>       # 该档位的 buildTargetName（WebGL / Android / StandaloneWindows64 …）
 #   python3 Tools/build_targets_query.py field <key> <name>        # 任意字段原始值
 #
 # 选项：
@@ -27,10 +29,20 @@ import os
 import re
 import sys
 
+# Windows 上 Python 以文本模式写 stdout 会输出 CRLF，shell 侧用 $() / read 消费时
+# 会把 \r 留在变量里（曾导致 build_platform.sh 的集合识别恒为空）。
+# 统一改成 LF 输出，从根上避免调用方再做管道过滤（管道会吞掉退出码）。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(newline="\n")
+    except Exception:  # noqa: BLE001 - 老版本或已被替换的流，忽略即可
+        pass
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.dirname(SCRIPT_DIR)
 DEFAULT_ASSET = os.path.join(DEFAULT_ROOT, "Assets/Editor/PlatformBuild/BuildTargets.asset")
 DEFAULT_ENUM = os.path.join(DEFAULT_ROOT, "Assets/Editor/PlatformBuild/BuildTargetConfig.cs")
+DEFAULT_CATALOG = os.path.join(DEFAULT_ROOT, "Assets/Editor/PlatformBuild/BuildTargetCatalog.cs")
 MANIFEST_DIR = os.path.join(DEFAULT_ROOT, "Packages/minigame")
 
 # 只认这些字段名：Unity YAML 的长字符串会折行，续行里可能出现 "P0: xxx" 这类
@@ -39,7 +51,7 @@ KNOWN_FIELDS = {
     "targetKey", "runtimeKind", "clientForm", "distributionChannel", "displayName",
     "ready", "blockers", "buildTargetName", "packageSet", "defineSymbols",
     "appId", "developerId", "appVersion", "bundleId", "productName",
-    "orientation", "outputDir", "uploadScript",
+    "orientation", "outputDir", "uploadScript", "postSwitchScript",
     "taptapAssetLoadType", "taptapCdn", "taptapMemorySize", "taptapCompressDataPackage",
     "taptapBuildDescription", "taptapDevelopBuild", "taptapScriptDebugging",
     "androidKeystoreName", "androidKeyaliasName", "iosTeamId",
@@ -84,6 +96,20 @@ def load_enum_names(path):
     if not names:
         fail("enum BuildTargetKey 解析不出任何成员: %s" % path, 1)
     return names
+
+
+def load_default_key(path, enum_names):
+    """从 BuildTargetCatalog.cs 读 DefaultKey（脚本侧不硬编码默认档位，避免与 C# 漂移）。"""
+    if not os.path.isfile(path):
+        fail("找不到默认档位定义: %s" % path, 1)
+    text = open(path, encoding="utf-8").read()
+    m = re.search(r"DefaultKey\s*=\s*BuildTargetKey\.([A-Za-z_][A-Za-z0-9_]*)", text)
+    if not m:
+        fail("在 %s 里找不到 DefaultKey = BuildTargetKey.<档位>" % path, 1)
+    name = m.group(1)
+    if name not in enum_names.values():
+        fail("DefaultKey=%s 在 enum BuildTargetKey 中没有对应成员" % name, 1)
+    return name
 
 
 def load_targets(asset_path, enum_names):
@@ -144,11 +170,12 @@ def available_sets():
 def main():
     ap = argparse.ArgumentParser(prog="build_targets_query.py")
     ap.add_argument("command",
-                    choices=["keys", "ready-keys", "sets", "package-set", "switch-set",
-                             "output-dir", "field"])
+                    choices=["keys", "default-key", "ready-keys", "sets", "package-set", "switch-set",
+                             "output-dir", "build-target", "field"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--asset", default=DEFAULT_ASSET)
     ap.add_argument("--enum", dest="enum_path", default=DEFAULT_ENUM)
+    ap.add_argument("--catalog", dest="catalog_path", default=DEFAULT_CATALOG)
     ap.add_argument("--root", default=DEFAULT_ROOT)
     ns = ap.parse_args()
 
@@ -159,6 +186,13 @@ def main():
     if cmd == "keys":
         for t in targets:
             print(t["_name"])
+        return 0
+
+    if cmd == "default-key":
+        name = load_default_key(ns.catalog_path, enum_names)
+        # 默认档位必须在配置里真实存在，否则切换会直接失败
+        resolve(targets, name)
+        print(name)
         return 0
 
     if cmd == "sets":
@@ -214,6 +248,18 @@ def main():
         if not value:
             fail("档位 %s 的 outputDir 为空（未配置产物目录）" % t["_name"], 3)
         print(os.path.normpath(os.path.join(ns.root, value)))
+        return 0
+
+    if cmd == "build-target":
+        # 构建目标名：编排脚本据此判断哪些后处理只适用于 WebGL/小游戏
+        # （例如 R1 wasm 符号体检不能扫 Windows 原生产物）
+        if len(ns.args) != 1:
+            fail("build-target 需要一个档位名", 2)
+        t = resolve(targets, ns.args[0])
+        value = t.get("buildTargetName", "")
+        if not value:
+            fail("档位 %s 的 buildTargetName 为空" % t["_name"], 3)
+        print(value)
         return 0
 
     if cmd == "field":

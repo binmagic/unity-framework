@@ -1,7 +1,10 @@
 /**
- * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep
+ * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep / MiniGame4399Step / WindowsBuildStep
  * [OUTPUT]: 对外提供 PlatformBuildRunner：菜单 Build/Platform/* 与批处理入口 BuildFromCommandLine(-buildTargetKey ...)
+ *          + SwitchActiveTargetFromCommandLine(-buildTargetName ...)（集合↔活动目标配对切换）
  * [POS]: 配置驱动多平台打包的唯一入口：校验配置与集合 → 快照并应用宏/PlayerSettings → 分派 IBuildStep → 产物校验与 manifest → 还原设置
+ *        档位数量不写死：新增平台 = 配置资产加一条 + ResolveStep 注册一个 IBuildStep；未知 buildTargetName 直接报错，不回落 WebGL
+ *        同时守住「Package 集合 ↔ 活动构建目标」配对：装了小游戏 SDK 的集合只允许 WebGL 目标，否则 SDK 源码编译失败
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -18,7 +21,7 @@ public static class PlatformBuildRunner
 {
     private const string ManifestFileName = "build-manifest.json";
 
-    [MenuItem("Build/Platform/1. 校验 7 档位配置")]
+    [MenuItem("Build/Platform/1. 校验全部档位配置")]
     public static void MenuValidateConfig()
     {
         BuildTargetCatalog catalog = BuildTargetCatalog.LoadOrDefault();
@@ -35,7 +38,7 @@ public static class PlatformBuildRunner
         }
         string text = sb.ToString();
         Debug.Log("[PlatformBuildRunner] 配置校验\n" + text);
-        EditorUtility.DisplayDialog("7 档位配置校验", text, "确定");
+        EditorUtility.DisplayDialog("档位配置校验（" + catalog.targets.Count + " 档）", text, "确定");
     }
 
     [MenuItem("Build/Platform/2. 生成/刷新 BuildTargets.asset")]
@@ -44,7 +47,7 @@ public static class PlatformBuildRunner
         BuildTargetCatalog.SaveDefaultCatalog();
     }
 
-    [MenuItem("Build/Platform/3. 按配置构建 Default 档位（当前 taptap_minigame）")]
+    [MenuItem("Build/Platform/3. 按配置构建 Default 档位（当前 WindowsOfficial）")]
     public static void MenuBuildDefault()
     {
         BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetCatalog.DefaultKey);
@@ -59,6 +62,170 @@ public static class PlatformBuildRunner
         EditorUtility.DisplayDialog("构建完成",
             config.targetKey + " 构建完成\n" + context.ManifestPath + "\n\n" +
             string.Join("\n", context.Messages.ToArray()), "确定");
+    }
+
+    /// <summary>Windows 官方独立客户端的编辑器入口（等价于 -buildTargetKey WindowsOfficial）</summary>
+    [MenuItem("Build/Platform/5. 构建 Windows 官方独立客户端（WindowsOfficial）")]
+    public static void MenuBuildWindows()
+    {
+        BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetKey.WindowsOfficial);
+        if (config == null)
+        {
+            EditorUtility.DisplayDialog("构建失败", "配置里没有 WindowsOfficial 档位（请先生成/刷新 BuildTargets.asset）", "确定");
+            return;
+        }
+        BuildContext context;
+        List<string> problems = Build(config, null, null, null, false, out context);
+        if (problems.Count > 0)
+        {
+            Debug.LogError("[PlatformBuildRunner] Windows 构建失败:\n- " + string.Join("\n- ", problems.ToArray()));
+            EditorUtility.DisplayDialog("Windows 构建失败", string.Join("\n", problems.ToArray()), "确定");
+            return;
+        }
+        EditorUtility.DisplayDialog("Windows 构建完成",
+            config.targetKey + " 构建完成\n" + context.ManifestPath + "\n\n" +
+            string.Join("\n", context.Messages.ToArray()), "确定");
+    }
+
+    // ===== 活动构建目标 ↔ Package 集合 配对守卫 =====
+
+    /// <summary>
+    /// 校验「当前 Package 集合」能否在指定活动构建目标下编译。
+    /// 背景：com.taptap.minigame 的 TapTouchInputOverride.cs 守卫是
+    ///   #if (UNITY_WEBGL || WEIXINMINIGAME || UNITY_EDITOR) &amp;&amp; !TAP_DEBUG_ENABLE
+    /// 而唯一定义 Tap 类型的 Tap.cs 守卫是
+    ///   #if (UNITY_WEBGL || UNITY_MINIGAME || WEIXINMINIGAME) &amp;&amp; !(UNITY_EDITOR &amp;&amp; TAP_DEBUG_ENABLE)
+    /// 两者不一致：只要编辑器活动目标不是 WebGL，前者照样编译、后者被剔除，
+    /// 必然报 CS0103: The name 'Tap' does not exist in the current context。
+    ///
+    /// 根治方式（方案 A）：把包以 embedded 形式落到 Packages/，并给包内所有 asmdef / 托管 dll 加
+    /// defineConstraints=TAPTAP_MINIGAME。符号不满足时整包不编译也不被引用，于是这条配对限制自动消失。
+    /// 本方法只对「还没按宏隔离」的平台 SDK 生效——已隔离的包常驻工程但由符号开关，不受活动目标影响。
+    /// </summary>
+    public static List<string> ValidateTargetForCurrentSet(BuildTarget target)
+    {
+        List<string> problems = new List<string>();
+        if (target == BuildTarget.WebGL) return problems;
+        if (!PackageSetValidator.HasUnisolatedPlatformSdk()) return problems;
+
+        string set = PackageSetValidator.DetectCurrent();
+        problems.Add("当前 Package 集合为 " + set + "（含未按宏隔离的小游戏平台 SDK），活动构建目标只能是 WebGL；" +
+                     "切到 " + target + " 会让 SDK 源码编译失败" +
+                     "（TapTouchInputOverride.cs 报 CS0103: The name 'Tap' does not exist in the current context）。" +
+                     "两条出路：① 切到 base 集合（Tools/switch_platform.sh &lt;targetKey&gt;）；" +
+                     "② 先把平台包按宏隔离（Tools/vendor_platform_package.sh taptap），之后活动目标可自由切换。");
+        return problems;
+    }
+
+    [MenuItem("Build/Platform/6. 切换活动构建目标 → WebGL（小游戏集合必须）")]
+    public static void MenuSwitchTargetWebGL()
+    {
+        MenuSwitchTarget(BuildTarget.WebGL, BuildTargetGroup.WebGL);
+    }
+
+    [MenuItem("Build/Platform/7. 切换活动构建目标 → Windows（需 base 集合）")]
+    public static void MenuSwitchTargetWindows()
+    {
+        MenuSwitchTarget(BuildTarget.StandaloneWindows64, BuildTargetGroup.Standalone);
+    }
+
+    private static void MenuSwitchTarget(BuildTarget target, BuildTargetGroup group)
+    {
+        List<string> problems = ValidateTargetForCurrentSet(target);
+        if (problems.Count > 0)
+        {
+            Debug.LogError("[PlatformBuildRunner] 拒绝切换活动目标:\n- " + string.Join("\n- ", problems.ToArray()));
+            EditorUtility.DisplayDialog("拒绝切换活动构建目标", string.Join("\n", problems.ToArray()), "确定");
+            return;
+        }
+
+        if (EditorUserBuildSettings.activeBuildTarget == target)
+        {
+            EditorUtility.DisplayDialog("活动构建目标", "当前已经是 " + target + "，无需切换。", "确定");
+            return;
+        }
+
+        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
+        {
+            string msg = "切换活动构建目标到 " + target + " 失败（请确认已安装对应 Build Support 模块，且工程未被其他 Unity 实例锁定）";
+            Debug.LogError("[PlatformBuildRunner] " + msg);
+            EditorUtility.DisplayDialog("切换失败", msg, "确定");
+            return;
+        }
+
+        Debug.Log("[PlatformBuildRunner] 活动构建目标已切换 -> " + target + "（当前集合 " +
+                  PackageSetValidator.DetectCurrent() + "）");
+        EditorUtility.DisplayDialog("已切换活动构建目标",
+            "活动构建目标 -> " + target + "\n当前 Package 集合: " + PackageSetValidator.DetectCurrent() +
+            "\n\nUnity 会重新编译脚本，请等待编译完成。", "确定");
+    }
+
+    /// <summary>
+    /// 批处理入口：-executeMethod PlatformBuildRunner.SwitchActiveTargetFromCommandLine -buildTargetName &lt;WebGL|StandaloneWindows64|...&gt;
+    /// 供 Tools/switch_platform.sh 在切完 Package 集合后把活动目标配对切过去（Unity 关闭时也能用）。
+    /// </summary>
+    public static void SwitchActiveTargetFromCommandLine()
+    {
+        int code = 0;
+        try
+        {
+            string name = GetArgValue("-buildTargetName");
+            if (string.IsNullOrEmpty(name))
+            {
+                Debug.LogError("[PlatformBuildRunner] 缺少 -buildTargetName");
+                code = 1;
+                return;
+            }
+
+            BuildTarget target;
+            if (!TryGetBuildTarget(name, out target))
+            {
+                Debug.LogError("[PlatformBuildRunner] 未知 -buildTargetName: " + name);
+                code = 1;
+                return;
+            }
+
+            BuildTargetGroup group;
+            if (!TryGetBuildTargetGroup(name, out group))
+            {
+                Debug.LogError("[PlatformBuildRunner] 未知目标组: " + name);
+                code = 1;
+                return;
+            }
+
+            List<string> problems = ValidateTargetForCurrentSet(target);
+            if (problems.Count > 0)
+            {
+                Debug.LogError("[PlatformBuildRunner] 拒绝切换活动目标:\n- " + string.Join("\n- ", problems.ToArray()));
+                code = 1;
+                return;
+            }
+
+            if (EditorUserBuildSettings.activeBuildTarget == target)
+            {
+                Debug.Log("[PlatformBuildRunner] 活动构建目标已是 " + target + "，无需切换");
+                return;
+            }
+
+            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
+            {
+                Debug.LogError("[PlatformBuildRunner] 切换活动构建目标到 " + target + " 失败（缺 Build Support 模块或工程被锁）");
+                code = 1;
+                return;
+            }
+
+            Debug.Log("[PlatformBuildRunner] 活动构建目标已切换 -> " + target + "（集合 " +
+                      PackageSetValidator.DetectCurrent() + "）");
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[PlatformBuildRunner] 切换活动目标异常: " + e);
+            code = 1;
+        }
+        finally
+        {
+            if (Application.isBatchMode) EditorApplication.Exit(code);
+        }
     }
 
     // ===== 批处理入口 =====
@@ -77,7 +244,8 @@ public static class PlatformBuildRunner
             string configPath = GetArgValue("-configPath");
             if (string.IsNullOrEmpty(keyArg))
             {
-                Debug.LogError("[PlatformBuildRunner] 缺少 -buildTargetKey，拒绝静默回落到默认档位；请显式指定 7 档之一");
+                Debug.LogError("[PlatformBuildRunner] 缺少 -buildTargetKey，拒绝静默回落到默认档位；请显式指定档位名（" +
+                               KnownKeyNames() + "）");
                 code = 1;
                 return;
             }
@@ -181,6 +349,25 @@ public static class PlatformBuildRunner
         {
             snapshot.Restore();
         }
+    }
+
+    /// <summary>
+    /// 按档位名走一遍完整构建（供动态菜单 / 档位面板调用，等价于 -buildTargetKey &lt;key&gt;）。
+    /// 与批处理入口共用 Build()，因此宏应用、快照还原、产物校验、manifest 口径完全一致。
+    /// </summary>
+    public static List<string> BuildByKey(BuildTargetKey key, out BuildContext context)
+    {
+        BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(key);
+        if (config == null)
+        {
+            // BuildContext.Create / config.Clone 都不接受 null，必须在这里挡住
+            context = new BuildContext();
+            return new List<string>
+            {
+                "配置里没有档位 " + key + "（请先执行 Build/Platform/2. 生成/刷新 BuildTargets.asset）"
+            };
+        }
+        return Build(config, null, null, null, false, out context);
     }
 
     // ===== 产物归档（§7 第 7 条） =====
@@ -398,6 +585,15 @@ public static class PlatformBuildRunner
         if (config == null) { problems.Add("配置为空"); return problems; }
         problems.AddRange(config.Validate());
 
+        // 构建目标必须显式可识别：历史实现把未知目标静默回落到 WebGL，
+        // 会让 StandaloneWindows64 之类的新目标走错分支并打出错误平台的包。
+        BuildTargetGroup targetGroup;
+        if (!TryGetBuildTargetGroup(config.buildTargetName, out targetGroup))
+        {
+            problems.Add("未知 buildTargetName: " + config.buildTargetName +
+                         "（支持 WebGL / Android / iOS / Android+iOS / StandaloneWindows64 / StandaloneWindows；不静默回落到 WebGL）");
+        }
+
         if (requireReady && !config.ready)
         {
             problems.Add("档位 " + config.targetKey + " 尚未就绪，禁止构建" +
@@ -412,9 +608,36 @@ public static class PlatformBuildRunner
                          config.packageSet + "）: " + string.Join("; ", setProblems.ToArray()));
         }
 
+        // 平台包隔离硬门禁：档位关联的平台包必须已按宏隔离（embedded + defineConstraints）。
+        // SDK 升级后新增的 asmdef/dll 若漏了约束，这里必须报错——否则要等到编译失败才发现。
+        List<string> isolationProblems = PlatformPackageIsolation.VerifyForPackageSet(config.packageSet);
+        if (isolationProblems.Count > 0)
+        {
+            problems.Add("平台包未按宏隔离（packageSet=" + config.packageSet + "）: " +
+                         string.Join("; ", isolationProblems.ToArray()) +
+                         "；请运行 Tools/vendor_platform_package.sh <key> 落地并打补丁");
+        }
+
         if (config.targetKey == BuildTargetKey.TapTapMiniGame && FindType("TapTapMiniGame.TapTapUtil") == null)
         {
-            problems.Add("找不到 TapTapMiniGame.TapTapUtil（com.taptap.minigame 未安装或未完成导入）");
+            // 隔离生效后，符号不在当前目标组时整包不编译，此时「找不到类型」是预期行为而不是缺包。
+            // 只有符号已在该组、却仍找不到类型，才说明包真的没装好。
+            BuildTargetGroup tapGroup;
+            string tapDefines = TryGetBuildTargetGroup(config.buildTargetName, out tapGroup)
+                ? (PlayerSettings.GetScriptingDefineSymbolsForGroup(tapGroup) ?? "")
+                : "";
+            if (HasDefineSymbol(tapDefines, "TAPTAP_MINIGAME"))
+            {
+                problems.Add("找不到 TapTapMiniGame.TapTapUtil：" + tapGroup + " 组已定义 TAPTAP_MINIGAME，" +
+                             "但包程序集未编译（com.taptap.minigame 未安装 / 未完成导入 / 隔离补丁缺失）");
+            }
+            else
+            {
+                // 符号会在 ApplySettings 阶段补写；批处理下改宏后需要 Unity 重新编译才能加载程序集。
+                Debug.LogWarning("[PlatformBuildRunner] " + tapGroup + " 组当前未定义 TAPTAP_MINIGAME，" +
+                                 "平台包按隔离规则未编译（预期行为）；ApplySettings 会补写该符号。" +
+                                 "若后续步骤报「找不到 TapTap 程序集」，请先用 -buildTarget WebGL 打开一次工程让宏生效。");
+            }
         }
 
         // 单一事实源守卫：旧 TapTapBuildInfo.asset 若存在，其 appId 必须与配置源一致，否则拒绝构建
@@ -469,6 +692,7 @@ public static class PlatformBuildRunner
         {
             case BuildTargetKey.TapTapMiniGame: return new TapTapMiniGameStep();
             case BuildTargetKey.MiniGame4399: return new MiniGame4399Step();
+            case BuildTargetKey.WindowsOfficial: return new WindowsBuildStep();
             default: return null;
         }
     }
@@ -534,10 +758,12 @@ public static class PlatformBuildRunner
         public string WebGLDefines;
         public string AndroidDefines;
         public string IosDefines;
+        public string StandaloneDefines;
         public string ProductName;
         public string BundleVersion;
         public string AndroidIdentifier;
         public string IosIdentifier;
+        public string StandaloneIdentifier;
         public FileSnapshot PluginConfig;
 
         public static SettingsSnapshot Capture()
@@ -546,10 +772,14 @@ public static class PlatformBuildRunner
             s.WebGLDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.WebGL) ?? "";
             s.AndroidDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.Android) ?? "";
             s.IosDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.iOS) ?? "";
+            // Standalone 宏必须一并快照：Windows 档位会写 Standalone 组，
+            // 不还原就会污染后续在编辑器/其它目标下的编译与提交（与 WebGL/Android/iOS 同口径）
+            s.StandaloneDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.Standalone) ?? "";
             s.ProductName = PlayerSettings.productName ?? "";
             s.BundleVersion = PlayerSettings.bundleVersion ?? "";
             s.AndroidIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android) ?? "";
             s.IosIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.iOS) ?? "";
+            s.StandaloneIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Standalone) ?? "";
             s.PluginConfig = FileSnapshot.Capture(TapTapMiniGameBuilder.ConfigAssetPath);
             return s;
         }
@@ -559,12 +789,14 @@ public static class PlatformBuildRunner
             RestoreDefines(BuildTargetGroup.WebGL, WebGLDefines);
             RestoreDefines(BuildTargetGroup.Android, AndroidDefines);
             RestoreDefines(BuildTargetGroup.iOS, IosDefines);
+            RestoreDefines(BuildTargetGroup.Standalone, StandaloneDefines);
             if (!string.IsNullOrEmpty(ProductName) && (PlayerSettings.productName ?? "") != ProductName)
                 PlayerSettings.productName = ProductName;
             if (!string.IsNullOrEmpty(BundleVersion) && (PlayerSettings.bundleVersion ?? "") != BundleVersion)
                 PlayerSettings.bundleVersion = BundleVersion;
             RestoreIdentifier(BuildTargetGroup.Android, AndroidIdentifier);
             RestoreIdentifier(BuildTargetGroup.iOS, IosIdentifier);
+            RestoreIdentifier(BuildTargetGroup.Standalone, StandaloneIdentifier);
             AssetDatabase.SaveAssets();
             if (PluginConfig != null) PluginConfig.Restore();
             Debug.Log("[PlatformBuildRunner] PlayerSettings / 插件配置快照已还原");
@@ -583,12 +815,37 @@ public static class PlatformBuildRunner
         }
     }
 
-    private static BuildTargetGroup GetBuildTargetGroup(string buildTargetName)
+    /// <summary>
+    /// 构建目标名 → BuildTargetGroup 的显式映射。
+    /// 未知目标返回 false（调用方必须报错），不再静默回落到 WebGL：
+    /// 旧实现默认返回 WebGL，会让 StandaloneWindows64 走到 WebGL 分支并打出错误平台的包。
+    /// </summary>
+    /// <summary>构建目标名 → BuildTarget 的显式映射（与 TryGetBuildTargetGroup 成对使用；未知目标返回 false）</summary>
+    internal static bool TryGetBuildTarget(string buildTargetName, out BuildTarget target)
     {
         string t = (buildTargetName ?? "").Trim();
-        if (t == "Android" || t == "Android+iOS") return BuildTargetGroup.Android;
-        if (t == "iOS") return BuildTargetGroup.iOS;
-        return BuildTargetGroup.WebGL;
+        target = BuildTarget.WebGL;
+        if (t == "WebGL") { target = BuildTarget.WebGL; return true; }
+        if (t == "Android" || t == "Android+iOS") { target = BuildTarget.Android; return true; }
+        if (t == "iOS") { target = BuildTarget.iOS; return true; }
+        if (t == "StandaloneWindows64") { target = BuildTarget.StandaloneWindows64; return true; }
+        if (t == "StandaloneWindows" || t == "StandaloneWindows32") { target = BuildTarget.StandaloneWindows; return true; }
+        return false;
+    }
+
+    internal static bool TryGetBuildTargetGroup(string buildTargetName, out BuildTargetGroup group)
+    {
+        string t = (buildTargetName ?? "").Trim();
+        group = BuildTargetGroup.Unknown;
+        if (t == "Android" || t == "Android+iOS") { group = BuildTargetGroup.Android; return true; }
+        if (t == "iOS") { group = BuildTargetGroup.iOS; return true; }
+        if (t == "WebGL") { group = BuildTargetGroup.WebGL; return true; }
+        if (t == "StandaloneWindows64" || t == "StandaloneWindows" || t == "StandaloneWindows32")
+        {
+            group = BuildTargetGroup.Standalone;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>互斥的平台宏：应用某档位时必须先剔除其它档位的宏，否则会出现双平台宏共存</summary>
@@ -597,10 +854,34 @@ public static class PlatformBuildRunner
         "TAPTAP_MINIGAME", "WECHAT_MINIGAME", "DOUYIN_MINIGAME", "MINIGAME_4399", "TAPTAP_APP",
     };
 
-    private static List<string> ApplySettings(BuildTargetConfig config)
+    /// <summary>
+    /// 互斥宏集合 = 硬编码清单 + 注册表里所有平台包的隔离符号。
+    /// 注册表是平台包隔离的唯一事实源：新增平台包时不必再改这里的硬编码清单，符号也会被自动剔除。
+    /// </summary>
+    private static HashSet<string> BuildExclusiveDefines()
+    {
+        HashSet<string> exclusive = new HashSet<string>(ExclusivePlatformDefines, StringComparer.Ordinal);
+        foreach (PlatformPackageIsolation.PackageEntry e in PlatformPackageIsolation.LoadRegistry())
+        {
+            if (!string.IsNullOrEmpty(e.symbol)) exclusive.Add(e.symbol);
+        }
+        return exclusive;
+    }
+
+    /// <summary>
+    /// 把档位配置写进 PlayerSettings（宏 / bundleId / productName）。
+    /// internal 供 PlatformSwitcher 在「切换平台」时复用——切换要的是持久生效，
+    /// 构建要的是临时生效 + 快照还原，两者必须用同一份实现，否则会出现「切换后的状态」与「构建时的状态」不一致。
+    /// </summary>
+    internal static List<string> ApplySettings(BuildTargetConfig config)
     {
         List<string> problems = new List<string>();
-        BuildTargetGroup group = GetBuildTargetGroup(config.buildTargetName);
+        BuildTargetGroup group;
+        if (!TryGetBuildTargetGroup(config.buildTargetName, out group))
+        {
+            problems.Add("未知 buildTargetName: " + config.buildTargetName + "（不静默回落到 WebGL）");
+            return problems;
+        }
         string current = PlayerSettings.GetScriptingDefineSymbolsForGroup(group) ?? "";
         List<string> symbols = new List<string>();
         HashSet<string> configured = new HashSet<string>(StringComparer.Ordinal);
@@ -612,7 +893,32 @@ public static class PlatformBuildRunner
                 if (s.Length > 0) configured.Add(s);
             }
         }
-        HashSet<string> exclusive = new HashSet<string>(ExclusivePlatformDefines, StringComparer.Ordinal);
+
+        // 档位关联的平台包，其隔离符号必须写进本档位的目标组——
+        // 否则包虽然已 embedded 且带 defineConstraints，但符号缺失会让整包不编译，构建直接找不到 SDK。
+        PlatformPackageIsolation.PackageEntry platformPackage =
+            PlatformPackageIsolation.FindByPackageSet(config.packageSet);
+        if (platformPackage != null && !string.IsNullOrEmpty(platformPackage.symbol))
+        {
+            BuildTargetGroup packageGroup;
+            if (TryGetBuildTargetGroup(platformPackage.buildTargetName, out packageGroup) && packageGroup == group)
+            {
+                if (!configured.Contains(platformPackage.symbol))
+                {
+                    Debug.Log("[PlatformBuildRunner] 按注册表补写平台包符号: " + platformPackage.symbol);
+                    configured.Add(platformPackage.symbol);
+                }
+            }
+            else if (configured.Contains(platformPackage.symbol))
+            {
+                problems.Add("档位 " + config.targetKey + " 的目标组是 " + group + "，但平台包 " +
+                             platformPackage.upmName + " 只应编译在 " + platformPackage.buildTargetName +
+                             "；请从 defineSymbols 里去掉 " + platformPackage.symbol);
+                return problems;
+            }
+        }
+
+        HashSet<string> exclusive = BuildExclusiveDefines();
         foreach (string raw in current.Split(';'))
         {
             string s = raw.Trim();
@@ -635,6 +941,8 @@ public static class PlatformBuildRunner
                 PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, config.bundleId);
             if (config.buildTargetName == "iOS" || config.buildTargetName == "Android+iOS")
                 PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.iOS, config.bundleId);
+            if (group == BuildTargetGroup.Standalone)
+                PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Standalone, config.bundleId);
         }
         if (!string.IsNullOrEmpty(config.productName))
             PlayerSettings.productName = config.productName;
@@ -662,22 +970,81 @@ public static class PlatformBuildRunner
         m.uploadScript = config.uploadScript ?? "";
         m.stepName = stepName;
         m.result = "SUCCESS";
+        m.buildTargetName = config.buildTargetName ?? "";
+        m.clientForm = config.clientForm.ToString();
 
-        List<string> artifacts = new List<string>();
-        string[] names = { "game.zip", "game_wasm_split.zip" };
-        foreach (string name in names)
-        {
-            string path = Path.Combine(m.outputDir, name);
-            if (File.Exists(path))
-                artifacts.Add(name + "|" + new FileInfo(path).Length + "|" + Sha256Hex(path));
-        }
-        m.artifacts = artifacts.ToArray();
+        m.artifacts = CollectArtifacts(config, m.outputDir);
         m.messages = context.Messages.ToArray();
 
         context.ManifestPath = Path.Combine(m.outputDir, ManifestFileName);
         Directory.CreateDirectory(m.outputDir);
         File.WriteAllText(context.ManifestPath, JsonUtility.ToJson(m, true), new UTF8Encoding(false));
         Debug.Log("[PlatformBuildRunner] manifest 已写入 " + context.ManifestPath);
+    }
+
+    /// <summary>
+    /// 按目标类型扫描产物，条目格式统一为「相对名|字节数|sha256」。
+    /// 目录条目（Windows 的 *_Data）只记聚合字节数，sha256 记 "-"。
+    /// </summary>
+    private static string[] CollectArtifacts(BuildTargetConfig config, string outputDir)
+    {
+        List<string> artifacts = new List<string>();
+        if (!Directory.Exists(outputDir)) return artifacts.ToArray();
+
+        if (config.clientForm == ClientForm.Executable)
+        {
+            // Windows 原生产物：主 .exe + UnityPlayer.dll + <name>_Data 目录（+ 外部步骤可能补打的 zip）
+            foreach (string exe in Directory.GetFiles(outputDir, "*.exe", SearchOption.TopDirectoryOnly))
+                artifacts.Add(ArtifactEntry(Path.GetFileName(exe), exe));
+
+            string unityPlayer = Path.Combine(outputDir, "UnityPlayer.dll");
+            if (File.Exists(unityPlayer)) artifacts.Add(ArtifactEntry("UnityPlayer.dll", unityPlayer));
+
+            foreach (string dir in Directory.GetDirectories(outputDir))
+            {
+                string name = Path.GetFileName(dir);
+                if (!name.EndsWith("_Data", StringComparison.OrdinalIgnoreCase)) continue;
+                artifacts.Add(name + "/|" + DirectorySize(dir) + "|-");
+            }
+
+            foreach (string zip in Directory.GetFiles(outputDir, "*.zip", SearchOption.TopDirectoryOnly))
+                artifacts.Add(ArtifactEntry(Path.GetFileName(zip), zip));
+
+            return artifacts.ToArray();
+        }
+
+        // WebGL / 小游戏：保持既有口径（上传脚本按名字对账这两个 zip）
+        string[] names = { "game.zip", "game_wasm_split.zip" };
+        foreach (string name in names)
+        {
+            string path = Path.Combine(outputDir, name);
+            if (File.Exists(path)) artifacts.Add(ArtifactEntry(name, path));
+        }
+        return artifacts.ToArray();
+    }
+
+    private static string ArtifactEntry(string name, string path)
+    {
+        return name + "|" + new FileInfo(path).Length + "|" + Sha256Hex(path);
+    }
+
+    /// <summary>目录聚合字节数（递归；单个子项读不到只跳过，不影响整体记录）</summary>
+    private static long DirectorySize(string dir)
+    {
+        long total = 0;
+        try
+        {
+            foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                try { total += new FileInfo(f).Length; }
+                catch (Exception) { /* 单个文件读不到就跳过 */ }
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[PlatformBuildRunner] 统计目录大小失败 " + dir + ": " + e.Message);
+        }
+        return total;
     }
 
     private static string Sha256Hex(string path)
@@ -702,7 +1069,21 @@ public static class PlatformBuildRunner
         return asset;
     }
 
-    private static BuildTargetKey ParseKey(string arg)
+    private static string KnownKeyNames()
+    {
+        List<string> names = new List<string>();
+        foreach (string n in Enum.GetNames(typeof(BuildTargetKey)))
+        {
+            if (n != "None") names.Add(n);
+        }
+        return string.Join(" / ", names.ToArray());
+    }
+
+    /// <summary>
+    /// 档位名解析（含下划线/连字符归一与 windows/win/win64/pc 等简写）。
+    /// internal 供 PlatformSwitcher 复用，避免「切换」与「构建」对档位名的解析口径漂移。
+    /// </summary>
+    internal static BuildTargetKey ParseKey(string arg)
     {
         if (string.IsNullOrEmpty(arg)) return BuildTargetKey.None;
 
@@ -741,6 +1122,11 @@ public static class PlatformBuildRunner
             case "wechat": return BuildTargetKey.WeChatMiniGame;
             case "douyin": return BuildTargetKey.DouyinMiniGame;
             case "4399": return BuildTargetKey.MiniGame4399;
+            // Windows 官方独立客户端的简写；PC 渠道版（TapTap PC 等）请另建档位，不要复用本档位
+            case "windows":
+            case "win":
+            case "win64":
+            case "pc": return BuildTargetKey.WindowsOfficial;
             default: return BuildTargetKey.None;
         }
     }
@@ -772,6 +1158,16 @@ public static class PlatformBuildRunner
             if (t != null) return t;
         }
         return null;
+    }
+
+    /// <summary>分号分隔的宏串里是否含指定符号（精确匹配，避免前缀误命中）</summary>
+    private static bool HasDefineSymbol(string defines, string symbol)
+    {
+        foreach (string raw in (defines ?? "").Split(';'))
+        {
+            if (string.Equals(raw.Trim(), symbol, StringComparison.Ordinal)) return true;
+        }
+        return false;
     }
 }
 #endif

@@ -1,7 +1,8 @@
 /**
- * [INPUT]: 依赖 BuildTargetConfig（7 档位数据模型）与 UnityEditor/UnityEngine
+ * [INPUT]: 依赖 BuildTargetConfig（单档位数据模型）与 UnityEditor/UnityEngine
  * [OUTPUT]: 对外提供 BuildTargetCatalog(ScriptableObject)：LoadOrDefault() / Find(key) / CreateDefaultCatalog() / SaveDefaultCatalog()
  * [POS]: 配置驱动打包的单一配置源资产（Assets/Editor/PlatformBuild/BuildTargets.asset），由 PlatformBuildRunner 读取
+ *        档位数量不写死：新增平台只在这里加一条默认配置 + 在 BuildTargets.asset 加一条记录
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -13,7 +14,12 @@ using UnityEngine;
 public sealed class BuildTargetCatalog : ScriptableObject
 {
     public const string DefaultAssetPath = "Assets/Editor/PlatformBuild/BuildTargets.asset";
-    public const BuildTargetKey DefaultKey = BuildTargetKey.TapTapMiniGame;
+
+    /// <summary>
+    /// 默认档位 = Windows 官方独立客户端：工程默认停在 Windows 平台（无第三方平台 SDK 的原生包），
+    /// 小游戏 / 移动端档位都要显式切换。菜单 3 / 4 与批处理缺省都走这一档。
+    /// </summary>
+    public const BuildTargetKey DefaultKey = BuildTargetKey.WindowsOfficial;
 
     public List<BuildTargetConfig> targets = new List<BuildTargetConfig>();
 
@@ -27,14 +33,14 @@ public sealed class BuildTargetCatalog : ScriptableObject
         return null;
     }
 
-    /// <summary>优先读工程内配置资产；不存在时返回内存默认 7 档（不写盘）</summary>
+    /// <summary>优先读工程内配置资产；不存在时返回内存默认档位（不写盘）</summary>
     public static BuildTargetCatalog LoadOrDefault()
     {
         BuildTargetCatalog asset = AssetDatabase.LoadAssetAtPath<BuildTargetCatalog>(DefaultAssetPath);
         return asset != null ? asset : CreateDefaultCatalog();
     }
 
-    /// <summary>按 Docs/platform_build_config_design.md §3.3 构造 7 档位初始配置</summary>
+    /// <summary>按 Docs/platform_build_config_design.md §3.3 构造初始档位配置</summary>
     public static BuildTargetCatalog CreateDefaultCatalog()
     {
         BuildTargetCatalog catalog = CreateInstance<BuildTargetCatalog>();
@@ -105,6 +111,16 @@ public sealed class BuildTargetCatalog : ScriptableObject
             "按当前口径只做架构，不拿 DHMiniSDK 文件；P0: WebGL 基线链接失败");
         catalog.targets.Add(mini4399);
 
+        // 8. Windows 官方独立客户端（无第三方平台 SDK 的原生 .exe + *_Data）
+        // 边界：TapTap PC 渠道版、TapTap 小游戏跑在 PC 浏览器，都不是本档位，需另建档位与集合。
+        // 首期不注入 Windows 专属宏：Standalone 组沿用工程现有宏，避免与 WebGL/移动端宏互相污染。
+        BuildTargetConfig windows = NewConfig(
+            BuildTargetKey.WindowsOfficial, RuntimeKind.StandaloneWindows, ClientForm.Executable, DistributionChannel.Official,
+            "Windows 官方独立客户端", "StandaloneWindows64", "base", "", true, "");
+        windows.appVersion = "0.1.0";
+        windows.outputDir = "../WindowsBuild";
+        catalog.targets.Add(windows);
+
         return catalog;
     }
 
@@ -122,7 +138,7 @@ public sealed class BuildTargetCatalog : ScriptableObject
         AssetDatabase.CreateAsset(catalog, DefaultAssetPath);
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[BuildTargetCatalog] 已生成 7 档位配置资产: " + DefaultAssetPath);
+        Debug.Log("[BuildTargetCatalog] 已生成 " + catalog.targets.Count + " 档位配置资产: " + DefaultAssetPath);
         return catalog;
     }
 

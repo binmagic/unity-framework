@@ -45,6 +45,10 @@ public sealed class BuildManifest
     public string uploadScript;
     public string stepName;
     public string result;
+    /// <summary>构建目标名（WebGL / Android / iOS / StandaloneWindows64 …），用于区分产物形态</summary>
+    public string buildTargetName;
+    /// <summary>产物形态（MiniGame / APK / IPA / Executable）</summary>
+    public string clientForm;
     public string[] artifacts;
     public string[] messages;
 }
