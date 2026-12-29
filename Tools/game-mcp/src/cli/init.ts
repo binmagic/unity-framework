@@ -144,7 +144,7 @@ function upsertJsonServer(
 
   if (entry === null) {
     if (!had) {
-      return { status: 'unchanged', detail: '没有 game-mcp 条目', content: existing };
+      return { status: 'unchanged', detail: `没有 ${SERVER_KEY} 条目`, content: existing };
     }
     delete servers[SERVER_KEY];
   } else {
@@ -157,7 +157,7 @@ function upsertJsonServer(
   root['mcpServers'] = servers;
   const content = `${JSON.stringify(root, null, 2)}\n`;
   const status = entry === null ? 'removed' : existing === null ? 'created' : 'updated';
-  return { status, detail: entry === null ? '移除 game-mcp 条目' : '写入 game-mcp 条目', content };
+  return { status, detail: entry === null ? `移除 ${SERVER_KEY} 条目` : `写入 ${SERVER_KEY} 条目`, content };
 }
 
 function upsertTomlServer(

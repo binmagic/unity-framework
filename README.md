@@ -56,14 +56,14 @@ node dist/game-mcp.js init --agent claude-code --dry-run   # 先看要写什么
 node dist/game-mcp.js init --agent claude-code             # 实际写入
 ```
 
-`init` 是幂等的：重复运行只替换带标记的短桩块与同名 `game-mcp` 条目，不产生重复配置。常用参数：
+`init` 是幂等的：重复运行只替换带标记的短桩块与同名 `GAP` 条目，不产生重复配置。常用参数：
 
 | 参数 | 说明 |
 |---|---|
 | `--agent <id\|all>` | `claude-code` / `codex` / `workbuddy` / `antigravity` / `generic` / `all`（可逗号分隔），缺省 `all` |
 | `--scope project\|user` | 配置作用域，缺省按客户端各自的默认作用域 |
 | `--dry-run` | 只打印计划，不写文件 |
-| `--remove` | 移除已写入的 `game-mcp` 条目与短桩块 |
+| `--remove` | 移除已写入的 `GAP` 条目与短桩块 |
 | `--no-claude-md` | 不碰仓库根 `CLAUDE.md`（只想改 MCP 配置时用） |
 | `--project <根>` | 显式指定 Unity 工程根 |
 
@@ -95,7 +95,7 @@ node dist/game-mcp.js doctor
 |---|---|---|---|
 | Claude Code | `claude-code` | `<工程根>/.mcp.json` / `~/.claude.json` | 项目级服务器首次使用需批准；复位可用 `claude mcp reset-project-choices` |
 | Codex | `codex` | `<工程根>/.codex/config.toml` / `~/.codex/config.toml` | 项目级 `.codex/config.toml` 仅在「受信任的项目」生效 |
-| WorkBuddy | `workbuddy` | `~/.workbuddy/mcp.json`（**不是** `.mcp.json`） | 在连接器管理页右上角「自定义连接器」对 `game-mcp` 点「信任」 |
+| WorkBuddy | `workbuddy` | `~/.workbuddy/mcp.json`（**不是** `.mcp.json`） | 在连接器管理页右上角「自定义连接器」对 `GAP` 点「信任」 |
 | Antigravity | `antigravity` | `<工程根>/.agents/mcp_config.json` / `~/.gemini/config/mcp_config.json` | Restricted Mode 下需先信任工作区；新条目可能几分钟后才出现 |
 | 其他客户端 | `generic` | 不写文件，只打印 JSON 片段 | 把片段粘进客户端自己的 MCP 配置 |
 
@@ -106,7 +106,7 @@ Claude Code（`<工程根>/.mcp.json`）：
 ```json
 {
   "mcpServers": {
-    "game-mcp": {
+    "GAP": {
       "type": "stdio",
       "command": "node",
       "args": [
@@ -122,7 +122,7 @@ Claude Code（`<工程根>/.mcp.json`）：
 Codex（`<工程根>/.codex/config.toml`，`startup_timeout_sec` / `tool_timeout_sec` 已放宽以免误杀 `wait` / `invoke`）：
 
 ```toml
-[mcp_servers.game-mcp]
+[mcp_servers.GAP]
 command = "node"
 args = ["/Users/bianxueming/Unity/lianlian-game/Tools/game-mcp/dist/game-mcp.js", "--project", "/Users/bianxueming/Unity/lianlian-game"]
 startup_timeout_sec = 20
@@ -289,7 +289,7 @@ await client.close(); // 关 stdin 会让网关主动断桥，不占单连接名
 | `NODE_OCCLUDED` | 目标控件被弹窗 / 其他窗口遮挡 | 先 `game_observe` 看窗口栈与 `hints`，按用户意图处理遮挡 |
 | `POLICY_DENIED` | 命中策略或风险确认闸 | 看 `hint`；高风险需用户同意后带 `confirm: true`；不要自行改策略绕过 |
 | `UNSUPPORTED`（screenshot） | 桥尚未实装截图（M9 T9.1） | 如实报告，纯文本路径靠 `game_observe` 已足够，不要伪造 |
-| 客户端看不到 `game-mcp` | 未构建 `dist/`、未点批准/信任、配置指向旧路径 | 跑 `npm run build` + `init --dry-run` + `doctor`；WorkBuddy 需在连接器管理页点「信任」 |
+| 客户端看不到 `GAP` | 未构建 `dist/`、未点批准/信任、配置指向旧路径 | 跑 `npm run build` + `init --dry-run` + `doctor`；WorkBuddy 需在连接器管理页点「信任」 |
 
 ---
 

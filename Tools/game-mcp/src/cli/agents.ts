@@ -12,7 +12,8 @@ import path from 'node:path';
 export type AgentId = 'claude-code' | 'codex' | 'workbuddy' | 'antigravity' | 'generic';
 export type ConfigScope = 'project' | 'user';
 
-export const SERVER_KEY = 'game-mcp';
+/** 各 IDE 客户端 mcpServers 配置里的条目名；网关自身的包名/命令名仍是 game-mcp。 */
+export const SERVER_KEY = 'GAP';
 
 export interface AgentContext {
   projectRoot: string;
@@ -55,7 +56,7 @@ export const AGENT_ADAPTERS: AgentAdapter[] = [
     defaultScope: 'project',
     configPath: (scope, ctx) =>
       scope === 'project' ? path.join(ctx.projectRoot, '.codex', 'config.toml') : path.join(ctx.home, '.codex', 'config.toml'),
-    notes: ['项目级 .codex/config.toml 只在「受信任的项目」里生效', '也可以用 `codex mcp add game-mcp -- node <dist> --project <root>`'],
+    notes: ['项目级 .codex/config.toml 只在「受信任的项目」里生效', '也可以用 `codex mcp add GAP -- node <dist> --project <root>`'],
   },
   {
     id: 'workbuddy',
@@ -66,7 +67,7 @@ export const AGENT_ADAPTERS: AgentAdapter[] = [
     configPath: (_scope, ctx) => path.join(ctx.home, '.workbuddy', 'mcp.json'),
     notes: [
       '写的是 ~/.workbuddy/mcp.json（不是 .mcp.json）',
-      '新 MCP 不会自动生效：在连接器管理页右上角打开「自定义连接器」，对 game-mcp 点「信任」',
+      '新 MCP 不会自动生效：在连接器管理页右上角打开「自定义连接器」，对 GAP 点「信任」',
     ],
   },
   {

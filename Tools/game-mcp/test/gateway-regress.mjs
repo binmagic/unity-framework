@@ -401,10 +401,10 @@ async function main() {
     check('init 写 .mcp.json', initReal.status === 0 && fs.existsSync(mcpJsonPath), initReal.stdout.slice(0, 300));
     if (fs.existsSync(mcpJsonPath)) {
       const config = JSON.parse(fs.readFileSync(mcpJsonPath, 'utf8'));
-      const entry = config.mcpServers?.['game-mcp'];
+      const entry = config.mcpServers?.['GAP'];
       check('.mcp.json 条目指向本 dist 与工程根', entry?.command === 'node' && entry?.args?.[0] === distEntry && entry?.args?.[2] === projectMain, JSON.stringify(entry));
     }
-    check('init 写 .codex/config.toml', fs.existsSync(codexPath) && fs.readFileSync(codexPath, 'utf8').includes('[mcp_servers.game-mcp]'), '');
+    check('init 写 .codex/config.toml', fs.existsSync(codexPath) && fs.readFileSync(codexPath, 'utf8').includes('[mcp_servers.GAP]'), '');
     check('init 写根 CLAUDE.md 带标记块', fs.existsSync(claudeMdPath) && fs.readFileSync(claudeMdPath, 'utf8').includes('<!-- game-agent:begin -->'), '');
     check('init 不创建 AGENTS.md', !fs.existsSync(path.join(projectMain, 'AGENTS.md')), '');
     check('init 打印可粘贴短桩片段', initReal.stdout.includes('不创建也不修改 AGENTS.md') && initReal.stdout.includes('先调 `game_help`'), initReal.stdout.slice(-300));
@@ -422,8 +422,8 @@ async function main() {
     check('init --remove 清掉短桩与条目',
       initRemove.status === 0 &&
       !fs.existsSync(claudeMdPath) &&
-      !readIfExists(mcpJsonPath).includes('game-mcp') &&
-      !readIfExists(codexPath).includes('mcp_servers.game-mcp'),
+      !readIfExists(mcpJsonPath).includes('GAP') &&
+      !readIfExists(codexPath).includes('mcp_servers.GAP'),
       initRemove.stdout.slice(0, 300));
     check('init --remove 不碰 AGENTS.md', !fs.existsSync(path.join(projectMain, 'AGENTS.md')), '');
 
