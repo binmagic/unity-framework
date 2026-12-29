@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentQuery、GameAgentInvoke、GameAgentCapture、GameAgentLog
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentQuery、GameAgentInvoke、GameAgentCapture、GameAgentRecord、GameAgentLog
  * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
  * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -165,6 +165,15 @@ public static class GameAgentPump
     public static bool HasConnection
     {
         get { return activeConnection != null; }
+    }
+
+    /// <summary>
+    /// 给 Editor 侧能力（录制 / 回放）用的运行时上下文。桥未运行时返回一个空 token 的等价实例
+    /// ——只读快照只需要 GameId / NowMs / IsPaused，不需要 token（token 只在 hello 握手时用）。
+    /// </summary>
+    public static IGameAgentContext CreateContext()
+    {
+        return context ?? new PumpContext();
     }
 
     /// <summary>桥本次运行的时长（毫秒），未运行为 0。</summary>
@@ -333,6 +342,7 @@ public static class GameAgentPump
             GameAgentInvoke.Reset();
             GameAgentQuery.Reset();
             GameAgentCapture.Reset();
+            GameAgentRecord.Reset();
             GameAgentSession.Cleanup();
             return;
         }
@@ -379,6 +389,7 @@ public static class GameAgentPump
         GameAgentInvoke.Reset();
         GameAgentQuery.Reset();
         GameAgentCapture.Reset();
+        GameAgentRecord.Reset();
         GameAgentSession.Cleanup();
 
         Idempotency.Clear();
@@ -630,6 +641,7 @@ public static class GameAgentPump
         {
             string key = idempotencyKey;
             GameAgentConnection target = connection;
+            GameAgentRequest recorded = request;
             deferredSend = deferred =>
             {
                 if (deferred == null)
@@ -641,6 +653,10 @@ public static class GameAgentPump
                 {
                     StoreIdempotent(key, deferred);
                 }
+
+                // 录制必须在发出前：延迟回执是 act / wait / invoke 的唯一响应路径，
+                // 只挂同步响应会漏掉全部动作。
+                GameAgentRecord.Observe(recorded, deferred);
 
                 target.Send(deferred);
             };
@@ -668,6 +684,10 @@ public static class GameAgentPump
 
         if (response != null)
         {
+            // 同步响应路径（hello / ping / observe / events / query / manifest / describe）。
+            // act / wait / invoke 走上面的 deferredSend，那才是它们的响应路径。
+            GameAgentRecord.Observe(request, response);
+
             connection.Send(response);
         }
 

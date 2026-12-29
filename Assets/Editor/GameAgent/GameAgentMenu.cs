@@ -1,7 +1,8 @@
 /**
- * [INPUT]: 依赖 UnityEditor(MenuItem/EditorUtility)、GameAgentPump、GameAgentProtocol、GameAgentSession、GameAgentJson
- * [OUTPUT]: 对外提供 Tools/Game Agent 菜单：启用开关、查看端口与会话、允许 gm.*、导出 manifest 快照、重启桥、详细日志开关
- * [POS]: game-mcp 桥的人工入口。开关与 allowGm 走 EditorPrefs（不从网络侧设置）；导出物落 Logs/game-agent/（Temp 会被 Unity 清空）
+ * [INPUT]: 依赖 UnityEditor(MenuItem/EditorUtility/EditorApplication)、GameAgentPump、GameAgentProtocol、GameAgentSession、GameAgentRecord、GameAgentReplay、GameAgentJson
+ * [OUTPUT]: 对外提供 Tools/Game Agent 菜单：启用开关、查看端口与会话、允许 gm.*、导出 manifest 快照、重启桥、详细日志开关、录制动作序列 / 丢弃录制 / 回放脚本
+ * [POS]: game-mcp 桥的人工入口。开关与 allowGm 走 EditorPrefs（不从网络侧设置）；录制与回放同样只走菜单（T9.2）；
+ *        导出物落 Logs/game-agent/（Temp 会被 Unity 清空），回放脚本落 Tools/game-mcp/replays/
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 
@@ -17,6 +18,7 @@ public static class GameAgentMenu
     private const string EnabledPath = MenuRoot + "启用";
     private const string AllowGmPath = MenuRoot + "允许 gm.*";
     private const string VerbosePath = MenuRoot + "详细日志";
+    private const string RecordingPath = MenuRoot + "录制动作序列";
 
     private const string ManifestDirectory = "Logs/game-agent";
     private const string ManifestFileName = "manifest-snapshot.json";
@@ -98,8 +100,7 @@ public static class GameAgentMenu
     }
 
     [MenuItem(MenuRoot + "导出 manifest 快照", false, 140)]
-    private static void ExportManifestSnapshot()
-    {
+    private static void ExportManifestSnapshot()    {
         string directory = Path.Combine(GameAgentSession.ProjectRoot, ManifestDirectory);
         string path = Path.Combine(directory, ManifestFileName);
 
@@ -161,5 +162,109 @@ public static class GameAgentMenu
         {
             GameAgentLog.Error("导出 manifest 快照失败: " + e.Message);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 录制 / 回放（M9 T9.2）
+    // ------------------------------------------------------------------
+
+    [MenuItem(RecordingPath, false, 160)]
+    private static void ToggleRecording()
+    {
+        if (GameAgentRecord.IsRecording)
+        {
+            string name = EditorUtility.SaveFilePanel(
+                "保存回放脚本", GameAgentRecord.ScriptDirectory ?? "", "replay", "json");
+            if (string.IsNullOrEmpty(name))
+            {
+                // 用户取消保存：保持录制，不静默丢数据。
+                GameAgentLog.Info("已取消保存，录制仍在进行");
+                return;
+            }
+
+            // SaveFilePanel 给的是绝对路径，落盘只取文件名（脚本目录固定）。
+            string fileName = Path.GetFileName(name);
+            string path = GameAgentRecord.Stop(fileName);
+            if (path == null)
+            {
+                EditorUtility.DisplayDialog("录制", "没有录到任何动作，未写脚本。", "好");
+                return;
+            }
+
+            EditorUtility.DisplayDialog("录制", "已录制 " + fileName + "\n\n" + path, "好");
+            EditorUtility.RevealInFinder(path);
+            return;
+        }
+
+        if (!EditorApplication.isPlaying)
+        {
+            EditorUtility.DisplayDialog("录制", "录制需要在播放态进行（桥要能取到界面快照）。", "好");
+            return;
+        }
+
+        GameAgentRecord.Start();
+    }
+
+    [MenuItem(RecordingPath, true)]
+    private static bool ToggleRecordingValidate()
+    {
+        Menu.SetChecked(RecordingPath, GameAgentRecord.IsRecording);
+        return true;
+    }
+
+    [MenuItem(MenuRoot + "丢弃录制", false, 161)]
+    private static void DiscardRecording()
+    {
+        GameAgentRecord.Discard();
+    }
+
+    [MenuItem(MenuRoot + "丢弃录制", true)]
+    private static bool DiscardRecordingValidate()
+    {
+        return GameAgentRecord.IsRecording;
+    }
+
+    [MenuItem(MenuRoot + "回放脚本…", false, 162)]
+    private static void ReplayScript()
+    {
+        if (!EditorApplication.isPlaying)
+        {
+            EditorUtility.DisplayDialog("回放", "回放需要在播放态进行。", "好");
+            return;
+        }
+
+        string path = EditorUtility.OpenFilePanel(
+            "选择回放脚本", GameAgentRecord.ScriptDirectory ?? "", "json");
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        GameAgentFault fault;
+        bool started = GameAgentReplay.Start(path, report =>
+        {
+            bool ok = report["ok"].AsBool(false);
+            string summary = (ok ? "PASS" : "FAIL") +
+                "\n完成 " + report["completed"].AsLong(0) + "/" + report["steps"].AsLong(0) + " 步";
+            if (!ok)
+            {
+                summary += "\n\n" + report["failure"].AsString("?");
+            }
+
+            EditorUtility.DisplayDialog("回放结果", summary, "好");
+        }, out fault);
+
+        if (!started)
+        {
+            EditorUtility.DisplayDialog("回放",
+                "无法开始回放：\n\n" + (fault == null ? "未知原因" : fault.Code + "\n" + fault.Message) +
+                (fault != null && !string.IsNullOrEmpty(fault.Hint) ? "\n\n" + fault.Hint : ""), "好");
+        }
+    }
+
+    [MenuItem(MenuRoot + "回放脚本…", true)]
+    private static bool ReplayScriptValidate()
+    {
+        return EditorApplication.isPlaying && !GameAgentReplay.IsRunning;
     }
 }
