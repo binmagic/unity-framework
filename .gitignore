@@ -124,6 +124,9 @@ Assets/_Art_Tmp.meta
 Tools/game-mcp/node_modules
 Tools/game-mcp/dist
 
+# --- game-mcp 验收录制的回放脚本（每次验收重录，内容随界面变化）---
+Tools/game-mcp/replays/
+
 # =============== #
 #    xlsx2json    #
 # =============== #
