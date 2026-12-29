@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentQuery、GameAgentInvoke、GameAgentLog
+ * [INPUT]: 依赖 UnityEditor(EditorApplication/AssemblyReloadEvents/EditorPrefs/PlayerSettings)、GameAgentServer、GameAgentProtocol、GameAgentSession、GameAgentLua、GameAgentObserve、GameAgentAct、GameAgentEvents、GameAgentWait、GameAgentQuery、GameAgentInvoke、GameAgentCapture、GameAgentLog
  * [OUTPUT]: 对外提供 GameAgentPump（开关、生命周期钩子、主线程泵、请求队列、deadline、幂等缓存、hello 门禁、暂停门禁）
  * [POS]: game-mcp 桥的唯一有状态组件。不建 MonoBehaviour，用 EditorApplication.update 做主线程泵；socket 线程只做 IO 与 JSON 解析
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -332,6 +332,7 @@ public static class GameAgentPump
             GameAgentWait.Reset();
             GameAgentInvoke.Reset();
             GameAgentQuery.Reset();
+            GameAgentCapture.Reset();
             GameAgentSession.Cleanup();
             return;
         }
@@ -377,6 +378,7 @@ public static class GameAgentPump
         GameAgentWait.Reset();
         GameAgentInvoke.Reset();
         GameAgentQuery.Reset();
+        GameAgentCapture.Reset();
         GameAgentSession.Cleanup();
 
         Idempotency.Clear();
@@ -507,6 +509,17 @@ public static class GameAgentPump
             GameAgentLog.Error("invoke 推进异常: " + e.Message);
         }
 
+        // screenshot 放在最后：抓帧要占主线程（编码 JPEG + base64），
+        // 放前面会挤掉同帧 act / wait 的推进预算。
+        try
+        {
+            GameAgentCapture.Tick();
+        }
+        catch (Exception e)
+        {
+            GameAgentLog.Error("screenshot 推进异常: " + e.Message);
+        }
+
         if (Queue.IsEmpty)
         {
             return;
@@ -609,10 +622,11 @@ public static class GameAgentPump
         string response;
         bool closeConnection;
 
-        // act 的回执延后到下一帧泵、wait 的响应延后到条件收敛或超时：
-        // 延迟响应也要进幂等缓存，否则同 requestId 重试会重复注入 / 重复等待。
+        // act 的回执延后到下一帧泵、wait 的响应延后到条件收敛或超时、screenshot 延后到抓帧完成：
+        // 延迟响应也要进幂等缓存，否则同 requestId 重试会重复注入 / 重复等待 / 重复抓帧。
         Action<string> deferredSend = null;
-        if (request != null && (request.Method == "act" || request.Method == "wait" || request.Method == "invoke"))
+        if (request != null && (request.Method == "act" || request.Method == "wait" ||
+                                request.Method == "invoke" || request.Method == "screenshot"))
         {
             string key = idempotencyKey;
             GameAgentConnection target = connection;

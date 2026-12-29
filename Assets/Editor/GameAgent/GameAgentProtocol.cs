@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 GameAgentJson（桥自带 JSON）、GameAgentLog；不依赖 UnityEngine，解析部分可在 socket 线程调用（无可变共享状态）
- * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、hello/ping/observe/events/wait/act 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
- * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M4 实现 hello / ping / observe / events / wait / act(click)，其余 method 回 UNSUPPORTED
+ * [OUTPUT]: 对外提供 GameAgentProtocol（信封编解码、GAP 错误码表与 JSON-RPC 三类码映射、method 只读标记表、全 method 分发）、GameAgentRequest、GameAgentFault、IGameAgentContext
+ * [POS]: game-mcp 桥的协议层。契约来源 Tools/game-mcp/protocol/gap-v1.json（status: frozen，只增不改）；M9 起实现全部 method（含 screenshot）
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 
@@ -525,12 +525,18 @@ public static class GameAgentProtocol
             return;
         }
 
-        // M6 提供 hello / ping / observe / events / wait / act(click/input/set/drag) /
-        // query / manifest / describe / invoke；screenshot 自 M9 起（需前置 spike）。
+        if (request.Method == "screenshot")
+        {
+            GameAgentCapture.TryScreenshot(request, context, deferredSend, out response);
+            return;
+        }
+
+        // M9 起实现 hello / ping / observe / events / wait / act(click/input/set/drag) /
+        // query / manifest / describe / invoke / screenshot。
         response = BuildErrorResponse(request.Id, GameAgentFault.Create(
             "UNSUPPORTED",
             "桥尚未实现 method: " + request.Method,
-            "当前里程碑提供 hello / ping / observe / events / wait / act(click/input/set/drag) / query / manifest / describe / invoke；screenshot 自 M9 起"));
+            "当前里程碑提供 hello / ping / observe / events / wait / act(click/input/set/drag) / query / manifest / describe / invoke / screenshot"));
     }
 
     private static string DispatchHello(GameAgentRequest request, IGameAgentContext context, out bool closeConnection)
