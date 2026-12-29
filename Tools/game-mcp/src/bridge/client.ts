@@ -19,6 +19,17 @@ const DEAD_AFTER_MS = 12000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 20000;
 const CONNECT_TIMEOUT_MS = 5000;
 
+/**
+ * 单消息上限。契约 transport.limits.maxMessageBytes = 8MB，
+ * 但截图走独立上限 screenshotMaxMessageBytes = 16MB。
+ * 桥侧按 16MB 发截图，网关若按 8MB 收会把正常截图判成超限并 close 1009，
+ * 所以这里直接取两者较大值——非截图消息实际远小于 8MB，放宽没有副作用。
+ */
+const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+
+/** 截图要占主线程（抓帧 + JPEG 编码 + base64），网关必须等得比普通只读请求久。 */
+const SCREENSHOT_REQUEST_TIMEOUT_MS = 45000;
+
 export interface BridgeClientOptions {
   projectRoot: string;
   /** GAME_AGENT_SESSION 覆盖。 */
@@ -119,6 +130,7 @@ export class BridgeClient {
       host: '127.0.0.1',
       port: session.port,
       connectTimeoutMs: CONNECT_TIMEOUT_MS,
+      maxMessageBytes: MAX_MESSAGE_BYTES,
     });
 
     this.unsolicited = null;
@@ -198,6 +210,9 @@ export class BridgeClient {
     }
     if (method === 'wait' || method === 'invoke') {
       return 45000;
+    }
+    if (method === 'screenshot') {
+      return SCREENSHOT_REQUEST_TIMEOUT_MS;
     }
     return DEFAULT_REQUEST_TIMEOUT_MS;
   }

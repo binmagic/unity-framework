@@ -385,16 +385,21 @@ export function registerTools(server: McpServer, gateway: Gateway): void {
       title: '截图（增强，可选）',
       description:
         '抓一帧界面并以图片返回。**增强不是前提**：纯文本路径靠 game_observe 就够。' +
-        '桥未实现时回 UNSUPPORTED（M9 起），此时如实报告，不要改用别的方式伪造。',
+        'node 只截某个控件；annotate 画 nodeId 框；maxWidth 降采样（64–7680）。',
       inputSchema: {
         node: z.string().optional().describe('只截某个控件'),
         annotate: z.boolean().optional().describe('画 nodeId 框'),
-        maxWidth: z.number().int().positive().optional().describe('降采样宽度上限'),
+        maxWidth: z.number().int().positive().optional().describe('降采样宽度上限（64–7680）'),
+        requestId: z.string().optional().describe('幂等键（桥侧 TTL 30s / 256 条）'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ node, annotate, maxWidth }) => {
-      const outcome = await readBridge(gateway, 'screenshot', dropUndefined({ node, annotate, maxWidth }));
+    async ({ node, annotate, maxWidth, requestId }) => {
+      const outcome = await readBridge(
+        gateway,
+        'screenshot',
+        dropUndefined({ node, annotate, maxWidth, requestId }),
+      );
       if (!outcome.ok) {
         return errorResult(outcome.payload);
       }
@@ -411,13 +416,28 @@ export function registerTools(server: McpServer, gateway: Gateway): void {
         });
       }
       const rect = data['rect'];
-      const text = `截图 ${mime} · ${Math.round((base64.length * 3) / 4 / 1024)}KB${Array.isArray(rect) ? ` · rect=${JSON.stringify(rect)}` : ''}`;
+      const width = typeof data['width'] === 'number' ? data['width'] : null;
+      const height = typeof data['height'] === 'number' ? data['height'] : null;
+      const quality = typeof data['quality'] === 'number' ? data['quality'] : null;
+      const replayed = data['replayed'] === true;
+      const bytes = Math.round((base64.length * 3) / 4);
+      const sizeText = width !== null && height !== null ? ` · ${width}x${height}` : '';
+      const qualityText = quality !== null ? ` · q${quality}` : '';
+      const text = `截图 ${mime}${sizeText} · ${Math.round(bytes / 1024)}KB${qualityText}${Array.isArray(rect) ? ` · rect=${JSON.stringify(rect)}` : ''}${replayed ? ' · replayed' : ''}`;
       return {
         content: [
           { type: 'image', data: base64, mimeType: mime },
           { type: 'text', text },
         ],
-        structuredContent: { mime, rect: rect ?? null, bytes: Math.round((base64.length * 3) / 4) },
+        structuredContent: {
+          mime,
+          rect: rect ?? null,
+          width,
+          height,
+          quality,
+          bytes,
+          replayed,
+        },
       };
     },
   );

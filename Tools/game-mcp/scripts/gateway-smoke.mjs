@@ -118,7 +118,7 @@ const result = {
   events: false,
   eventsCursor: false,
   waitStable: false,
-  screenshotUnsupported: false,
+  screenshotAvailable: false,
 
   clickNode: false,
   clickAlias: false,
@@ -523,12 +523,19 @@ async function phaseA(client) {
     !waited.isError && waited.structured?.converged === true && Array.isArray(waited.structured?.state?.windows),
   );
 
-  // ---- screenshot（M9 前必须如实回 UNSUPPORTED）----
+  // ---- screenshot（T9.1 落地后必须可用；专门的 17 项验收在 screenshot-smoke.mjs）----
   const shot = await call(client, 'game_screenshot', {});
-  note('screenshot', shot.text.slice(0, 200));
-  result.screenshotUnsupported = shot.isError && codeOf(shot) === 'UNSUPPORTED';
-  if (!result.screenshotUnsupported && !shot.isError) {
-    result.knownIssues.push('桥已实现 screenshot：M7 的 UNSUPPORTED 断言需要更新');
+  note('screenshot', { isError: shot.isError, text: shot.text.slice(0, 200), structured: shot.structured });
+  const shotImage = (shot.res.content ?? []).find((item) => item.type === 'image');
+  result.screenshotAvailable = Boolean(
+    !shot.isError &&
+      shotImage &&
+      typeof shotImage.data === 'string' &&
+      shotImage.data.length > 0 &&
+      shotImage.mimeType === 'image/jpeg',
+  );
+  if (shot.isError) {
+    result.knownIssues.push(`screenshot 不可用: ${codeOf(shot) ?? '?'} ${shot.text.slice(0, 120)}`);
   }
 
   // ---- click：dryRun / 未知节点 / expectSeq 超前 ----

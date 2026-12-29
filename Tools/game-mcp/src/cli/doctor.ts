@@ -155,13 +155,16 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorResult> {
         lines.push(line('!', 'Editor 处于暂停状态：动作会回 GAME_PAUSED，只读仍可用'));
       }
 
-      // 桥在握手能力表里声明了 screenshot，但 M9 前调用会回 UNSUPPORTED——
-      // 声明与实现不一致会骗到 Agent，所以实测一次，如实报告。
+      // 桥在握手能力表里声明了 screenshot；声明与实现不一致会骗到 Agent，所以实测一次，如实报告。
       const shot = await client.request('screenshot', {});
       if (shot.ok) {
-        lines.push(line('✓', 'screenshot 可用'));
+        const data = (shot.result ?? {}) as Record<string, unknown>;
+        const width = typeof data['width'] === 'number' ? data['width'] : '?';
+        const height = typeof data['height'] === 'number' ? data['height'] : '?';
+        const bytes = typeof data['bytes'] === 'number' ? data['bytes'] : 0;
+        lines.push(line('✓', `screenshot 可用（${width}x${height} · ${Math.round(bytes / 1024)}KB）`));
       } else if (shot.error.code === 'UNSUPPORTED') {
-        lines.push(line('!', 'screenshot 未实现（桥回 UNSUPPORTED，M9 的 T9.1 才落地）'));
+        lines.push(line('!', 'screenshot 未实现（桥回 UNSUPPORTED）'));
         lines.push('    影响：纯文本路径不受影响；不要让 Agent 以为截图可用');
       } else {
         lines.push(line('!', `screenshot 探测失败: ${shot.error.code} ${shot.error.message}`));
