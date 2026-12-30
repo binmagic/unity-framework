@@ -144,6 +144,8 @@ end
 
 --- 是否还存在「点了不会把牌槽撑满」的安全牌
 -- 牌槽 ≤2 格时任意点一张都安全；只剩 1 格空位时，新牌必须与牌槽**最后一张**相邻同图案才能消
+-- 注意：这里统计**全部**可选牌（含暗牌）——只用于「是否强制洗牌 / 判负」的兜底，
+--       不对外显示，因此不会泄露暗牌图案；用暗牌凑对是玩家的合法选择。
 function MahjongGame:HasSafeMove()
     if not self.board then return false end
     if #self.tray <= self:GetTrayCapacity() - 2 then return true end
@@ -156,10 +158,11 @@ function MahjongGame:HasSafeMove()
 end
 
 --- 当前可成对数量：可选牌两两同图案 + 能与牌槽**末尾**相邻凑对的牌
+-- 只统计**已翻面**的牌：暗牌图案在棋盘上不可见，计入会直接泄露
 function MahjongGame:GetPossibleMatches()
     if not self.board then return 0 end
     local counts = {}
-    for _, t in ipairs(self.board:GetFreeTiles()) do
+    for _, t in ipairs(self.board:GetRevealedFreeTiles()) do
         counts[t.spriteId] = (counts[t.spriteId] or 0) + 1
     end
     local total = 0
@@ -208,12 +211,14 @@ function MahjongGame:OnTileClicked(tileId)
         return
     end
 
-    DLog("OnTileClicked pick tileId=%d sprite=%d layer=%d trayBefore=%d",
-        tileId, tile.spriteId or 0, tile.layer or 0, #self.tray)
+    DLog("OnTileClicked pick tileId=%d sprite=%d layer=%d faceDown=%s trayBefore=%d",
+        tileId, tile.spriteId or 0, tile.layer or 0, tostring(tile.faceDown == true), #self.tray)
     self:PushSnapshot()
 
     -- 1) 从棋盘移入牌槽**末尾**（牌槽内保持放入顺序，不排序）
     --    先摘下棋盘节点拿到世界坐标，再交给牌槽视图做飞行动画
+    --    暗牌：飞行途中仍是牌背，落位后才翻面（牌槽视图按 faceDown 处理）
+    local wasFaceDown = tile.faceDown == true
     local worldPos, lossy = nil, nil
     if self.view then worldPos, lossy = self.view:DetachTile(tileId) end
     self.board:RemoveTile(tileId)
@@ -232,7 +237,7 @@ function MahjongGame:OnTileClicked(tileId)
             self.trayView:FlyFrom(worldPos, lossy, tile.spriteId, tileId, flyIndex, function()
                 -- 落位后按当前牌槽状态刷新一次（期间可能已被消除 / 撤销）
                 if self.trayView then self.trayView:SetTray(self.tray) end
-            end)
+            end, wasFaceDown)
         end
     end
 
@@ -334,11 +339,12 @@ function MahjongGame:GetTrayTail()
 end
 
 --- 计算提示：优先提示能与牌槽**末尾**那张相邻凑对的牌，其次提示可选牌中的一对
+--- 只在**已翻面**的牌里找：提示暗牌等于直接泄露它的图案
 ---@return table 提示的牌数组
 ---@return number|nil 需要同步高亮的牌槽格（1..4），仅「与牌槽末尾凑对」时返回
 function MahjongGame:FindHintTiles()
     if not self.board then return {}, nil end
-    local free = self.board:GetFreeTiles()
+    local free = self.board:GetRevealedFreeTiles()
     local bySprite = {}
     for _, t in ipairs(free) do
         local list = bySprite[t.spriteId]
@@ -626,6 +632,93 @@ function MahjongGame:DebugRefreshTopLayer()
     self:BroadcastPossible()
     self:BroadcastHud()
     return changed
+end
+
+--[[ ============ Debug：暗牌（牌背朝上） ============ ]]
+
+--- Debug：把最高层的牌全部设为暗牌；返回被改动的张数
+-- 暗牌数量与位置的正式来源暂未接入（配表待定），这里只提供调试入口便于验证表现
+function MahjongGame:DebugDarkenTopLayer()
+    if not self.board then
+        DLog("DebugDarkenTopLayer ignored: board is nil")
+        return 0
+    end
+    local top = self.board:GetTopLayer()
+    if top == nil then
+        DLog("DebugDarkenTopLayer: board is empty")
+        return 0
+    end
+    local changed = self.board:SetLayerFaceDown(top, true)
+    if changed <= 0 then
+        DLog("DebugDarkenTopLayer: top layer already face down")
+        return 0
+    end
+    -- 暗牌不参与可配对统计与提示，改动后必须重算，否则 HUD 与提示会停在旧结果
+    self.board:RecalcAfterRemoval()
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugDarkenTopLayer changed=%d faceDown=%d", changed, self.board:GetFaceDownCount())
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return changed
+end
+
+--- Debug：把所有暗牌翻回明牌；返回被改动的张数
+function MahjongGame:DebugRevealAll()
+    if not self.board then
+        DLog("DebugRevealAll ignored: board is nil")
+        return 0
+    end
+    local changed = 0
+    for _, id in ipairs(self.board.tileOrder) do
+        if self.board.tiles[id].faceDown then
+            self.board.tiles[id].faceDown = false
+            changed = changed + 1
+        end
+    end
+    if changed <= 0 then
+        DLog("DebugRevealAll: no face-down tile")
+        return 0
+    end
+    self.board:RecalcAfterRemoval()
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugRevealAll changed=%d", changed)
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return changed
+end
+
+--[[ ============ Debug：特殊牌替换 ============ ]]
+
+--- Debug：随机把最高层的一张牌替换成指定种类的特殊牌；返回被替换的牌 id（nil 表示无候选）
+-- kind 取自 Board:GetSpecialKinds() 的 key
+function MahjongGame:DebugReplaceRandomTopTile(kind)
+    if not self.board then
+        DLog("DebugReplaceRandomTopTile ignored: board is nil")
+        return nil
+    end
+    local id = self.board:ReplaceRandomTopTile(kind)
+    if not id then
+        DLog("DebugReplaceRandomTopTile: no candidate kind=%s", tostring(kind))
+        return nil
+    end
+    -- 暗牌不参与可配对统计与提示，替换后必须重算，否则 HUD 与提示停在旧结果
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugReplaceRandomTopTile kind=%s id=%d faceDown=%d", tostring(kind), id, self.board:GetFaceDownCount())
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return id
 end
 
 function MahjongGame:Destroy()

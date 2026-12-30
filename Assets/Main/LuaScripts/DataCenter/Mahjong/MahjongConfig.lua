@@ -167,6 +167,7 @@ local function ensureSprites()
         avatars = {},       -- [spriteId] = path
         avatarCount = 0,
         cell = nil,
+        back = nil,         -- 暗牌牌背（kind=back），缺表时回退到 Empty 占位图
     }
     local lc = LC()
     local ok = pcall(function()
@@ -190,6 +191,8 @@ local function ensureSprites()
                 if sid > spriteCache.avatarCount then spriteCache.avatarCount = sid end
             elseif kind == "cell" then
                 spriteCache.cell = path
+            elseif kind == "back" then
+                spriteCache.back = path
             end
         end)
     end)
@@ -249,6 +252,24 @@ end
 
 function MahjongConfig.GetCellSpritePath()
     return ensureSprites().cell
+end
+
+--[[ ============ 暗牌牌背 ============ ]]
+-- 牌背图：优先读 mahjong_sprite 中 kind=back 的记录；
+-- 缺表 / 缺行时回退到工程内已有的 Empty 占位图（美术补图后只需在表里加一行 kind=back）。
+local BACK_FALLBACK = {
+    classic = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/TileEmpty/Tile Classic Empty.png",
+    simple  = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/TileEmpty/Tile Simple Empty.png",
+}
+local BACK_FALLBACK_DEFAULT = BACK_FALLBACK.classic
+
+--- 牌背资源路径；永远返回非空路径（缺表时回退占位图）
+function MahjongConfig.GetBackSpritePath(themeIdx)
+    local c = ensureSprites()
+    if c.back and c.back ~= "" then return c.back end
+    local t = themeAt(themeIdx)
+    local name = t and t.name or nil
+    return BACK_FALLBACK[name] or BACK_FALLBACK_DEFAULT
 end
 
 --[[ ============ 成就定义表（mahjong_achievement） ============ ]]

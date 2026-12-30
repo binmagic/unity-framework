@@ -80,11 +80,14 @@ function MahjongBoard:CalcNeighbors(r, c)
 end
 
 -- 牌：占 2x2（左上 parentCell）；id 可选，撤销恢复时复用原 id
+-- faceDown：暗牌（牌背朝上）。暗牌仍参与遮挡、仍可点入牌槽，但牌面在棋盘上不可见，
+--           因此不进入「可配对 / 提示」统计（避免泄露图案）；入槽后翻面才参与配对。
 function MahjongBoard:CreateTile(r, c, layer, id)
     local tileId = id or self.nextId
     local tile = {
         id = tileId, row = r, col = c, layer = layer,
         spriteId = 0, groupId = 0, excluded = false,
+        faceDown = false,
         occupied = {}, rawOver = {}, rawLeft = {}, rawRight = {},
         view = nil,
     }
@@ -180,14 +183,98 @@ function MahjongBoard:GetFreeTiles()
     return out
 end
 
+--[[ ============ 特殊牌种类表 ============ ]]
+-- Debug 面板「替换」下拉列表的选项来源，同时是替换动作的分发依据。
+-- 约定：key 用英文常量，name 是下拉里显示给开发者看的中文名。
+-- 新增一种特殊牌时：
+--   1. 在 SPECIAL_KINDS 里加一条
+--   2. 在 ApplySpecialKind 里加对应分支（改牌对象，不是只换贴图）
+--   3. 若该牌有外观差异，在 MahjongView:CreateTileView / RefreshSprites 里按牌字段判断
+MahjongBoard.SPECIAL_KINDS = {
+    { key = "dark", name = "暗牌" },
+}
+
+--- 特殊牌种类列表（按声明顺序），供 Debug 面板填充下拉
+function MahjongBoard:GetSpecialKinds()
+    return MahjongBoard.SPECIAL_KINDS
+end
+
+--- 把指定牌替换成某种特殊牌；返回是否真的发生了改动
+-- 已具备该特殊属性的牌不算改动（避免「点了没反应」却提示成功）
+function MahjongBoard:ApplySpecialKind(id, kind)
+    local t = self.tiles[id]
+    if not t then return false end
+    if kind == "dark" then
+        if t.faceDown then return false end
+        t.faceDown = true
+        return true
+    end
+    return false
+end
+
+--[[ ============ 暗牌（牌背朝上） ============ ]]
+-- 暗牌规则：
+--   1. 暗牌仍占格、仍参与遮挡，可选性沿用 IsFreeToMatch（与明牌完全一致）
+--   2. 暗牌在棋盘上牌面不可见，因此**不进入**可配对统计与提示（否则等于泄露图案）
+--   3. 暗牌被点入牌槽后才翻面，翻面后按牌槽相邻规则正常配对
+--   4. 暗牌的真实图案与明牌一样由 FillSprites 分配，因此不破坏构造性可解
+
+--- 是否暗牌
+function MahjongBoard:IsFaceDown(t)
+    return t ~= nil and t.faceDown == true
+end
+
+--- 设置单张牌的暗牌状态；返回是否成功
+function MahjongBoard:SetFaceDown(id, flag)
+    local t = self.tiles[id]
+    if not t then return false end
+    t.faceDown = flag == true
+    return true
+end
+
+--- 当前暗牌张数
+function MahjongBoard:GetFaceDownCount()
+    local n = 0
+    for _, id in ipairs(self.tileOrder) do
+        if self.tiles[id].faceDown then n = n + 1 end
+    end
+    return n
+end
+
+--- 把指定层的所有牌设为暗牌 / 明牌；返回被改动的张数
+function MahjongBoard:SetLayerFaceDown(layer, flag)
+    local n = 0
+    for _, id in ipairs(self.tileOrder) do
+        local t = self.tiles[id]
+        if t.layer == layer and t.faceDown ~= (flag == true) then
+            t.faceDown = flag == true
+            n = n + 1
+        end
+    end
+    return n
+end
+
+--- 已翻面（明牌）且物理可选的牌：提示与「可配对数」只能用这一批，避免泄露暗牌图案
+function MahjongBoard:GetRevealedFreeTiles()
+    local out = {}
+    for _, id in ipairs(self.tileOrder) do
+        local tile = self.tiles[id]
+        if tile and not tile.faceDown and self:IsFreeToMatch(tile) then
+            out[#out + 1] = tile
+        end
+    end
+    return out
+end
+
 function MahjongBoard:CanMatch(t1, t2)
     if not t1 or not t2 or t1 == t2 then return false end
     return t1.spriteId == t2.spriteId or (t1.groupId ~= 0 and t1.groupId == t2.groupId)
 end
 
 -- 所有可行配对（忠实还原 PossibleMatches）
+-- 只统计**已翻面**的可选牌：暗牌在棋盘上牌面不可见，计入等于泄露图案
 function MahjongBoard:CalcPossibleMatches()
-    local free = self:GetFreeTiles()
+    local free = self:GetRevealedFreeTiles()
     local pairs = {}
     for i = 1, #free do
         for j = i + 1, #free do
@@ -341,7 +428,8 @@ function MahjongBoard:Snapshot(score, combo)
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
         tiles[#tiles + 1] = {id = id, row = t.row, col = t.col, layer = t.layer,
-                             spriteId = t.spriteId, groupId = t.groupId}
+                             spriteId = t.spriteId, groupId = t.groupId,
+                             faceDown = t.faceDown == true}
     end
     return {score = score, combo = combo or 0, tiles = tiles}
 end
@@ -363,6 +451,7 @@ function MahjongBoard:Restore(snapshot)
             t.spriteId = rec.spriteId
             t.groupId = rec.groupId
             t.excluded = false
+            t.faceDown = rec.faceDown == true
         end
     end
     for _, id in ipairs(self.tileOrder) do self:CacheRawBlockers(self.tiles[id]) end
@@ -554,6 +643,30 @@ end
 
 function MahjongBoard:GetTileCount() return #self.tileOrder end
 
+--- 随机把最高层的一张牌替换成指定种类的特殊牌
+-- 只在「还没具备该特殊属性」的牌里随机挑，这样每次点击都必然产生可见变化；
+-- 若最高层已全部是该属性，则返回 nil（调用方据此提示「已无可替换的牌」）
+-- 返回被替换的牌 id；无候选返回 nil
+function MahjongBoard:ReplaceRandomTopTile(kind)
+    local top = self:GetTopLayer()
+    if top == nil then return nil end
+    local ids = {}
+    for _, id in ipairs(self.tileOrder) do
+        local t = self.tiles[id]
+        if t and t.layer == top then
+            -- 暗牌：只有还不是暗牌的才算候选
+            if kind ~= "dark" or not t.faceDown then
+                ids[#ids + 1] = id
+            end
+        end
+    end
+    if #ids == 0 then return nil end
+    local pick = ids[math.random(#ids)]
+    if not self:ApplySpecialKind(pick, kind) then return nil end
+    self:RecalcAfterRemoval()
+    return pick
+end
+
 -- 单张牌被点入牌槽后：重算遮挡缓存与可行配对
 function MahjongBoard:RecalcAfterRemoval()
     for _, id in ipairs(self.tileOrder) do self:CacheRawBlockers(self.tiles[id]) end
@@ -572,10 +685,15 @@ function MahjongBoard:ShuffleRemaining(prioritySprites)
     self:ShuffleTable(sprites)
 
     -- 把牌槽里已有图案优先换到当前可选牌上
+    -- 暗牌排在明牌之后：玩家看不见暗牌图案，优先把可配的牌放到看得见的位置
     if prioritySprites and #prioritySprites > 0 then
         local idxOf = {}
         for i, id in ipairs(self.tileOrder) do idxOf[id] = i end
-        local free = self:GetFreeTiles()
+        local free = {}
+        for _, t in ipairs(self:GetRevealedFreeTiles()) do free[#free + 1] = t end
+        for _, t in ipairs(self:GetFreeTiles()) do
+            if t.faceDown then free[#free + 1] = t end
+        end
         local usedPos = {}
         for _, rec in ipairs(prioritySprites) do
             local fi = nil

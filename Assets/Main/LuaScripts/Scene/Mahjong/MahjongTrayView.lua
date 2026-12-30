@@ -163,7 +163,8 @@ end
 ---@param tileId number 牌 id（飞行期间隐藏槽内正式牌面）
 ---@param slotIndex number 目标槽位（1..4）
 ---@param onDone fun()|nil 落位回调
-function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotIndex, onDone)
+---@param faceDown boolean|nil 暗牌：飞行途中显示牌背，落位后由 ApplyTray 换成正面（翻开）
+function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotIndex, onDone, faceDown)
     if not self.panel or not self.panelRT or worldPos == nil then
         if onDone then onDone() end
         return
@@ -185,7 +186,12 @@ function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotInd
     local raw = go:AddComponent(UnityImage)
     raw.raycastTarget = false
     local img = self.uiContainer:AddComponent(UIImage, go)
-    Assets.LoadTileSprite(img, spriteId)
+    -- 暗牌飞行途中保持牌背，落位后槽内才换成正面，形成「翻开」的观感
+    if faceDown then
+        Assets.LoadBackSprite(img)
+    else
+        Assets.LoadTileSprite(img, spriteId)
+    end
     go.transform:SetAsLastSibling()
     -- 关键：创建当帧就摆到起点。NewRect 默认放在面板中心（也就是牌槽位置），
     -- 若等下一帧补间回调再挪回去，就会出现「牌先出现在格子里，然后又飞一遍」。

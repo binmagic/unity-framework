@@ -1,13 +1,50 @@
 --[[
 -- 麻将 Debug 面板 - 视图
--- 左上角开关按钮 + 模态面板。面板内当前提供三个调试按钮：
+-- 左上角开关按钮 + 模态面板。面板内当前提供五个调试按钮 + 一个「替换」组合：
 --   清理  清除棋盘最高层的所有牌
 --   新建  按牌板规则在最高层之上再加一层
 --   刷新  重新生成最高层所有牌的图案（改牌对象，不只是换贴图）
+--   暗牌  把最高层的牌全部设为暗牌（牌背朝上）
+--   翻明  把所有暗牌翻回明牌
+--   替换  下拉选一种特殊牌 + 按钮：随机把最高层一张牌替换成该特殊牌
 -- 结果通过 StatusText 回显（同时打日志），方便在 Editor 里确认生效。
+--
+-- 关于下拉：SpecialDropdown 是 prefab 里的完整 TMP_Dropdown 节点树
+-- （Label / Arrow / Template[ScrollRect+RectMask2D] / Content / Item），
+-- 与 lianlian 分支 LianLianDebug.prefab 的 MoveTypeDropdown 同构。
+-- 这里只做 AddComponent 包装 + 填充选项，外观调整直接改 prefab。
 --]]
 local MahjongDebugView = BaseClass("MahjongDebugView", UIBaseView)
 local base = UIBaseView
+
+--- 用 ctrl 提供的特殊牌种类填充下拉，并记录 key 顺序
+function MahjongDebugView:FillDropdown()
+    if not self.dropdown then return end
+    local dd = self.dropdown.unity_dropdown
+    if not dd then return end
+    self.kindKeys = {}
+    local ctrl = self.ctrl
+    local kinds = ctrl and ctrl:GetSpecialKinds() or nil
+    if not kinds or #kinds == 0 then
+        Logger.LogError("[MahjongDebug] 特殊牌种类为空，下拉无可选项")
+        return
+    end
+    -- 包装类 UITMPDropdown 只提供 Clear/AddWithText，ClearOptions 与 RefreshShownValue 走原生组件
+    self.dropdown:Clear()
+    for i, k in ipairs(kinds) do
+        self.kindKeys[i] = k.key
+        self.dropdown:AddWithText(tostring(k.name))
+    end
+    self.dropdown:SetValueWithoutNotify(0)
+    dd:RefreshShownValue()
+end
+
+--- 当前下拉选中的特殊牌 key
+function MahjongDebugView:GetSelectedKind()
+    if not self.dropdown then return nil end
+    local idx = self.dropdown:GetValue() + 1
+    return self.kindKeys and self.kindKeys[idx] or nil
+end
 
 function MahjongDebugView:OnCreate()
     base.OnCreate(self)
@@ -21,7 +58,16 @@ function MahjongDebugView:ComponentDefine()
     self.clearBtn = self:AddComponent(UIButton, "Panel/Content/ClearBtn")
     self.newBtn = self:AddComponent(UIButton, "Panel/Content/NewBtn")
     self.refreshBtn = self:AddComponent(UIButton, "Panel/Content/RefreshBtn")
+    self.darkBtn = self:AddComponent(UIButton, "Panel/Content/DarkBtn")
+    self.revealBtn = self:AddComponent(UIButton, "Panel/Content/RevealBtn")
     self.statusText = self:AddComponent(UITextMeshProUGUIEx, "Panel/Content/StatusText")
+
+    -- 替换：下拉 + 按钮（TMP_Dropdown 组件已在 prefab 里，UITMPDropdown 包装即可）
+    self.replaceBtn = self:AddComponent(UIButton, "Panel/Content/ReplaceBtn")
+    self.dropdown = self:AddComponent(UITMPDropdown, "Panel/Content/SpecialDropdown")
+    if not self.dropdown then
+        Logger.LogError("[MahjongDebug] Panel/Content/SpecialDropdown 缺少 TMP_Dropdown 组件")
+    end
 
     -- 默认收起面板，只留左上角开关按钮
     self._open = false
@@ -42,6 +88,16 @@ function MahjongDebugView:ComponentDefine()
     if self.refreshBtn then
         self.refreshBtn:SetOnClick(BindCallback(self, self.OnRefreshClick))
     end
+    if self.darkBtn then
+        self.darkBtn:SetOnClick(BindCallback(self, self.OnDarkClick))
+    end
+    if self.revealBtn then
+        self.revealBtn:SetOnClick(BindCallback(self, self.OnRevealClick))
+    end
+    if self.replaceBtn then
+        self.replaceBtn:SetOnClick(BindCallback(self, self.OnReplaceClick))
+    end
+    self:FillDropdown()
     self:SetStatus("")
 end
 
@@ -90,6 +146,61 @@ function MahjongDebugView:OnRefreshClick()
     local msg = n > 0 and string.format("已刷新最上层 %d 张牌面", n) or "最上层没有牌"
     Logger.Log("[MahjongDebug] " .. msg)
     self:SetStatus(msg)
+end
+
+--- 暗牌：把最高层的牌全部设为暗牌（牌背朝上）
+function MahjongDebugView:OnDarkClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local n = ctrl:DarkenTopLayer()
+    local msg = n > 0 and string.format("已把最上层 %d 张牌设为暗牌", n) or "最上层没有可设的牌"
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
+end
+
+--- 翻明：把所有暗牌翻回明牌
+function MahjongDebugView:OnRevealClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local n = ctrl:RevealAll()
+    local msg = n > 0 and string.format("已翻开 %d 张暗牌", n) or "当前没有暗牌"
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
+end
+
+--- 替换：随机把最高层一张牌替换成下拉选中的特殊牌
+function MahjongDebugView:OnReplaceClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local kind = self:GetSelectedKind()
+    if not kind then
+        local msg = "请先在下拉里选择一种特殊牌"
+        Logger.Log("[MahjongDebug] " .. msg)
+        self:SetStatus(msg)
+        return
+    end
+    local name = self:GetKindName(kind)
+    local id = ctrl:ReplaceRandomTopTile(kind)
+    local msg
+    if id then
+        msg = string.format("已把最上层 1 张牌替换为「%s」", name)
+    else
+        msg = string.format("最上层没有可替换成「%s」的牌", name)
+    end
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
+end
+
+--- 取特殊牌 key 对应的显示名
+function MahjongDebugView:GetKindName(key)
+    local ctrl = self.ctrl
+    local kinds = ctrl and ctrl:GetSpecialKinds() or nil
+    if kinds then
+        for _, k in ipairs(kinds) do
+            if k.key == key then return tostring(k.name) end
+        end
+    end
+    return tostring(key)
 end
 
 function MahjongDebugView:OnEnable()

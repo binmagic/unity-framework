@@ -137,7 +137,12 @@ function MahjongView:CreateTileView(tile)
 
     local face = self.uiContainer:AddComponent(UIImage, go)
     local btn = self.uiContainer:AddComponent(UIButton, go)
-    Assets.LoadTileSprite(face, tile.spriteId)
+    -- 暗牌在棋盘上只显示牌背，牌面要到点入牌槽后才翻开
+    if tile.faceDown then
+        Assets.LoadBackSprite(face)
+    else
+        Assets.LoadTileSprite(face, tile.spriteId)
+    end
     local onTileClick = self.opts.onTileClick
     if onTileClick then
         local tileId = tile.id                 -- 闭包捕获当前 id
@@ -147,8 +152,9 @@ function MahjongView:CreateTileView(tile)
     self.tileObjects[tile.id] = go
     self.tileImage[tile.id] = face
     tile.view = go
-    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d sibling=%d",
-        tile.id, tile.row, tile.col, tile.layer, tile.spriteId or 0, go.transform:GetSiblingIndex())
+    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s sibling=%d",
+        tile.id, tile.row, tile.col, tile.layer, tile.spriteId or 0,
+        tostring(tile.faceDown == true), go.transform:GetSiblingIndex())
     return go
 end
 
@@ -176,7 +182,12 @@ function MahjongView:RefreshSprites()
             self:CreateTileView(tile)
             created = created + 1
         elseif self.tileImage[id] then
-            Assets.LoadTileSprite(self.tileImage[id], tile.spriteId)
+            -- 暗牌始终显示牌背；撤销恢复后可能变回暗牌，必须重新判定
+            if tile.faceDown then
+                Assets.LoadBackSprite(self.tileImage[id])
+            else
+                Assets.LoadTileSprite(self.tileImage[id], tile.spriteId)
+            end
             updated = updated + 1
         end
     end

@@ -5,8 +5,12 @@
 --   ClearTopLayer    清理：清除棋盘最高层的所有牌
 --   AddLayer         新建：按牌板规则在最高层之上再加一层
 --   RefreshTopLayer  刷新：重新生成最高层所有牌的图案（改牌对象，不是只换 UI 贴图）
+--   DarkenTopLayer   暗牌：把最高层的牌全部设为暗牌（牌背朝上）
+--   RevealAll        翻明：把所有暗牌翻回明牌
+--   ReplaceRandomTopTile 替换：随机把最高层一张牌替换成下拉选中的特殊牌
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
+local MahjongBoard = require "DataCenter.Mahjong.MahjongBoard"
 local MahjongDebugCtrl = BaseClass("MahjongDebugCtrl", UIBaseCtrl)
 
 local function Game() return MahjongGame.GetInstance() end
@@ -33,6 +37,32 @@ function MahjongDebugCtrl:RefreshTopLayer()
     local g = Game()
     if not g then return 0 end
     return g:DebugRefreshTopLayer() or 0
+end
+
+--- 暗牌：把最高层的牌全部设为暗牌；返回被改动的张数
+function MahjongDebugCtrl:DarkenTopLayer()
+    local g = Game()
+    if not g then return 0 end
+    return g:DebugDarkenTopLayer() or 0
+end
+
+--- 翻明：把所有暗牌翻回明牌；返回被改动的张数
+function MahjongDebugCtrl:RevealAll()
+    local g = Game()
+    if not g then return 0 end
+    return g:DebugRevealAll() or 0
+end
+
+--- 特殊牌种类列表（填充「替换」下拉用）；元素形如 {key, name}
+function MahjongDebugCtrl:GetSpecialKinds()
+    return MahjongBoard:GetSpecialKinds()
+end
+
+--- 替换：随机把最高层一张牌替换成指定种类的特殊牌；返回被替换的牌 id（nil 表示无候选）
+function MahjongDebugCtrl:ReplaceRandomTopTile(kind)
+    local g = Game()
+    if not g then return nil end
+    return g:DebugReplaceRandomTopTile(kind)
 end
 
 return MahjongDebugCtrl

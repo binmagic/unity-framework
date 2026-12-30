@@ -52,6 +52,22 @@ function MahjongAssets.GetCellSpritePath()
     return Config.GetCellSpritePath()
 end
 
+--- 暗牌牌背路径（缺表时回退到 Empty 占位图）
+function MahjongAssets.GetBackSpritePath()
+    return Config.GetBackSpritePath(currentThemeIndex)
+end
+
+--- 给 UI Image 加载暗牌牌背
+function MahjongAssets.LoadBackSprite(uiImage)
+    local path = Config.GetBackSpritePath(currentThemeIndex)
+    if not path or path == "" then
+        Logger.LogError("[MahjongAssets] 牌背资源缺失")
+        return false
+    end
+    if uiImage then uiImage:LoadSprite(path) end
+    return true
+end
+
 function MahjongAssets.GetAvatarCount() return Config.GetAvatarCount() end
 function MahjongAssets.GetAvatarPath(idx) return Config.GetAvatarPath(idx) end
 
