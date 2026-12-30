@@ -21,6 +21,8 @@ UIWindowNames = {
     MahjongAchievements = "MahjongAchievements",
     MahjongProfile = "MahjongProfile",
     MahjongTheme = "MahjongTheme",
+    -- 麻将 Debug 面板（仅骨架，暂无调试功能）
+    MahjongDebug = "MahjongDebug",
 
     -- Demo 演示流程
     DemoLoading = "DemoLoading",

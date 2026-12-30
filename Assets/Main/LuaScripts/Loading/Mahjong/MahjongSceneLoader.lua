@@ -18,6 +18,8 @@ local MahjongSceneLoader = {}
 function MahjongSceneLoader.Load()
     local ok, err = xpcall(function()
         UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongMain)
+        -- Debug 面板：左上角开关按钮 + 空面板，暂无调试功能
+        UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongDebug)
     end, debug.traceback)
     if not ok then
         Logger.LogError("[MahjongSceneLoader] start failed: " .. tostring(err))

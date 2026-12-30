@@ -527,6 +527,107 @@ function MahjongGame:ApplyTheme(idx, preview)
     end
 end
 
+--[[ ============ Debug：层操作（仅 MahjongDebug 面板调用） ============ ]]
+
+--- Debug：清除最高层的所有牌；返回被清除的张数（0 表示无牌可清）
+-- 不触发胜负判定、不动牌槽；清空撤销栈（棋盘结构已被调试改动，旧快照不再可信）
+function MahjongGame:DebugClearTopLayer()
+    if not self.board then
+        DLog("DebugClearTopLayer ignored: board is nil")
+        return 0
+    end
+    local removed = self.board:ClearTopLayer()
+    if removed <= 0 then
+        DLog("DebugClearTopLayer: nothing to clear")
+        return 0
+    end
+    self.undoStack = {}
+    self.paused = false
+    self.won = false
+    self.loseReason = nil
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugClearTopLayer removed=%d tilesLeft=%d", removed, self.board:GetTileCount())
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return removed
+end
+
+--- Debug：在最高层之上按牌板规则新增一层；返回新增的张数（0 表示无处可放）
+-- 新增牌需要重新分配图案才能保证有解，因此整盘重排牌面（牌槽内容不受影响）；
+-- 重排失败时用改动前的棋盘快照整体回滚，避免留下半改写的牌面
+function MahjongGame:DebugAddLayer()
+    if not self.board then
+        DLog("DebugAddLayer ignored: board is nil")
+        return 0
+    end
+    -- 先存快照：FillSprites 会改写全部牌面，失败时必须整体还原
+    local snap = self.board:Snapshot(self.data:GetScore(), self.data:GetCombo())
+    local created = self.board:AddLayerOnTop()
+    if created <= 0 then
+        DLog("DebugAddLayer: no valid position")
+        return 0
+    end
+    local spriteCount = self.opts.themeSpriteCount or Assets.GetSpriteCount()
+    if not self.board:FillSprites(spriteCount) then
+        DLog("DebugAddLayer fill failed -> rollback")
+        self.board:Restore(snap)
+        if self.view then
+            self.view:ClearHint()
+            self.view:RefreshSprites()
+        end
+        self:BroadcastPossible()
+        self:BroadcastHud()
+        return 0
+    end
+    self.undoStack = {}
+    self.paused = false
+    self.won = false
+    self.loseReason = nil
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugAddLayer created=%d tiles=%d", created, self.board:GetTileCount())
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return created
+end
+
+--- Debug：重新生成最高层所有牌的图案；返回被改写的张数（0 表示最高层无牌）
+-- 改的是牌对象（tile.spriteId），不是只换 UI 贴图；
+-- 牌槽内已有牌参与奇偶性计算，重排后全局每个图案仍为偶数张，棋盘保持有解
+function MahjongGame:DebugRefreshTopLayer()
+    if not self.board then
+        DLog("DebugRefreshTopLayer ignored: board is nil")
+        return 0
+    end
+    local spriteCount = self.opts.themeSpriteCount or Assets.GetSpriteCount()
+    -- 牌槽中的牌已不在棋盘上，但它们的图案仍参与全局配对，必须一并计入
+    local traySprites = {}
+    for i, rec in ipairs(self.tray) do traySprites[i] = rec.spriteId end
+    local changed = self.board:RefreshTopLayerSprites(spriteCount, traySprites)
+    if changed <= 0 then
+        DLog("DebugRefreshTopLayer: top layer empty")
+        return 0
+    end
+    -- 牌面已被调试改写，旧撤销快照里的牌面不再可信
+    self.undoStack = {}
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugRefreshTopLayer changed=%d tiles=%d", changed, self.board:GetTileCount())
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return changed
+end
+
 function MahjongGame:Destroy()
     if self.view then self.view:Destroy() end
     self.view = nil

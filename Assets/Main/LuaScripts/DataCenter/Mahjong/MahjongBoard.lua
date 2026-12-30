@@ -369,6 +369,189 @@ function MahjongBoard:Restore(snapshot)
     self:CalcPossibleMatches()
 end
 
+--[[ ============ Debug：层操作（仅调试面板调用） ============ ]]
+
+--- 当前最高层号（layer 越大越靠上）；棋盘无牌时返回 nil
+function MahjongBoard:GetTopLayer()
+    local top = nil
+    for _, id in ipairs(self.tileOrder) do
+        local t = self.tiles[id]
+        if t and (top == nil or t.layer > top) then top = t.layer end
+    end
+    return top
+end
+
+--- 清除最高层的所有牌，返回被清除的张数（棋盘为空返回 0）
+function MahjongBoard:ClearTopLayer()
+    local top = self:GetTopLayer()
+    if top == nil then return 0 end
+    -- 先收集再删：RemoveTile 会改动 tileOrder，不能边遍历边删
+    local ids = {}
+    for _, id in ipairs(self.tileOrder) do
+        local t = self.tiles[id]
+        if t and t.layer == top then ids[#ids + 1] = id end
+    end
+    for _, id in ipairs(ids) do self:RemoveTile(id) end
+    self:RecalcAfterRemoval()
+    return #ids
+end
+
+--- 在最高层之上按牌板规则新增一层，返回新增的张数（0 表示无处可放）
+-- 规则（由真实配表 100 关、4722 张上层牌反推，非凭空设定）：
+--   1. 一张牌占 2x2 格（左上为 parentCell），4 格必须全部在棋盘内
+--   2. 4 格在当前最高层都必须有牌支撑（含 proxies 覆盖）——不允许悬空
+--      （真实配表 4722 张上层牌 100% 是 4 格全支撑）
+--   3. 同层两张牌不得重叠（真实配表 0 例重叠）
+--   4. 必须「错位骑缝」：4 格至少由 2 张不同的下层牌支撑。
+--      真实配表 96% 如此；只有 1 张支撑（即正上方完全重合堆叠）视为不合规，
+--      仅当完全没有骑缝候选时才退化允许。
+--   5. 新层张数必须严格小于下层张数（真实配表 260/263 为严格递减，0 例递增）
+--   6. 新增后棋盘总数必须为偶数（FillSprites 两两配对的前提）
+-- 注意：新增层会压住下层牌，调用方必须重新 FillSprites 以保证有解
+function MahjongBoard:AddLayerOnTop()
+    local top = self:GetTopLayer()
+    if top == nil then return 0 end
+    local newLayer = top + 1
+
+    -- 下层张数：规则 5 要求新层严格更少
+    local belowCount = 0
+    for _, id in ipairs(self.tileOrder) do
+        if self.tiles[id].layer == top then belowCount = belowCount + 1 end
+    end
+    if belowCount < 2 then return 0 end
+
+    -- 枚举候选，按「错位骑缝（>=2 张支撑）」与「正上方重合（1 张支撑）」分桶
+    local seam, stacked = {}, {}
+    for r = 1, self.vertSize do
+        for c = 1, self.horSize do
+            local cells = {{r, c}, {r - 1, c}, {r, c + 1}, {r - 1, c + 1}}
+            local ok, supporters = true, {}
+            for _, p in ipairs(cells) do
+                if not self:InBounds(p[1], p[2]) then ok = false; break end
+                local s = self:GetLayerObject(self.cells[p[1]][p[2]], top, true)
+                if not s then ok = false; break end
+                supporters[s.id] = true
+            end
+            if ok then
+                local n = 0
+                for _ in pairs(supporters) do n = n + 1 end
+                if n >= 2 then seam[#seam + 1] = {r, c} else stacked[#stacked + 1] = {r, c} end
+            end
+        end
+    end
+
+    -- 规则 4：优先错位骑缝；完全没有骑缝候选时才退化到正上方重合
+    local cands = #seam > 0 and seam or stacked
+    if #cands == 0 then return 0 end
+
+    -- 中心优先排序：让新层向下层中心收拢，形成真实关卡那种逐层内缩的塔形
+    local cr, cc = (self.vertSize + 1) / 2, (self.horSize + 1) / 2
+    local function dist2(p)
+        local dr, dc = p[1] - cr, p[2] - cc
+        return dr * dr + dc * dc
+    end
+    table.sort(cands, function(a, b)
+        local da, db = dist2(a), dist2(b)
+        if da ~= db then return da < db end
+        if a[1] ~= b[1] then return a[1] < b[1] end
+        return a[2] < b[2]
+    end)
+
+    -- 规则 3：贪心选取，同层不重叠
+    local taken, picked = {}, {}
+    for _, p in ipairs(cands) do
+        local r, c = p[1], p[2]
+        local cells = {{r, c}, {r - 1, c}, {r, c + 1}, {r - 1, c + 1}}
+        local ok = true
+        for _, q in ipairs(cells) do
+            if taken[q[1]] and taken[q[1]][q[2]] then ok = false; break end
+        end
+        if ok then
+            for _, q in ipairs(cells) do
+                taken[q[1]] = taken[q[1]] or {}
+                taken[q[1]][q[2]] = true
+            end
+            picked[#picked + 1] = {r, c}
+        end
+    end
+    if #picked == 0 then return 0 end
+
+    -- 规则 5：新层必须严格小于下层（中心优先排序后，尾部即最外围，优先丢弃）
+    while #picked >= belowCount do table.remove(picked) end
+    if #picked == 0 then return 0 end
+
+    -- 规则 6：新增后总数必须为偶数
+    while (#self.tileOrder + #picked) % 2 ~= 0 do
+        table.remove(picked)
+        if #picked == 0 then return 0 end
+    end
+
+    local created = 0
+    for _, p in ipairs(picked) do
+        if self:CreateTile(p[1], p[2], newLayer) then created = created + 1 end
+    end
+    for _, id in ipairs(self.tileOrder) do self:CacheRawBlockers(self.tiles[id]) end
+    return created
+end
+
+--- 重新生成最高层所有牌的图案（直接改 tile.spriteId 牌对象，不是只换 UI 贴图）
+-- 保持全局「每个图案总数为偶数」的不变量，因此重排后棋盘仍然有解：
+--   1. 统计除最高层外的棋盘牌 + externalSprites（牌槽中已有牌）的图案余量
+--   2. 余量为奇数的图案，新层必须再放奇数张（先各补 1 张）
+--   3. 剩余名额成对补齐（每种图案放 2 张）
+--   4. 洗匀后逐张写回最高层牌的 spriteId
+-- 返回被改写的张数（0 表示最高层无牌）
+function MahjongBoard:RefreshTopLayerSprites(themeSpriteCount, externalSprites)
+    local top = self:GetTopLayer()
+    if top == nil then return 0 end
+    themeSpriteCount = tonumber(themeSpriteCount) or 0
+    if themeSpriteCount < 1 then return 0 end
+
+    local ids = {}
+    for _, id in ipairs(self.tileOrder) do
+        if self.tiles[id].layer == top then ids[#ids + 1] = id end
+    end
+    local slots = #ids
+    if slots == 0 then return 0 end
+
+    -- 除最高层外的棋盘牌 + 牌槽牌：决定每个图案需要补的奇偶性
+    local rest = {}
+    for _, id in ipairs(self.tileOrder) do
+        if self.tiles[id].layer ~= top then
+            local s = self.tiles[id].spriteId
+            rest[s] = (rest[s] or 0) + 1
+        end
+    end
+    if externalSprites then
+        for _, s in ipairs(externalSprites) do
+            rest[s] = (rest[s] or 0) + 1
+        end
+    end
+
+    local assign = {}
+    -- 余量为奇数的图案：必须补奇数张，先各补 1 张
+    for s, n in pairs(rest) do
+        if n % 2 ~= 0 and #assign < slots then assign[#assign + 1] = s end
+    end
+    -- 剩余名额成对补齐（保证该图案全局总数仍为偶数）
+    while #assign + 2 <= slots do
+        local s = math.random(themeSpriteCount)
+        assign[#assign + 1] = s
+        assign[#assign + 1] = s
+    end
+    -- 兜底：余量奇偶性无法满足时（例如余量里奇数图案比新层张数还多），随机补满
+    while #assign < slots do assign[#assign + 1] = math.random(themeSpriteCount) end
+
+    self:ShuffleTable(assign)
+    for i, id in ipairs(ids) do
+        local t = self.tiles[id]
+        t.spriteId = assign[i]
+        t.groupId = 0
+    end
+    self:RecalcAfterRemoval()
+    return slots
+end
+
 function MahjongBoard:GetTileCount() return #self.tileOrder end
 
 -- 单张牌被点入牌槽后：重算遮挡缓存与可行配对

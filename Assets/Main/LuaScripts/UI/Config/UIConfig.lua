@@ -20,6 +20,8 @@ local UIConfig = {
 	[UIWindowNames.MahjongAchievements] = "UI.Mahjong.MahjongAchievements.Config",
 	[UIWindowNames.MahjongProfile] = "UI.Mahjong.MahjongProfile.Config",
 	[UIWindowNames.MahjongTheme] = "UI.Mahjong.MahjongTheme.Config",
+	-- 麻将 Debug 面板（仅骨架，暂无调试功能）
+	[UIWindowNames.MahjongDebug] = "UI.Mahjong.MahjongDebug.Config",
 
 	-- Demo 演示流程
 	[UIWindowNames.DemoLoading] = "UI.Demo.DemoLoading.Config",
