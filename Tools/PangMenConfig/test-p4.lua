@@ -367,6 +367,14 @@ local sellInfo = PangMenMarketModel.sellInfo(cellEntry, cfg)
 eq(sellInfo.max, cellEntry.count, 'sell info max')
 check(contains(PangMenMarketModel.sellTotal(cellEntry, cfg, 1), '预计'), 'sell total text')
 check(contains(PangMenMarketModel.refreshLabel(market), '今日免费'), 'market refresh label')
+check(contains(PangMenMarketModel.refreshRemainLabel(market), '今日免费'), 'market refresh remain label')
+local refreshProgress = PangMenMarketModel.refreshProgressLabel(market)
+check(contains(refreshProgress, '刷新') and contains(refreshProgress, '点击刷新'), 'market refresh progress label')
+check(PangMenMarketModel.refreshButtonLabel(market) == '免费', 'market refresh free button label')
+local oldFreeUsed = marketProfile.data.market.freeUsed
+marketProfile.data.market.freeUsed = 999
+check(contains(PangMenMarketModel.refreshButtonLabel(market), '灵石'), 'market refresh paid button label')
+marketProfile.data.market.freeUsed = oldFreeUsed
 local upgrade = marketProfile:bagUpgradeInfo()
 check(upgrade ~= nil, 'bag upgrade info exists')
 check(contains(PangMenMarketModel.upgradeDetail(marketProfile, upgrade), '容量：'), 'bag upgrade detail')

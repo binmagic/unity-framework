@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 PangMenProfile 的设置/存档/统计接口、PangMenConfig 的职业/境界名称与存档数据
--- [OUTPUT]: 设置界面只读快照：首页摘要/统计、声音/体验状态、协议正文、反馈文本、导入导出提示
+-- [OUTPUT]: 设置界面只读快照：首页摘要/统计、声音/体验状态、协议正文、反馈文本、GM 调试信息、导入导出提示
 -- [POS]: P4 设置窗口模型层，对应 H5 ui/settingsPanel.js 与 ui/lobby.js openSettings/settingsPage 的派生逻辑
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -154,6 +154,20 @@ function PangMenSettingsModel.home(profile, version)
             .. ' 场 · 失守 ' .. rawNum(toNumber(stats.losses) or 0) .. ' 场',
         versionText = 'v' .. tostring(version or ''),
     }
+end
+
+function PangMenSettingsModel.gmInfo(profile)
+    if not profile then return '' end
+    local data = profile.data or {}
+    local jobId = data.currentJob or ''
+    local jobDef = profile.cfg and profile.cfg:job(jobId) or nil
+    local jobName = jobDef and jobDef.name or '未选择'
+    local realm = toNumber(profile:realmOf(jobId)) or 0
+    local realmName = profile:realmName(jobId) or '凡人'
+    local ling = toNumber(profile:lingShi()) or 0
+    local dao = toNumber(profile:daoXing()) or 0
+    return '职业：' .. tostring(jobName) .. ' · 境界：' .. tostring(realmName) .. '（' .. rawNum(realm) .. '）'
+        .. '\n灵石：' .. rawNum(ling) .. ' · 道行：' .. rawNum(dao)
 end
 
 function PangMenSettingsModel.docTitle(key)

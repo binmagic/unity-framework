@@ -167,9 +167,15 @@ local cam1x, cam1y = PangMenBattleModel.camera(battle)
 near(cam1x, (block.x0 + block.x1 + 1) / 2, 1e-9, 'battle camera room x')
 near(cam1y, (block.y0 + block.y1 + 1) / 2, 1e-9, 'battle camera room y')
 
-local buildRows = PangMenBattleModel.buildRows(room, battle, cfg, 3)
+local buildTabs = PangMenBattleModel.buildTabs(room, battle)
+eq({ #buildTabs, buildTabs[1] and buildTabs[1].key, buildTabs[2] and buildTabs[2].key },
+    { 2, '基础', '经济' }, 'battle build tabs')
+local buildRows = PangMenBattleModel.buildRows(room, battle, cfg, '基础')
 eq({ #buildRows, buildRows[1] and buildRows[1].id, buildRows[1] and buildRows[1].ok },
     { 3, 12001, true }, 'battle build rows')
+check(buildRows[1].cost:find('建造所需资源：', 1, true) == 1, 'battle build cost prefix')
+local economyRows = PangMenBattleModel.buildRows(room, battle, cfg, '经济')
+eq(#economyRows, 1, 'battle build economy rows')
 
 local slot = room:freeSlots()[1]
 eq(battle:humanBuild(12001, slot).ok, true, 'battle build')
@@ -178,20 +184,22 @@ check(PangMenBattleModel.entities(battle):find(',b', 1, true) ~= nil, 'battle en
 local upgrade = PangMenBattleModel.upgradeInfo(room, built, cfg)
 check(upgrade ~= nil and upgrade.name:find('初级神龛', 1, true) ~= nil, 'battle upgrade info')
 check(upgrade and upgrade.canUpgrade == true, 'battle upgrade has next')
+check(upgrade and upgrade.cost:find('升级所需资源：', 1, true) == 1, 'battle upgrade cost prefix')
 eq(hud1.repairVisible, room:repairSkill() ~= nil, 'battle repair visibility')
 
-local title, text, reward = PangMenBattleModel.result({
+local resultInfo = PangMenBattleModel.result({
     win = true,
     lingShi = 100,
     daoXing = 10,
-    loot = { { name = '灵石', count = 2 } },
+    lootPlaced = { { name = '灵石', count = 2 } },
     lootLost = { { name = '残页', count = 1 } },
 }, cfg)
-eq(title, '此局已胜', 'battle result title')
-check(text:find('灵石 +100', 1, true) ~= nil, 'battle result currency')
-check(reward:find('灵石×2', 1, true) ~= nil, 'battle result loot')
-check(reward:find('丢失：残页×1', 1, true) ~= nil, 'battle result lost')
-eq(select(1, PangMenBattleModel.result({ win = false, reason = 'caught' }, cfg)), '被怪物抓住', 'battle result caught')
+eq(resultInfo.title, '黄粱梦醒', 'battle result title')
+check(resultInfo.reward:find('灵石 +100', 1, true) ~= nil, 'battle result currency')
+check(resultInfo.lootText:find('灵石×2', 1, true) ~= nil, 'battle result loot')
+check(resultInfo.lootText:find('残页×1（丢失）', 1, true) ~= nil, 'battle result lost')
+check(resultInfo.lootHint:find('背包容量不足', 1, true) ~= nil, 'battle result loot hint')
+eq(PangMenBattleModel.result({ win = false, reason = 'caught' }, cfg).title, '被怪物抓住', 'battle result caught')
 
 -- ---- P3 启动/窗口编排 ----
 local opened, closed, tips = {}, {}, {}

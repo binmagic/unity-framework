@@ -1,6 +1,6 @@
 --[[
--- [INPUT]: 依赖 PangMen 配置/档案/剧情/引导/坊市/储物袋/图鉴/挂机服务、PangMenStorage、UIManager/UIWindowNames/UIUtil/TimerManager
--- [OUTPUT]: P3/P4 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡/准备/挂机/师父/图鉴/设置/坊市/储物袋界面、装配引导提示
+-- [INPUT]: 依赖 PangMen 配置/档案/剧情/引导/坊市/储物袋/图鉴/挂机服务、PangMenStorage、UIManager/UIWindowNames/TimerManager
+-- [OUTPUT]: P3/P4 运行期服务单例：建档、启动分流（序章/大厅）、打开关卡/准备/挂机/师父/图鉴/设置/坊市/储物袋界面、装配引导提示、将引导/错误提示转发到当前 PangMen 窗口自带 Toast
 -- [POS]: Unity 侧 PangMen 启动与窗口编排入口，对应 H5 src/main.js 的 boot/showStory/showLobby/showReady 骨架
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -28,6 +28,8 @@ function PangMenGame:__init()
     self.codex = PangMenCodex.New(self.cfg, self.profile)
     self.idle = PangMenIdle.New(self.cfg, self.profile)
     self.guideHighlight = ''
+    self.pendingToast = nil
+    self.pendingToastDuration = nil
     self:_SetupGuide()
 end
 
@@ -43,6 +45,8 @@ function PangMenGame:__delete()
     self.idle = nil
     self.guideHost = nil
     self.guideHighlight = nil
+    self.pendingToast = nil
+    self.pendingToastDuration = nil
 end
 
 function PangMenGame:_SetupGuide()
@@ -58,8 +62,8 @@ function PangMenGame:_SetupGuide()
         local speaker = row and row.speaker or ''
         local text = row and row.text or ''
         local line = speaker ~= '' and (speaker .. '：' .. text) or text
-        if UIUtil and UIUtil.ShowTips then
-            UIUtil.ShowTips(line, 6)
+        if line ~= '' then
+            self:ShowToast(line, 6)
         end
     end
     self.guide.onTimer = function(seconds, callback)
@@ -76,6 +80,51 @@ function PangMenGame:_SetupGuide()
     self.guide.onHighlight = function(key)
         self.guideHighlight = key or ''
     end
+end
+
+-- 旧 UICommonMessageBar prefab 缺少嵌套 Prefab，占位 Graphic 会让 GraphicRaycaster 抛异常；
+-- 该窗口一旦打开，场景里所有按钮都会收不到点击。PangMen 统一改用各窗口自带 Toast。
+function PangMenGame:ShowToast(text, duration)
+    if not text or text == '' then return false end
+    local target = nil
+    local manager = UIManager:GetInstance()
+    if manager and manager.EnumWindows then
+        manager:EnumWindows(function(window)
+            local view = window and window.View
+            if view and view.gameObject and view.gameObject.activeInHierarchy then
+                if view.ShowToast then
+                    target = view
+                elseif view.Toast then
+                    target = view
+                end
+            end
+        end)
+    end
+    if target then
+        if target.ShowToast then
+            target:ShowToast(text, duration)
+        else
+            target:Toast(text, duration)
+        end
+        return true
+    end
+    self:QueueToast(text, duration)
+    return false
+end
+
+function PangMenGame:QueueToast(text, duration)
+    if not text or text == '' then return end
+    self.pendingToast = text
+    self.pendingToastDuration = duration
+end
+
+function PangMenGame:FlushPendingToast()
+    if not self.pendingToast then return false end
+    local text = self.pendingToast
+    local duration = self.pendingToastDuration
+    self.pendingToast = nil
+    self.pendingToastDuration = nil
+    return self:ShowToast(text, duration)
 end
 
 function PangMenGame:Start()
@@ -132,7 +181,7 @@ end
 
 function PangMenGame:StartBattle(levelId)
     if not self.cfg:levelDef(levelId) then
-        UIUtil.ShowTips('关卡不存在')
+        self:ShowToast('关卡不存在')
         return
     end
     local ok, err = pcall(function()

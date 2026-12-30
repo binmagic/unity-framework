@@ -1,0 +1,2 @@
+screen=1080x1920
+Normal/PangMenLobby active=True

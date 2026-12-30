@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 UIBaseView/UIButton/UITextMeshProUGUI/UIEventTrigger/UIBaseComponent、PangMenBattleModel、PangMenGame
--- [OUTPUT]: 驱动 PangMenBattle 固定步长更新，渲染地图/实体/HUD，处理摇杆、建造升级、修门、倍速、镜头与结算
+-- [OUTPUT]: 驱动 PangMenBattle 固定步长更新，渲染地图/实体/HUD，处理摇杆、建造升级、修门、倍速、镜头与结算、Toast（支持指定时长）
 -- [POS]: P3 战斗视图层，对应 H5 ui/battleView.js 的 Canvas 表现、输入与弹窗
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -19,6 +19,37 @@ local VIEW_STEP = 1.25
 local JOY_RADIUS = 110
 local JOY_DEADZONE = 0.18
 local TOAST_SECONDS = 1.8
+
+local BUILD_TABS_H = 56.25
+local BUILD_ROW_H = 176
+local BUILD_ROW_GAP = 12.5
+local BUILD_BASE_H = 193.6
+local BUILD_TAB_GAP = 9.375
+local BUILD_TAB_TOTAL_W = 706.25
+local RESULT_BOX_W = 656
+local RESULT_PAD = 28.125
+local RESULT_TOP = 34.375
+local RESULT_GAP = 18.75
+local RESULT_INNER_W = RESULT_BOX_W - RESULT_PAD * 2
+
+local function colorOf(hex)
+    local r = math.floor(hex / 65536) % 256
+    local g = math.floor(hex / 256) % 256
+    local b = hex % 256
+    return CS.UnityEngine.Color(r / 255, g / 255, b / 255, 1)
+end
+
+--- 估算文本换行后的行数（CJK 按 1 字宽；英文略保守）。
+local function textLines(text, width, fontSize)
+    local perLine = math.max(1, math.floor(width / (fontSize * 1.05)))
+    local total = 0
+    local s = tostring(text or '')
+    for line in (s .. '\n'):gmatch('(.-)\n') do
+        local n = utf8.len(line) or #line
+        total = total + math.max(1, math.ceil(n / perLine))
+    end
+    return math.max(1, total)
+end
 
 function PangMenBattleView:OnCreate()
     base.OnCreate(self)
@@ -56,35 +87,50 @@ function PangMenBattleView:ComponentDefine()
     self.centerBtn = self:AddComponent(UIButton, "CenterBtn")
 
     self.buildPanel = self:AddComponent(UIBaseComponent, "BuildPanel")
-    self.buildCloseBtn = self:AddComponent(UIButton, "BuildPanel/BuildCloseBtn")
+    self.buildSheet = self:AddComponent(UIBaseComponent, "BuildPanel/Sheet")
+    self.buildCloseBtn = self:AddComponent(UIButton, "BuildPanel/Sheet/BuildCloseBtn")
+    self.buildTabBtns = {}
+    self.buildTabLabels = {}
+    self.buildRowNodes = {}
     self.buildBtns = {}
     self.buildNames = {}
+    self.buildDescs = {}
     self.buildCosts = {}
-    for i = 1, 3 do
-        local prefix = string.format("BuildPanel/Build%dBtn", i)
-        self.buildBtns[i] = self:AddComponent(UIButton, prefix)
-        self.buildNames[i] = self:AddComponent(UITextMeshProUGUI,
-            string.format("%s/Build%dName", prefix, i))
-        self.buildCosts[i] = self:AddComponent(UITextMeshProUGUI,
-            string.format("%s/Build%dCost", prefix, i))
+    self.buildReasons = {}
+    for i = 1, 4 do
+        local tabPrefix = string.format("BuildPanel/Sheet/Tab%dBtn", i)
+        self.buildTabBtns[i] = self:AddComponent(UIButton, tabPrefix)
+        self.buildTabLabels[i] = self:AddComponent(UITextMeshProUGUI, tabPrefix .. "/Text")
+        local rowPrefix = string.format("BuildPanel/Sheet/Row%d", i)
+        local rowText = string.format("/Row%d", i)
+        self.buildRowNodes[i] = self:AddComponent(UIBaseComponent, rowPrefix)
+        self.buildNames[i] = self:AddComponent(UITextMeshProUGUI, rowPrefix .. rowText .. "Name")
+        self.buildDescs[i] = self:AddComponent(UITextMeshProUGUI, rowPrefix .. rowText .. "Desc")
+        self.buildCosts[i] = self:AddComponent(UITextMeshProUGUI, rowPrefix .. rowText .. "Cost")
+        self.buildReasons[i] = self:AddComponent(UITextMeshProUGUI, rowPrefix .. rowText .. "Reason")
+        self.buildBtns[i] = self:AddComponent(UIButton, rowPrefix .. rowText .. "BuildBtn")
     end
 
     self.upgradePanel = self:AddComponent(UIBaseComponent, "UpgradePanel")
-    self.upgradeName = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeName")
-    self.upgradeCurrent = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeCurrent")
-    self.upgradeNext = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeNext")
-    self.upgradeCost = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeCost")
-    self.upgradeReason = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeReason")
-    self.upgradeBtn = self:AddComponent(UIButton, "UpgradePanel/UpgradeBtn")
-    self.upgradeLabel = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/UpgradeBtn/Text")
-    self.upgradeCloseBtn = self:AddComponent(UIButton, "UpgradePanel/UpgradeCloseBtn")
+    self.upgradeName = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/Sheet/UpgradeName")
+    self.upgradeCurrent = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/Sheet/UpgradeCurrent")
+    self.upgradeNext = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/Sheet/UpgradeNext")
+    self.upgradeCost = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/Sheet/UpgradeCost")
+    self.upgradeReason = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/Sheet/UpgradeReason")
+    self.upgradeBtn = self:AddComponent(UIButton, "UpgradePanel/Sheet/UpgradeBtn")
+    self.upgradeLabel = self:AddComponent(UITextMeshProUGUI, "UpgradePanel/Sheet/UpgradeBtn/Text")
+    self.upgradeCloseBtn = self:AddComponent(UIButton, "UpgradePanel/Sheet/UpgradeCloseBtn")
 
     self.resultPanel = self:AddComponent(UIBaseComponent, "ResultPanel")
-    self.resultTitle = self:AddComponent(UITextMeshProUGUI, "ResultPanel/ResultTitle")
-    self.resultText = self:AddComponent(UITextMeshProUGUI, "ResultPanel/ResultText")
-    self.resultReward = self:AddComponent(UITextMeshProUGUI, "ResultPanel/ResultReward")
-    self.againBtn = self:AddComponent(UIButton, "ResultPanel/AgainBtn")
-    self.lobbyBtn = self:AddComponent(UIButton, "ResultPanel/LobbyBtn")
+    self.resultBox = self:AddComponent(UIBaseComponent, "ResultPanel/Box")
+    self.resultTitle = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/ResultTitle")
+    self.resultReward = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/ResultReward")
+    self.resultNotes = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/ResultNotes")
+    self.resultLootTitle = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/ResultLootTitle")
+    self.resultLootHint = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/ResultLootHint")
+    self.resultLootText = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/ResultLootText")
+    self.lobbyBtn = self:AddComponent(UIButton, "ResultPanel/Box/LobbyBtn")
+    self.lobbyLabel = self:AddComponent(UITextMeshProUGUI, "ResultPanel/Box/LobbyBtn/Text")
 
     self.quitBtn:SetOnClick(BindCallback(self, self.OnQuitClick))
     self.speedBtn:SetOnClick(BindCallback(self, self.OnSpeedClick))
@@ -95,10 +141,10 @@ function PangMenBattleView:ComponentDefine()
     self.buildCloseBtn:SetOnClick(BindCallback(self, self.OnBuildCloseClick))
     self.upgradeBtn:SetOnClick(BindCallback(self, self.OnUpgradeClick))
     self.upgradeCloseBtn:SetOnClick(BindCallback(self, self.OnUpgradeCloseClick))
-    self.againBtn:SetOnClick(BindCallback(self, self.OnAgainClick))
     self.lobbyBtn:SetOnClick(BindCallback(self, self.OnLobbyClick))
-    for i = 1, 3 do
+    for i = 1, 4 do
         self.buildBtns[i]:SetOnClick(BindCallback(self, self.OnBuildClick, i))
+        self.buildTabBtns[i]:SetOnClick(BindCallback(self, self.OnBuildTabClick, i))
     end
 
     self.boardTrigger:OnPointerClick(BindCallback(self, self.OnBoardClick))
@@ -125,11 +171,24 @@ function PangMenBattleView:DataDefine()
     self.buildRows = {}
     self.buildCell = nil
     self.selectedBuilding = nil
+    self.buildTabs = nil
+    self.buildTab = nil
+    self.resultCountdown = nil
+    self.battleUnsubs = {}
+    self.colorTabBg = colorOf(0x1c2126)
+    self.colorTabActiveBg = colorOf(0x2b251a)
+    self.colorLine = colorOf(0x2a3138)
+    self.colorGold = colorOf(0xc8a964)
+    self.colorGold2 = colorOf(0xe8cf96)
+    self.colorText = colorOf(0xd9d4c8)
+    self.colorLack = colorOf(0xe08a80)
+    self.colorRed = colorOf(0xc0554d)
 end
 
 function PangMenBattleView:OnEnable()
     base.OnEnable(self)
     self.levelId = self:GetUserData()
+    self:UnsubscribeBattle()
     self.battle = self.ctrl:CreateBattle(self.levelId)
     self.settled = false
     self.speedIndex = 1
@@ -142,6 +201,7 @@ function PangMenBattleView:OnEnable()
     self.steerY = 0
     self.hudTimer = 0
     self.toastLeft = 0
+    self.resultCountdown = nil
     self:ClosePanels()
     self.resultPanel:SetActive(false)
     self.toastText:SetText('')
@@ -165,6 +225,7 @@ function PangMenBattleView:OnEnable()
         game.guide:newSession()
         game.guide:sayPlot('Second_1')
     end
+    self:SubscribeBattle()
 end
 
 function PangMenBattleView:Update()
@@ -200,16 +261,29 @@ function PangMenBattleView:Update()
             self.toastText:SetText('')
         end
     end
+
+    if self.resultCountdown then
+        self.resultCountdown = self.resultCountdown - dt
+        local left = math.max(0, math.ceil(self.resultCountdown))
+        self.lobbyLabel:SetText(left > 0 and ('返回大厅（' .. left .. '）') or '返回大厅')
+        if left <= 0 then
+            self.resultCountdown = nil
+            self.ctrl:Exit()
+        end
+    end
 end
 
 function PangMenBattleView:OnDisable()
+    self:UnsubscribeBattle()
     self:ResetJoystick()
     base.OnDisable(self)
 end
 
 function PangMenBattleView:OnDestroy()
+    self:UnsubscribeBattle()
     if self.battle then
-        self.battle:__delete()
+        -- 走 BaseClass 共享的 Delete（类的 __delete 是 raw 字段，实例上取不到）
+        self.battle:Delete()
         self.battle = nil
     end
     base.OnDestroy(self)
@@ -230,6 +304,8 @@ function PangMenBattleView:RefreshHud()
         self.repairBtn:SetInteractable(snap.repairReady)
         self.repairLabel:SetText(snap.repairText)
     end
+    if self.buildPanel.activeSelf then self:RefreshBuildPanel() end
+    if self.upgradePanel.activeSelf then self:RefreshUpgradePanel() end
 end
 
 function PangMenBattleView:RefreshBoard()
@@ -239,9 +315,9 @@ function PangMenBattleView:RefreshBoard()
     self.boardRenderer:SetView(cx, cy, self.viewTiles)
 end
 
-function PangMenBattleView:Toast(message)
+function PangMenBattleView:Toast(message, duration)
     self.toastText:SetText(message or '')
-    self.toastLeft = TOAST_SECONDS
+    self.toastLeft = duration or TOAST_SECONDS
 end
 
 function PangMenBattleView:ClosePanels()
@@ -250,6 +326,8 @@ function PangMenBattleView:ClosePanels()
     self.buildCell = nil
     self.selectedBuilding = nil
     self.buildRows = {}
+    self.buildTabs = nil
+    self.buildTab = nil
     if self.boardRenderer then
         self.boardRenderer:SetSelected(-1, -1)
     end
@@ -258,34 +336,86 @@ end
 function PangMenBattleView:OpenBuild(cell)
     self.buildCell = { x = cell.x, y = cell.y }
     self.selectedBuilding = nil
-    self.buildPanel:SetActive(true)
+    self.buildTabs = nil
+    self.buildTab = nil
     self.upgradePanel:SetActive(false)
+    self.buildPanel:SetActive(true)
     if self.boardRenderer then
         self.boardRenderer:SetSelected(cell.x, cell.y)
     end
     self:RefreshBuildPanel()
 end
 
+function PangMenBattleView:HasBuildTab(key)
+    for _, tab in ipairs(self.buildTabs or {}) do
+        if tab.key == key then return true end
+    end
+    return false
+end
+
+function PangMenBattleView:SetBuildTabStyle(index, active)
+    local btn = self.buildTabBtns[index]
+    local image = btn.gameObject:GetComponent(typeof(CS.UnityEngine.UI.Image))
+    if image then
+        image.color = active and self.colorTabActiveBg or self.colorTabBg
+    end
+    local border = btn.transform:Find("Border")
+    if border then
+        local borderImage = border:GetComponent(typeof(CS.UnityEngine.UI.Image))
+        if borderImage then
+            borderImage.color = active and self.colorGold or self.colorLine
+        end
+    end
+    self.buildTabLabels[index]:SetColor(active and self.colorGold2 or self.colorText)
+end
+
 function PangMenBattleView:RefreshBuildPanel()
     local game = PangMenGame:GetInstance()
     local room = self.battle and self.battle.humanRoom
-    local rows = PangMenBattleModel.buildRows(room, self.battle, game.cfg, 3)
-    self.buildRows = rows
-    for i = 1, 3 do
-        local row = rows[i]
-        if row then
-            self.buildBtns[i]:SetActive(true)
-            self.buildNames[i]:SetText(row.name)
-            local cost = row.cost
-            if row.reason ~= '' then
-                cost = cost .. ' · ' .. row.reason
-            end
-            self.buildCosts[i]:SetText(cost)
-            self.buildBtns[i]:SetInteractable(row.ok)
+    if not room then
+        self:ClosePanels()
+        return
+    end
+    if not self.buildTabs then
+        self.buildTabs = PangMenBattleModel.buildTabs(room, self.battle)
+    end
+    if not self.buildTab or not self:HasBuildTab(self.buildTab) then
+        self.buildTab = self.buildTabs[1] and self.buildTabs[1].key or '基础'
+    end
+
+    local count = #self.buildTabs
+    local tabW = count > 0 and (BUILD_TAB_TOTAL_W - BUILD_TAB_GAP * (count - 1)) / count or 0
+    for i = 1, 4 do
+        local tab = self.buildTabs[i]
+        if tab then
+            self.buildTabBtns[i]:SetActive(true)
+            self.buildTabLabels[i]:SetText(tab.label)
+            local rt = self.buildTabBtns[i].rectTransform
+            rt.anchoredPosition = CS.UnityEngine.Vector2(21.875 + (i - 1) * (tabW + BUILD_TAB_GAP), -(78 + 18.75))
+            rt.sizeDelta = CS.UnityEngine.Vector2(tabW, BUILD_TABS_H)
+            self:SetBuildTabStyle(i, tab.key == self.buildTab)
         else
-            self.buildBtns[i]:SetActive(false)
+            self.buildTabBtns[i]:SetActive(false)
         end
     end
+
+    local rows = PangMenBattleModel.buildRows(room, self.battle, game.cfg, self.buildTab)
+    self.buildRows = rows
+    for i = 1, 4 do
+        local row = rows[i]
+        self.buildRowNodes[i]:SetActive(row ~= nil)
+        if row then
+            self.buildNames[i]:SetText(row.name)
+            self.buildDescs[i]:SetText(row.desc)
+            self.buildCosts[i]:SetText(row.cost)
+            self.buildReasons[i]:SetText(row.reason)
+            self.buildBtns[i]:SetInteractable(row.ok)
+        end
+    end
+
+    local n = math.min(#rows, 4)
+    local height = BUILD_BASE_H + n * BUILD_ROW_H + math.max(0, n - 1) * BUILD_ROW_GAP
+    self.buildSheet.rectTransform.sizeDelta = CS.UnityEngine.Vector2(0, height)
 end
 
 function PangMenBattleView:OpenUpgrade(building)
@@ -311,9 +441,10 @@ function PangMenBattleView:RefreshUpgradePanel()
     self.upgradeCurrent:SetText(info.current)
     self.upgradeNext:SetText(info.nextText)
     self.upgradeCost:SetText(info.cost)
+    self.upgradeCost:SetColor(info.lack and self.colorLack or self.colorGold2)
     self.upgradeReason:SetText(info.reason)
     self.upgradeBtn:SetInteractable(info.ok)
-    self.upgradeLabel:SetText(info.canUpgrade and '升级' or '已满级')
+    self.upgradeLabel:SetText(info.buttonText or '升级')
 end
 
 function PangMenBattleView:OnBoardClick(eventData)
@@ -334,6 +465,13 @@ function PangMenBattleView:OnBoardClick(eventData)
         return
     end
     self:ClosePanels()
+end
+
+function PangMenBattleView:OnBuildTabClick(index)
+    local tab = self.buildTabs and self.buildTabs[index]
+    if not tab or tab.key == self.buildTab then return end
+    self.buildTab = tab.key
+    self:RefreshBuildPanel()
 end
 
 function PangMenBattleView:OnBuildClick(index)
@@ -480,11 +618,202 @@ end
 
 function PangMenBattleView:ShowResult(result)
     local game = PangMenGame:GetInstance()
-    local title, text, reward = PangMenBattleModel.result(result, game.cfg)
-    self.resultTitle:SetText(title)
-    self.resultText:SetText(text)
-    self.resultReward:SetText(reward)
+    local info = PangMenBattleModel.result(result, game.cfg, self.battle)
+    self.resultTitle:SetText(info.title)
+    self.resultTitle:SetColor(info.win and self.colorGold2 or self.colorRed)
+    self.resultReward:SetText(info.reward)
+    self.resultNotes:SetText(info.notes)
+    self.resultLootHint:SetText(info.lootHint)
+    self.resultLootText:SetText(info.lootEmpty and '本局无物品掉落' or info.lootText)
+    self:LayoutResult(info)
     self.resultPanel:SetActive(true)
+    self:ClosePanels()
+    if info.autoExit then
+        self.resultCountdown = 3
+        self.lobbyLabel:SetText('返回大厅（3）')
+    else
+        self.resultCountdown = nil
+        self.lobbyLabel:SetText('返回大厅')
+    end
+    if game.guide then
+        game.guide:say(info.win and 'win' or 'lose')
+        for _, seq in ipairs(result.newParts or {}) do
+            game.guide:say('part_new_' .. tostring(seq))
+        end
+    end
+end
+
+--- 按内容行数撑高结算框（H5 .result-box 高度由内容决定）。
+function PangMenBattleView:LayoutResult(info)
+    local pad, top, gap, innerW = RESULT_PAD, RESULT_TOP, RESULT_GAP, RESULT_INNER_W
+    local y = top
+    local function place(node, topY, height)
+        node.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(pad, -topY)
+        node.rectTransform.sizeDelta = CS.UnityEngine.Vector2(innerW, height)
+    end
+    place(self.resultTitle, y, 49)
+    y = y + 49 + gap
+    place(self.resultReward, y, 26)
+    y = y + 26 + gap
+
+    local notesH = textLines(info.notes, innerW, 17.2) * 24.94
+    place(self.resultNotes, y, notesH)
+    y = y + notesH + gap
+
+    local hintLines = info.lootHint ~= '' and textLines(info.lootHint, 128, 15.6) or 0
+    local labelH = 24 + (hintLines > 0 and (8 + hintLines * 22.62) or 0)
+    local lootText = info.lootEmpty and '本局无物品掉落' or info.lootText
+    local lootLines = textLines(lootText, innerW - 140.5, 17.2)
+    local lootH = math.max(labelH, lootLines * 24.94, 24)
+
+    self.resultLootTitle.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(pad, -y)
+    self.resultLootTitle.rectTransform.sizeDelta = CS.UnityEngine.Vector2(128, 24)
+    self.resultLootHint.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(pad, -(y + 32))
+    self.resultLootHint.rectTransform.sizeDelta = CS.UnityEngine.Vector2(128, hintLines > 0 and (hintLines * 22.62) or 0)
+    self.resultLootText.rectTransform.anchoredPosition = CS.UnityEngine.Vector2(pad + 140.5, -y)
+    self.resultLootText.rectTransform.sizeDelta = CS.UnityEngine.Vector2(innerW - 140.5, lootH)
+    y = y + lootH + gap
+
+    self.resultBox.rectTransform.sizeDelta = CS.UnityEngine.Vector2(RESULT_BOX_W, y + 68 + top)
+end
+
+function PangMenBattleView:SubscribeBattle()
+    self:UnsubscribeBattle()
+    if not self.battle then return end
+    local battle = self.battle
+    local function on(name, handler)
+        self.battleUnsubs[#self.battleUnsubs + 1] = battle:on(name, handler)
+    end
+    on('phase', BindCallback(self, self.OnBattlePhase))
+    on('roomOccupied', BindCallback(self, self.OnRoomOccupied))
+    on('roomTaken', BindCallback(self, self.OnRoomTaken))
+    on('built', BindCallback(self, self.OnBuilt))
+    on('upgraded', BindCallback(self, self.OnUpgraded))
+    on('monsterSpawn', BindCallback(self, self.OnMonsterSpawn))
+    on('monsterChase', BindCallback(self, self.OnMonsterChase))
+    on('playerCaught', BindCallback(self, self.OnPlayerCaught))
+    on('doorLow', BindCallback(self, self.OnDoorLow))
+    on('doorBroken', BindCallback(self, self.OnDoorBroken))
+    on('playerOut', BindCallback(self, self.OnPlayerOut))
+    on('buildingConsumed', BindCallback(self, self.OnBuildingConsumed))
+end
+
+function PangMenBattleView:UnsubscribeBattle()
+    for _, unsub in ipairs(self.battleUnsubs or {}) do
+        if type(unsub) == 'function' then unsub() end
+    end
+    self.battleUnsubs = {}
+end
+
+function PangMenBattleView:IsOwnBuilding(building)
+    return building ~= nil and building.room ~= nil and self.battle ~= nil
+        and building.room == self.battle.humanRoom
+end
+
+function PangMenBattleView:OnBattlePhase(phase)
+    local game = PangMenGame:GetInstance()
+    if game.guide then
+        if phase == 'rush' then game.guide:say('rush_start') end
+        if phase == 'prepare' then game.guide:say('prepare_start') end
+    end
+    self:RefreshHud()
+end
+
+function PangMenBattleView:OnRoomOccupied(payload)
+    local player = payload and payload.player
+    local room = payload and payload.room
+    if not player or not room then return end
+    if player.isHuman then
+        local game = PangMenGame:GetInstance()
+        if game.guide then game.guide:say('room_entered') end
+        self:ResetJoystick()
+    end
+    self:Toast(string.format('%s 入住洞府 %s', tostring(player.name or ''), tostring(room.id)))
+end
+
+function PangMenBattleView:OnRoomTaken(payload)
+    local room = payload and payload.room
+    if room then
+        self:Toast(string.format('洞府 %s 已经被别人抢先了，换一间', tostring(room.id)))
+    end
+end
+
+function PangMenBattleView:OnBuilt(building)
+    if not self:IsOwnBuilding(building) then return end
+    local game = PangMenGame:GetInstance()
+    local def = building.def
+    if game.guide then
+        if def and tostring(def.id):sub(1, 5) == '12001' then
+            game.guide:sayPlot('Second_4')
+        else
+            game.guide:say('first_build_done')
+        end
+    end
+    self:Toast('已建造「' .. tostring(def and def.name or '') .. '」')
+end
+
+function PangMenBattleView:OnUpgraded(payload)
+    local building = payload and payload.building
+    if not self:IsOwnBuilding(building) then return end
+    local to = payload and payload.to
+    self:Toast('已升级为「' .. tostring(to and to.name or '') .. '」')
+end
+
+function PangMenBattleView:OnMonsterSpawn(monster)
+    if not monster or not monster.def then return end
+    local game = PangMenGame:GetInstance()
+    if game.profile then
+        game.profile:seeMonster(monster.def.id, self.battle.level.id)
+    end
+    if game.guide then game.guide:sayPlot('Second_2') end
+    self:Toast(tostring(monster.def.name or '') .. ' 出现在洞外')
+end
+
+function PangMenBattleView:OnMonsterChase(payload)
+    local player = payload and payload.player
+    if player and player.isHuman then
+        self:Toast('怪物盯上了你！快抢一间洞府入住')
+    end
+end
+
+function PangMenBattleView:OnPlayerCaught(payload)
+    local player = payload and payload.player
+    if player then
+        self:Toast(string.format('%s 在洞外被怪物抓住了', tostring(player.name or '')))
+    end
+end
+
+function PangMenBattleView:OnDoorLow(payload)
+    local room = payload and payload.room
+    if room and self.battle and room == self.battle.humanRoom then
+        local game = PangMenGame:GetInstance()
+        if game.guide then game.guide:say('door_low') end
+    end
+end
+
+function PangMenBattleView:OnDoorBroken(payload)
+    local room = payload and payload.room
+    if room then
+        self:Toast(string.format('洞府 %s 的门被攻破', tostring(room.id)))
+    end
+end
+
+function PangMenBattleView:OnPlayerOut(payload)
+    local player = payload and payload.player
+    local game = PangMenGame:GetInstance()
+    if game.guide and player and not player.isHuman then
+        game.guide:say('ai_out')
+    end
+    if self.battle and #self.battle:aliveRooms() == 1 and game.guide then
+        game.guide:say('all_others_out')
+    end
+end
+
+function PangMenBattleView:OnBuildingConsumed(payload)
+    local building = payload and payload.building
+    if not self:IsOwnBuilding(building) then return end
+    local def = building.def
+    self:Toast('「' .. tostring(def and def.name or '') .. '」已触发')
     self:ClosePanels()
 end
 

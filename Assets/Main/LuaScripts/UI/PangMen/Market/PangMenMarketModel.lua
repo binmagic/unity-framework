@@ -1,11 +1,12 @@
 --[[
--- [INPUT]: 依赖 PangMenMarket 的商品/价格/限购/持有接口、PangMenProfile 的坊市/暂存/临时袋接口、PangMenStorageBag 的形状/袋子快照
--- [OUTPUT]: 坊市与储物袋窗口的只读视图快照：页签、货架卡片、商品详情、购买数量、袋格、暂存/临时袋、出售/合成/升级/整理文案
+-- [INPUT]: 依赖 PangMenMarket 的商品/价格/限购/持有接口、PangMenProfile 的坊市/暂存/临时袋接口、PangMenStorageBag 的形状/袋子快照、PangMenConfig 的 itemIcon
+-- [OUTPUT]: 坊市与储物袋窗口的只读视图快照：页签、货架卡片、商品详情、购买数量、袋格、暂存/临时袋、出售/合成/升级/整理文案、免费刷新剩余/已用文案、刷新按钮“免费/所需灵石”文案；卡片/暂存/临时/袋格快照带道具 icon 路径
 -- [POS]: P4 坊市/储物袋窗口模型层，对应 H5 ui/market.js 的非 DOM 数据整理，供离线测试
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
 
 local PangMenStorageBag = require "Game.PangMen.DataCenter.PangMenStorageBag"
+local PangMenShape = require "Game.PangMen.DataCenter.PangMenShape"
 
 local PangMenMarketModel = {}
 
@@ -26,6 +27,14 @@ local function formatNum(n)
     if n >= 1e8 then return string.format('%.2f', n / 1e8) .. '亿' end
     if n >= 1e4 then return string.format('%.1f', n / 1e4) .. '万' end
     return string.format('%.0f', math.floor(n))
+end
+
+-- 货币条目的 id 是 'lingShi'，真实图标挂在 90001 灵石上
+local function itemIcon(market, kind, id)
+    local cfg = market and market.cfg
+    if not cfg then return '' end
+    if kind == CURRENCY then return cfg:itemIcon(90001) end
+    return cfg:itemIcon(id)
 end
 
 local function short(text, count)
@@ -62,10 +71,13 @@ function PangMenMarketModel.shelfCard(market, entry)
         stockText = limit.text .. ' · ' .. stockText
     end
     return {
+        id = entry.id,
+        kind = entry.kind,
         name = entry.name or '',
         priceText = market:priceText(entry),
         stockText = stockText,
         quality = market:qualityOf(entry),
+        icon = itemIcon(market, entry.kind, entry.id),
     }
 end
 
@@ -279,6 +291,7 @@ function PangMenMarketModel.stagingRows(profile, bag, market)
                 name = name,
                 quality = market and market:qualityOf(raw) or 0,
                 text = name .. ' ×' .. formatNum(raw.count),
+                icon = itemIcon(market, raw.kind, raw.id),
             }
         else
             out[i] = { empty = true, text = '空' }
@@ -304,6 +317,7 @@ function PangMenMarketModel.tempRows(profile, bag, market)
                 name = name,
                 quality = market and market:qualityOf(raw) or 0,
                 text = name .. ' ×' .. formatNum(raw.count),
+                icon = itemIcon(market, raw.kind, raw.id),
             }
         else
             out[i] = { empty = true, text = '空' }
@@ -345,9 +359,70 @@ function PangMenMarketModel.bagCells(bag, market)
     return out
 end
 
+function PangMenMarketModel.bagTiles(bag, market)
+    local out = {}
+    if not bag then return out end
+    for _, e in ipairs(bag.entries or {}) do
+        if e.pos then
+            local shape = PangMenStorageBag.shapeAt(e.shape, e.pos.rot)
+            local nonRect = #(shape.cells or {}) ~= (shape.w * shape.h)
+            out[#out + 1] = {
+                entry = e,
+                key = e.key,
+                kind = e.kind,
+                id = e.id,
+                x = e.pos.x,
+                y = e.pos.y,
+                w = shape.w,
+                h = shape.h,
+                count = math.max(0, toNumber(e.count) or 0),
+                quality = market and market:qualityOf(e) or 0,
+                nonRect = nonRect,
+                center = nonRect and PangMenShape.centerCell(shape) or nil,
+                icon = itemIcon(market, e.kind, e.id),
+                name = e.name or '',
+            }
+        end
+    end
+    return out
+end
+
 function PangMenMarketModel.refreshLabel(market)
     local left = market and market:freeRefreshLeft() or 0
     return string.format('刷新（今日免费 %s 次）', formatNum(left))
+end
+
+function PangMenMarketModel.freeRefreshCap(market)
+    local cap = 0
+    if market and market.cfg and market.cfg.num then
+        cap = toNumber(market.cfg:num('MarketFreeRefreshPerDay', 2)) or 0
+    end
+    return math.max(0, math.floor(cap + 0.5))
+end
+
+function PangMenMarketModel.refreshRemainLabel(market)
+    local left = market and market:freeRefreshLeft() or 0
+    return string.format('剩余（今日免费 %s 次）', formatNum(left))
+end
+
+function PangMenMarketModel.refreshProgressLabel(market)
+    local cap = PangMenMarketModel.freeRefreshCap(market)
+    local left = market and market:freeRefreshLeft() or 0
+    local used = math.max(0, cap - left)
+    return string.format('刷新 %s/%s · 点击刷新', formatNum(used), formatNum(cap))
+end
+
+-- 货架刷新按钮：免费时只显示“免费”；免费用完后显示单次所需灵石
+function PangMenMarketModel.refreshButtonLabel(market)
+    if (market and market:freeRefreshLeft() or 0) > 0 then
+        return '免费'
+    end
+    local cost = 0
+    if market and market.cfg and market.cfg.num then
+        cost = toNumber(market.cfg:num('MarketRefreshLingShi', 50)) or 0
+    end
+    if cost <= 0 then return '免费' end
+    return formatNum(cost) .. ' 灵石'
 end
 
 function PangMenMarketModel.freeRefreshLeft(market)

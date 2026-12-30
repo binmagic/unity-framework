@@ -1,6 +1,6 @@
 --[[
--- [INPUT]: 依赖 PangMenGame、PangMenSettingsModel、UIBaseView/UIButton/UISlider/UITMPInput/UITextMeshProUGUI、CommonUtil/UIUtil/App
--- [OUTPUT]: 绑定 PangMenSettings 预制体，刷新设置首页/二级页，处理声音/体验/存档/关于与协议弹窗
+-- [INPUT]: 依赖 PangMenGame、PangMenSettingsModel、UIBaseView/UIButton/UISlider/UITMPInput/UITextMeshProUGUI、CommonUtil/App
+-- [OUTPUT]: 绑定 PangMenSettings 预制体，刷新设置首页/二级页，处理声音/体验/存档/关于与协议弹窗、GM 调试弹窗、Toast（支持指定时长）
 -- [POS]: P4 设置窗口视图层，对应 H5 ui/lobby.js openSettings/settingsPage 与 ui/settingsPanel.js 的控件行为
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -89,6 +89,17 @@ function PangMenSettingsView:ComponentDefine()
     self.confirmYesBtn = self:AddComponent(UIButton, "ConfirmMask/ConfirmBox/ConfirmYesBtn")
     self.confirmNoBtn = self:AddComponent(UIButton, "ConfirmMask/ConfirmBox/ConfirmNoBtn")
 
+    self.gmBtn = self:AddComponent(UIButton, "HomePanel/GmBtn")
+    self.gmMask = self:AddComponent(UIBaseComponent, "GmMask")
+    self.gmMaskBtn = self:AddComponent(UIButton, "GmMask/GmMaskBtn")
+    self.gmCloseBtn = self:AddComponent(UIButton, "GmMask/GmBox/GmCloseBtn")
+    self.gmInfo = self:AddComponent(UITextMeshProUGUI, "GmMask/GmBox/GmInfo")
+    self.gmLingBtn = self:AddComponent(UIButton, "GmMask/GmBox/GmLingBtn")
+    self.gmDaoXingBtn = self:AddComponent(UIButton, "GmMask/GmBox/GmDaoXingBtn")
+    self.gmRealmBtn = self:AddComponent(UIButton, "GmMask/GmBox/GmRealmBtn")
+    self.gmItemInput = self:AddComponent(UITMPInput, "GmMask/GmBox/GmItemInput")
+    self.gmItemBtn = self:AddComponent(UIButton, "GmMask/GmBox/GmItemBtn")
+
     self.toastText = self:AddComponent(UITextMeshProUGUI, "ToastText")
 
     self.soundCard:SetOnClick(BindCallback(self, function() self:GoPage('sound') end))
@@ -124,6 +135,15 @@ function PangMenSettingsView:ComponentDefine()
     self.docCloseBtn:SetOnClick(BindCallback(self, self.OnDocClose))
     self.confirmYesBtn:SetOnClick(BindCallback(self, self.OnConfirmYes))
     self.confirmNoBtn:SetOnClick(BindCallback(self, self.OnConfirmNo))
+
+    self.gmBtn:SetOnClick(BindCallback(self, self.OnGmOpen))
+    self.gmMaskBtn:SetOnClick(BindCallback(self, self.OnGmClose))
+    self.gmCloseBtn:SetOnClick(BindCallback(self, self.OnGmClose))
+    self.gmLingBtn:SetOnClick(BindCallback(self, self.OnGmLingShi))
+    self.gmDaoXingBtn:SetOnClick(BindCallback(self, self.OnGmDaoXing))
+    self.gmRealmBtn:SetOnClick(BindCallback(self, self.OnGmRealmUp))
+    self.gmItemBtn:SetOnClick(BindCallback(self, self.OnGmAddItem))
+
     self.closeBtn:SetOnClick(BindCallback(self, self.OnCloseClick))
 end
 
@@ -151,6 +171,8 @@ function PangMenSettingsView:OnEnable()
     self.syncing = false
     self.confirmAction = nil
     self.confirmMask:SetActive(false)
+    self.gmMask:SetActive(false)
+    self.gmItemInput:SetText('')
     self.importInput:SetText('')
     self:RefreshView()
 end
@@ -160,6 +182,7 @@ function PangMenSettingsView:OnDisable()
     self.profile = nil
     self.doc = nil
     self.confirmAction = nil
+    self.gmMask:SetActive(false)
     base.OnDisable(self)
 end
 
@@ -172,7 +195,13 @@ function PangMenSettingsView:BuildEnvText()
     return env
 end
 
-function PangMenSettingsView:Update(dt)
+function PangMenSettingsView:Update()
+    -- 框架 UpdateManager 的回调不带参数，时间必须自己从 Unity 取，否则 toast 不会消失
+    local dt = 0.016
+    if CS and CS.UnityEngine and CS.UnityEngine.Time then
+        dt = CS.UnityEngine.Time.deltaTime
+    end
+    if dt > 0.1 then dt = 0.1 end
     if self.toastTimer > 0 then
         self.toastTimer = self.toastTimer - dt
         if self.toastTimer <= 0 then
@@ -192,6 +221,7 @@ function PangMenSettingsView:RefreshView()
     self.saveCardValue:SetText(byKey.save and byKey.save.value or '')
     self.aboutCardValue:SetText(byKey.about and byKey.about.value or '')
     self.statsText:SetText(home.statsText)
+    self:RefreshGmPanel()
 
     local sound = PangMenSettingsModel.sound(self.profile)
     self.musicSwitchText:SetText(sound.musicSwitchText)
@@ -248,10 +278,10 @@ function PangMenSettingsView:OnCloseClick()
     self.ctrl:Close()
 end
 
-function PangMenSettingsView:ShowToast(text)
+function PangMenSettingsView:ShowToast(text, duration)
     if text == nil or text == '' then return end
     self.toastText:SetText(text)
-    self.toastTimer = TOAST_SECONDS
+    self.toastTimer = duration or TOAST_SECONDS
 end
 
 function PangMenSettingsView:OnMusicSwitchClick()
@@ -347,11 +377,13 @@ function PangMenSettingsView:DoImport(text)
     end
     local storyDone = self.profile:storyDone()
     local msg = PangMenSettingsModel.importSuccessMessageFor(res, self.game.cfg)
-    if self.game and self.game.ReloadAfterImport then
-        self.game:ReloadAfterImport()
+    local game = self.game
+    if game and game.ReloadAfterImport then
+        game:ReloadAfterImport()
     end
-    if storyDone then
-        UIUtil.ShowTips(msg)
+    if storyDone and game then
+        -- 设置窗口随导入立刻关闭，提示交给重新打开的大厅 Toast 显示
+        game:QueueToast(msg)
     end
 end
 
@@ -393,6 +425,94 @@ end
 function PangMenSettingsView:OnConfirmNo()
     self.confirmAction = nil
     self.confirmMask:SetActive(false)
+end
+
+function PangMenSettingsView:RefreshGmPanel()
+    if not self.profile then return end
+    self.gmInfo:SetText(PangMenSettingsModel.gmInfo(self.profile))
+end
+
+function PangMenSettingsView:OnGmOpen()
+    if not self.profile then return end
+    self:RefreshGmPanel()
+    self.gmMask:SetActive(true)
+end
+
+function PangMenSettingsView:OnGmClose()
+    self.gmMask:SetActive(false)
+end
+
+function PangMenSettingsView:OnGmLingShi()
+    if not self.profile then return end
+    local res = self.profile:gmAddItem(90001, 1000)
+    self:RefreshGmPanel()
+    if res and res.ok then
+        self:ShowToast('灵石 +1000')
+    else
+        self:ShowToast((res and res.reason) or '灵石添加失败')
+    end
+end
+
+function PangMenSettingsView:OnGmDaoXing()
+    if not self.profile then return end
+    if not self.profile:hasJob() then
+        self:ShowToast('尚未选择职业')
+        return
+    end
+    local res = self.profile:gmAddItem('daoxing', 1000)
+    self:RefreshGmPanel()
+    if res and res.ok then
+        local gained = tonumber(res.gained) or 0
+        if gained > 0 then
+            self:ShowToast('道行 +' .. tostring(gained))
+        else
+            self:ShowToast('道行已满')
+        end
+    else
+        self:ShowToast((res and res.reason) or '道行添加失败')
+    end
+end
+
+function PangMenSettingsView:OnGmRealmUp()
+    if not self.profile then return end
+    if not self.profile:hasJob() then
+        self:ShowToast('尚未选择职业')
+        return
+    end
+    local res = self.profile:gmRealmUp()
+    self:RefreshGmPanel()
+    if res and res.ok then
+        self:ShowToast('境界提升：' .. tostring(res.name or ''))
+    else
+        self:ShowToast((res and res.reason) or '破境失败')
+    end
+end
+
+function PangMenSettingsView:OnGmAddItem()
+    if not self.profile then return end
+    local text = self.gmItemInput:GetText() or ''
+    text = text:match('^%s*(.-)%s*$') or ''
+    if text == '' then
+        self:ShowToast('请输入道具 ID')
+        return
+    end
+    local id, count = text:match('^(%d+)[%s,]+(%d+)$')
+    if not id then
+        id = text:match('^(%d+)$')
+        count = 1
+    end
+    if not id then
+        self:ShowToast('格式：60001 或 60001 10')
+        return
+    end
+    count = math.max(1, math.min(tonumber(count) or 1, 999999))
+    local res = self.profile:gmAddItem(tonumber(id) or id, count)
+    self:RefreshGmPanel()
+    if res and res.ok then
+        self:ShowToast(tostring(res.name or '道具') .. ' +' .. tostring(res.count or count))
+    else
+        self:ShowToast((res and res.reason) or '添加道具失败')
+    end
 end
 
 function PangMenSettingsView:OnDocCopy()

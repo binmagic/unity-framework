@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 UIBaseView/UIBaseComponent/UIButton/UITextMeshProUGUI/UIImage、PangMenLobbyModel、PangMenGame
--- [OUTPUT]: 绑定 PangMenLobby 预制体：顶栏/头像与立绘切换、右上灵石、职业竖标、右侧导航、底部职业栏、开始/黄粱/头像弹窗
+-- [OUTPUT]: 绑定 PangMenLobby 预制体：顶栏/头像与立绘切换、右上灵石、职业竖标、右侧导航、底部职业栏、开始/黄粱/头像弹窗、Toast（支持指定时长）
 -- [POS]: 大厅视图层，对应 H5 src/ui/lobby.js 的 DOM 刷新与弹窗交互
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -82,6 +82,8 @@ function PangMenLobbyView:ComponentDefine()
     self.startBtn:SetOnClick(BindCallback(self, self.OnStartClick))
 
     self.toast = self:AddComponent(UIBaseComponent, "Toast")
+    self.toastBg = self:AddComponent(UIImage, "Toast")
+    self.toastBg:SetRaycastTarget(false)
     self.toastText = self:AddComponent(UITextMeshProUGUI, "Toast/ToastText")
 
     self.jobBtns = {}
@@ -187,10 +189,10 @@ function PangMenLobbyView:DataDefine()
 end
 
 -- H5 .toast：底部 96px 居中，1.6s 后淡出；不走 UICommonMessageBar（其 prefab 与旧代码节点不一致）
-function PangMenLobbyView:ShowToast(text)
+function PangMenLobbyView:ShowToast(text, duration)
     self.toastText:SetText(text)
     self.toast:SetActive(true)
-    self.toastTimer = 1.6
+    self.toastTimer = duration or 1.6
 end
 
 function PangMenLobbyView:Update()
@@ -217,6 +219,11 @@ function PangMenLobbyView:OnEnable()
         end
     end
     self:RefreshView()
+    -- 大厅打开前产生的引导/导入提示先暂存，等大厅视图加载完成后再显示
+    local game = PangMenGame:GetInstance()
+    if game and game.FlushPendingToast then
+        game:FlushPendingToast()
+    end
 end
 
 function PangMenLobbyView:OnDisable()

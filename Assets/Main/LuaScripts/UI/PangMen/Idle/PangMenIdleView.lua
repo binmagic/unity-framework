@@ -1,6 +1,6 @@
 --[[
 -- [INPUT]: 依赖 PangMenGame、PangMenIdleModel、UIBaseView/UIButton/UIImage/UITextMeshProUGUI/UITMPInput
--- [OUTPUT]: 绑定 PangMenIdle 预制体，刷新挂机状态与预览，处理预设/自定义时长、开始/领取/取消/关闭
+-- [OUTPUT]: 绑定 PangMenIdle 预制体，刷新挂机状态与预览，处理预设/自定义时长、开始/领取/取消/关闭、Toast（支持指定时长）
 -- [POS]: P4 挂机窗口视图层，对应 H5 ui/lobby.js openIdle 的 DOM 状态切换
 -- [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -- ]]
@@ -121,7 +121,14 @@ function PangMenIdleView:RefreshView()
     end
 end
 
-function PangMenIdleView:Update(dt)
+function PangMenIdleView:Update()
+    -- 框架 UpdateManager 的回调不带参数（见 UIBaseContainer），时间必须自己从 Unity 取，
+    -- 否则 dt 为 nil：toast 不会消失、挂机进度也不会刷新
+    local dt = 0.016
+    if CS and CS.UnityEngine and CS.UnityEngine.Time then
+        dt = CS.UnityEngine.Time.deltaTime
+    end
+    if dt > 0.1 then dt = 0.1 end
     if self.toastTimer > 0 then
         self.toastTimer = self.toastTimer - dt
         if self.toastTimer <= 0 then
@@ -141,10 +148,10 @@ function PangMenIdleView:Update(dt)
     end
 end
 
-function PangMenIdleView:ShowToast(text)
+function PangMenIdleView:ShowToast(text, duration)
     if text == nil or text == '' then return end
     self.toastText:SetText(text)
-    self.toastTimer = TOAST_SECONDS
+    self.toastTimer = duration or TOAST_SECONDS
 end
 
 function PangMenIdleView:OnPresetClick(idx)

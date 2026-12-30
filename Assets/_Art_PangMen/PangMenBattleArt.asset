@@ -1,0 +1,1699 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7fefe8bd914b4c14595626ea9add7409, type: 3}
+  m_Name: PangMenBattleArt
+  m_EditorClassIdentifier: 
+  background: {fileID: 2800000, guid: 6c573e4d1ed5428478abb737659e1d62, type: 3}
+  fog: {fileID: 2800000, guid: 136b7b6e7e103fb448cf399618888f3e, type: 3}
+  defaultSprite: UI/default.png
+  defaultPlayer: Players/player_move_4dir8f.png
+  entries:
+  - key: "Cushion/10001-\u8349\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: ba3f7299ec50ec2428dbd858015284cf, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 0.64741033
+  - key: "Cushion/10002-\u5E03\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: 1b0b177738b5d0743a1548fd351ff3ae, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.0149402395
+      y: 0.001992032
+      width: 0.98505974
+      height: 0.55278885
+  - key: "Cushion/10003-\u68C9\u82B1\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: f166a3307cc2e4640a3656d6e191203f, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.003984064
+      width: 0.99601597
+      height: 0.5328685
+  - key: "Cushion/10004-\u8695\u4E1D\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: eb34e1d4f2b9d0c46849f45489f246ac, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 0.6633466
+  - key: "Cushion/10005-\u9526\u7F0E\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: c3eaac14c6d941740bbb442084c20e60, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 0.5697211
+  - key: "Cushion/10006-\u7075\u4E1D\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: d09939e2b6ebcc2429c5f4fe6744d4c6, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 0.69223106
+  - key: "Cushion/10007-\u767D\u7389\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: a8b28aad9b4d9084abcd57e2ef44e524, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.0069721118
+      y: 0
+      width: 0.99302787
+      height: 0.71115535
+  - key: "Cushion/10008-\u7FE1\u7FE0\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: bd86b411cbf8383429a07d59b512cc4e, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.0149402395
+      y: 0
+      width: 0.9721116
+      height: 0.58565736
+  - key: "Cushion/10009-\u7075\u7389\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: 54970dc45ac63434d9df75bef6e3d37f, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.01992032
+      y: 0
+      width: 0.9800797
+      height: 0.70119524
+  - key: "Cushion/10010-\u805A\u7075\u84B2\u56E2.png"
+    texture: {fileID: 2800000, guid: 3e413fa5af23dbb40be2225c31fffd71, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 0.7031872
+  - key: "Door/11001-\u6728\u95E81.png"
+    texture: {fileID: 2800000, guid: 64958b3a31f024e4cbae48eb63131df3, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.99601597
+      height: 1
+  - key: "Door/11002-\u6728\u95E82.png"
+    texture: {fileID: 2800000, guid: fdae44fe5c46347498dd5fea11baf14c, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11003-\u6728\u95E83.png"
+    texture: {fileID: 2800000, guid: 692a63703bbef5641be7372dda0f055d, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11004-\u77F3\u95E81.png"
+    texture: {fileID: 2800000, guid: 6f75efa4e2897214784da5e03af56f75, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.99701196
+      height: 1
+  - key: "Door/11005-\u77F3\u95E82.png"
+    texture: {fileID: 2800000, guid: 9c866c539ae596c4eb182ff688d5b2cc, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11006-\u77F3\u95E83.png"
+    texture: {fileID: 2800000, guid: a50ba00c2b58adc4b81fd6f015a74a41, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11007-\u94C1\u95E81.png"
+    texture: {fileID: 2800000, guid: 47a84aef1e74ea940821e58ce104b222, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11008-\u94C1\u95E82.png"
+    texture: {fileID: 2800000, guid: 1512f02e63aa3e440b3d39ee52c862fc, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11009-\u94C1\u95E83.png"
+    texture: {fileID: 2800000, guid: efddc08e739d2254fb49b4d7aa2296fa, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.999004
+      height: 1
+  - key: "Door/11010-\u7075\u6728\u95E8.png"
+    texture: {fileID: 2800000, guid: 948c687e15b5601448c89496274a2988, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11011-\u4ED9\u77F3\u95E8.png"
+    texture: {fileID: 2800000, guid: 8a943c4c0b42369459f74430d705735a, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11012-\u795E\u91D1\u95E8.png"
+    texture: {fileID: 2800000, guid: 89e2e5bc621faf7418230229a55ddd00, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Door/11013-\u7981\u5236\u95E8.png"
+    texture: {fileID: 2800000, guid: b44d55045d1438e42bd7e37996955a2c, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Formation/13001-\u5C0F\u7075\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 665b9cfe73d5b5c4ca5abf10b2499b99, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.06972112
+      width: 1
+      height: 0.86354584
+  - key: "Formation/13002-\u4E2D\u7075\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: e91f1a86313a5a74ba871fd3af504173, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.018924303
+      width: 0.99701196
+      height: 0.9482072
+  - key: "Formation/13003-\u5927\u7075\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 926ffcad80beea84098561f719f7b101, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.045816734
+      width: 0.99800795
+      height: 0.90936255
+  - key: "Formation/13004-\u5DE8\u7075\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: ebd3e4f7fb0843343bd78b9c416ebb17, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.05179283
+      width: 1
+      height: 0.8834661
+  - key: "Formation/13005-\u5206\u5149\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 0f93c5e85a5f8e04fb4577d39d2446bf, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.020916335
+      width: 1
+      height: 0.95119524
+  - key: "Formation/13006-\u7834\u9B54\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 6f9ba71703568ee4ea783b95efd9ea6f, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.008964144
+      width: 0.99701196
+      height: 0.9910359
+  - key: "Formation/13007-\u566C\u9B54\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 7fb4bd4a6f97e9242a6d3840ea65aff2, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.040836655
+      width: 0.9950199
+      height: 0.92828685
+  - key: "Formation/13008-\u5C0F\u5343\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: cfdf4538ac0df0443b4fa3e2e23400da, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.065737054
+      width: 1
+      height: 0.87350595
+  - key: "Formation/13009-\u4E2D\u5343\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 4e7e829a5b367e448a0ef8e18e3a29b9, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.99701196
+      height: 0.999004
+  - key: "Formation/13010-\u5927\u5343\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: bd5e085fd0d08fb4c8768591dcb3cdae, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.999004
+      height: 1
+  - key: "Formation/13011-\u4E07\u5251\u9635.png"
+    texture: {fileID: 2800000, guid: 9a32e4e9c7c068045b6cb18b26565bee, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.999004
+      height: 1
+  - key: "Formation/13012-\u8BDB\u4ED9\u9635.png"
+    texture: {fileID: 2800000, guid: f377cb478f026a94f8b4c5165c187827, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Formation/14001-\u4E2D\u67A2\u6CD5\u9635.png"
+    texture: {fileID: 2800000, guid: f6d30120c1fc2a547a58d6ef7bd4da30, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 0.8306773
+  - key: "Formation/14002-\u4E2D\u67A2\u6CD5\u9635.png"
+    texture: {fileID: 2800000, guid: d864e239c06eb294daa6068bce5e2423, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.99800795
+      height: 0.9492032
+  - key: "Formation/14003-\u4E2D\u67A2\u6CD5\u9635.png"
+    texture: {fileID: 2800000, guid: b0dfdde4d9f857645897bb5c45364812, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.999004
+      height: 0.9501992
+  - key: "Formation/14004-\u4E2D\u67A2\u6CD5\u9635.png"
+    texture: {fileID: 2800000, guid: d5de9e06e63d1f842a2263e4eaf9701b, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.008964144
+      width: 1
+      height: 0.9910359
+  - key: "Formation/20001-\u5BD2\u51B0\u9635.png"
+    texture: {fileID: 2800000, guid: 29028313016b77f4f96774e611cb1026, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.99800795
+      height: 1
+  - key: "Formation/21001-\u63A2\u77E5\u9635.png"
+    texture: {fileID: 2800000, guid: 2bd75d05b58820d4bb91072c8308884f, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.06474104
+      width: 0.99601597
+      height: 0.8665339
+  - key: "Formation/22001-\u75BE\u98CE\u9635.png"
+    texture: {fileID: 2800000, guid: 24cf616bc31b1c8468a3f42e5e86933c, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.08964144
+      width: 1
+      height: 0.8247012
+  - key: Monsters/30001_wandering_soul.png
+    texture: {fileID: 2800000, guid: 48168046c41b46042bceced86d17bd79, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30001_wandering_soul_8dir.png
+    texture: {fileID: 2800000, guid: 15267899f04daba4ca63bc6b112966b0, type: 3}
+    cols: 8
+    rows: 8
+    fps: 8
+    rowDirs: S,SW,W,NW,N,NE,E,SE
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30002_fierce_ghost-8dir.png
+    texture: {fileID: 2800000, guid: b76f6dcce5c6e754c9e00c9177c6eea6, type: 3}
+    cols: 8
+    rows: 8
+    fps: 8
+    rowDirs: S,SW,W,NW,N,NE,E,SE
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30002_fierce_ghost.png
+    texture: {fileID: 2800000, guid: b5d3385af567cd648b255764d70d4a8f, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30003_demon_king-8dir.png
+    texture: {fileID: 2800000, guid: 52e8000419c338d49b6d0d08db812df9, type: 3}
+    cols: 8
+    rows: 8
+    fps: 8
+    rowDirs: S,SW,W,NW,N,NE,E,SE
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30003_demon_king.png
+    texture: {fileID: 2800000, guid: bc3cc69d2ba69b642ac6468de27c228c, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30004_heavenly_demon-8dir.png
+    texture: {fileID: 2800000, guid: a436c767a1fb22748b51ca8574668801, type: 3}
+    cols: 8
+    rows: 8
+    fps: 8
+    rowDirs: S,SW,W,NW,N,NE,E,SE
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30004_heavenly_demon.png
+    texture: {fileID: 2800000, guid: 1adc935a993a71748aafc3e05cb041c9, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30005_nether_wraith-8dir.png
+    texture: {fileID: 2800000, guid: 7f83d1e3618625648a27e9fcbaf989b9, type: 3}
+    cols: 8
+    rows: 8
+    fps: 8
+    rowDirs: S,SW,W,NW,N,NE,E,SE
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30005_nether_wraith.png
+    texture: {fileID: 2800000, guid: e5af59f3b42af2648b66f88fb6229aae, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30006_blood_demon-8dir.png
+    texture: {fileID: 2800000, guid: 121bd7bb898c4fd4ea459b966d1fc114, type: 3}
+    cols: 8
+    rows: 8
+    fps: 8
+    rowDirs: S,SW,W,NW,N,NE,E,SE
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: Monsters/30006_blood_demon.png
+    texture: {fileID: 2800000, guid: 49b8ca69276c2a2449b331a956b3561e, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Ore/15001-\u5C0F\u7075\u77F3\u77FF\u8109.png"
+    texture: {fileID: 2800000, guid: 261b1245c25ab96498ac259216f75b66, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.13047808
+      width: 0.999004
+      height: 0.7559761
+  - key: "Ore/15002-\u4E2D\u7075\u77F3\u77FF\u8109.png"
+    texture: {fileID: 2800000, guid: c84c9171514b6f944ad47b0e25921b0a, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.050796814
+      width: 1
+      height: 0.8854582
+  - key: "Ore/15003-\u5927\u7075\u77F3\u77FF\u8109.png"
+    texture: {fileID: 2800000, guid: c9d7d55cd26bf944ea28eb3c78f90e4a, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.00498008
+      width: 0.99701196
+      height: 0.9950199
+  - key: "Ore/15004-\u5DE8\u7075\u77F3\u77FF\u8109.png"
+    texture: {fileID: 2800000, guid: d0821b90234d12f4891a258c160f8c58, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0.0069721118
+      width: 0.99800795
+      height: 0.99302787
+  - key: Players/player_move_4dir8f.png
+    texture: {fileID: 2800000, guid: 0fee577e7adb38344b61f36f61a6fc65, type: 3}
+    cols: 8
+    rows: 4
+    fps: 8
+    rowDirs: S,N,W,E
+    standbyRow: 0
+    height: 1.8
+    offsetY: 0
+    plan: 1
+    planScale: 0.6386555
+    planCell: 160
+    planPad: 4
+    frameUv:
+    - serializedVersion: 2
+      x: 0.0285
+      y: 0.762
+      width: 0.052
+      height: 0.238
+    - serializedVersion: 2
+      x: 0.1615
+      y: 0.762
+      width: 0.0485
+      height: 0.229
+    - serializedVersion: 2
+      x: 0.2895
+      y: 0.764
+      width: 0.0465
+      height: 0.226
+    - serializedVersion: 2
+      x: 0.416
+      y: 0.765
+      width: 0.05
+      height: 0.225
+    - serializedVersion: 2
+      x: 0.5445
+      y: 0.764
+      width: 0.0485
+      height: 0.231
+    - serializedVersion: 2
+      x: 0.6695
+      y: 0.765
+      width: 0.0525
+      height: 0.234
+    - serializedVersion: 2
+      x: 0.791
+      y: 0.763
+      width: 0.058
+      height: 0.225
+    - serializedVersion: 2
+      x: 0.926
+      y: 0.763
+      width: 0.0505
+      height: 0.226
+    - serializedVersion: 2
+      x: 0.02
+      y: 0.508
+      width: 0.054
+      height: 0.237
+    - serializedVersion: 2
+      x: 0.149
+      y: 0.51
+      width: 0.0535
+      height: 0.233
+    - serializedVersion: 2
+      x: 0.2745
+      y: 0.512
+      width: 0.0525
+      height: 0.229
+    - serializedVersion: 2
+      x: 0.4055
+      y: 0.514
+      width: 0.0515
+      height: 0.224
+    - serializedVersion: 2
+      x: 0.531
+      y: 0.516
+      width: 0.05
+      height: 0.221
+    - serializedVersion: 2
+      x: 0.6625
+      y: 0.518
+      width: 0.0485
+      height: 0.216
+    - serializedVersion: 2
+      x: 0.787
+      y: 0.52
+      width: 0.0485
+      height: 0.213
+    - serializedVersion: 2
+      x: 0.9185
+      y: 0.521
+      width: 0.0475
+      height: 0.21
+    - serializedVersion: 2
+      x: 0.034
+      y: 0.253
+      width: 0.0495
+      height: 0.235
+    - serializedVersion: 2
+      x: 0.163
+      y: 0.255
+      width: 0.0495
+      height: 0.234
+    - serializedVersion: 2
+      x: 0.2905
+      y: 0.252
+      width: 0.047
+      height: 0.234
+    - serializedVersion: 2
+      x: 0.416
+      y: 0.255
+      width: 0.054
+      height: 0.229
+    - serializedVersion: 2
+      x: 0.5385
+      y: 0.254
+      width: 0.0555
+      height: 0.23
+    - serializedVersion: 2
+      x: 0.669
+      y: 0.253
+      width: 0.0535
+      height: 0.22
+    - serializedVersion: 2
+      x: 0.801
+      y: 0.255
+      width: 0.049
+      height: 0.233
+    - serializedVersion: 2
+      x: 0.9285
+      y: 0.253
+      width: 0.051
+      height: 0.234
+    - serializedVersion: 2
+      x: 0.019
+      y: 0
+      width: 0.0475
+      height: 0.22
+    - serializedVersion: 2
+      x: 0.1485
+      y: 0
+      width: 0.0445
+      height: 0.233
+    - serializedVersion: 2
+      x: 0.2745
+      y: 0
+      width: 0.0475
+      height: 0.231
+    - serializedVersion: 2
+      x: 0.4075
+      y: 0
+      width: 0.045
+      height: 0.211
+    - serializedVersion: 2
+      x: 0.5325
+      y: 0
+      width: 0.0435
+      height: 0.233
+    - serializedVersion: 2
+      x: 0.656
+      y: 0
+      width: 0.0475
+      height: 0.215
+    - serializedVersion: 2
+      x: 0.7865
+      y: 0
+      width: 0.0445
+      height: 0.225
+    - serializedVersion: 2
+      x: 0.9125
+      y: 0
+      width: 0.0515
+      height: 0.23
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12001-\u521D\u7EA7\u795E\u9F9B1.png"
+    texture: {fileID: 2800000, guid: d0f91428697499c42a6fbdf1415a3c48, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.999004
+      height: 0.99701196
+  - key: "Shrine/12002-\u521D\u7EA7\u795E\u9F9B2.png"
+    texture: {fileID: 2800000, guid: 466a53d93bf9d0942863ef89b84f151e, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12003-\u521D\u7EA7\u795E\u9F9B3.png"
+    texture: {fileID: 2800000, guid: fb4d16ad1c18f864caf134573362b2b1, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.999004
+      height: 1
+  - key: "Shrine/12004-\u4E2D\u7EA7\u795E\u9F9B1.png"
+    texture: {fileID: 2800000, guid: bf42573fb82ece745a0145bc4e96b134, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 0.99800795
+      height: 1
+  - key: "Shrine/12005-\u4E2D\u7EA7\u795E\u9F9B2.png"
+    texture: {fileID: 2800000, guid: 1086eb1f12379504da4ab98a5f313710, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12006-\u4E2D\u7EA7\u795E\u9F9B3.png"
+    texture: {fileID: 2800000, guid: 90a71b77aa1ff5f4f883bb79f6a98a7d, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12007-\u9AD8\u7EA7\u795E\u9F9B1.png"
+    texture: {fileID: 2800000, guid: f859503e3f3b81d43b9a1ea8f0756f48, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12008-\u9AD8\u7EA7\u795E\u9F9B2.png"
+    texture: {fileID: 2800000, guid: 5f5ff09a8bb7a8a4285cf4c3c61f5453, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12009-\u9AD8\u7EA7\u795E\u9F9B3.png"
+    texture: {fileID: 2800000, guid: e43e9615c66271340a1b7946f941e6f7, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Shrine/12010-\u5B8C\u7F8E\u795E\u9F9B.png"
+    texture: {fileID: 2800000, guid: 86578708d74a65140bd94baaa17663fd, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: "Talismans/16001-\u7729\u6655\u7B26.png"
+    texture: {fileID: 2800000, guid: 783f431e48b065e48b16ec6ff34261d4, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.13446215
+      y: 0.002988048
+      width: 0.72410357
+      height: 0.99701196
+  - key: "Talismans/17001-\u9632\u5FA1\u7B26.png"
+    texture: {fileID: 2800000, guid: 96ce5c98f3fff87498846a0fa48e8d0e, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.14741036
+      y: 0.00498008
+      width: 0.70119524
+      height: 0.9950199
+  - key: "Talismans/18001-\u5B9A\u8EAB\u7B26.png"
+    texture: {fileID: 2800000, guid: d56d7712c8018e74f89e5800b6c8c83c, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.15936255
+      y: 0.005976096
+      width: 0.6932271
+      height: 0.9940239
+  - key: "Talismans/19001-\u98DE\u5200\u7B26.png"
+    texture: {fileID: 2800000, guid: 9f7b9a7f86a2a82409590eddc2c0ceb5, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0.14840637
+      y: 0.000996016
+      width: 0.6942231
+      height: 0.999004
+  - key: UI/board-bg-clean2.png
+    texture: {fileID: 2800000, guid: 6c573e4d1ed5428478abb737659e1d62, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: UI/default.png
+    texture: {fileID: 2800000, guid: 328786b683f60bd4a9f900a82e7aee01, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+  - key: UI/lair-mist-alpha.png
+    texture: {fileID: 2800000, guid: 136b7b6e7e103fb448cf399618888f3e, type: 3}
+    cols: 1
+    rows: 1
+    fps: 8
+    rowDirs: 
+    standbyRow: 0
+    height: 1
+    offsetY: 0
+    plan: 0
+    planScale: 1
+    planCell: 160
+    planPad: 4
+    frameUv: []
+    uv:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
