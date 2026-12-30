@@ -22,7 +22,7 @@
 | # | 口径 | 落地位置 |
 |---|---|---|
 | 1 | **HD 的清单名 / 目录名 / group 名沿用 SD 起名规则，只多加 HD 标识**（清单 `GameResHD`、目录 `_Art_X_HD`），不要另起无关名字 | §1.4、§1.10 |
-| 2 | `Assets/GUI/`、`Assets/Main/Sprites/` 是**待清理的测试目录，本方案不管**；原 P-1「目录迁移」删除 | §1.7、§1.8、§8.1、§11 |
+| 2 | `Assets/GUI/` 测试目录已删除；`Assets/Main/Sprites/` 是**首包内嵌资源目录**（代码写死路径 / splash 开屏相关），保留不动、本方案不管；原 P-1「目录迁移」删除 | §1.7、§1.8、§8.1、§11 |
 | 3 | 小游戏平台 JS API **取不到的信息一律按 SD**，不做兜底猜测；能取到的按正确逻辑判定 | §14.3.1、§14.4 |
 | 3b | 打包期的相关考虑**本次只记录、不处理** | §14.4.1 |
 | 4 | **小游戏不能手动切 HD**（无设置项、无 override）；原生 Editor / Windows 的用户自选不变 | §14.6 |
@@ -159,7 +159,7 @@ if (customLoadPath == null) { return; }   // Versions.cs:195-198
 
 → 这直接导致 §2 的方案调整：**不做索引，改为双查**。
 
-### 1.7 ⚠️ 修正：prefab 烘焙精灵不止 9 处 —— 但都在待清理的测试目录里，本方案不管
+### 1.7 ⚠️ 修正：prefab 烘焙精灵不止 9 处 —— 均不在 `_Art_` 下，本方案不管
 
 技术文档 §0.4 说「全工程只有 `UICommonMessageBar.prefab` 的 9 处」。
 
@@ -169,25 +169,25 @@ if (customLoadPath == null) { return; }   // Versions.cs:195-198
 |---|---|---|
 | `Assets/Main/Prefabs/UI/Common/UICommonMessageBar.prefab` | 9（69/234/363/569/645/871/947/1024/1113 行） | guid 在工程内**找不到对应 meta**（资源已缺失） |
 | `Assets/Main/Prefabs/UI/Common/UIPlayerHead.prefab` | 4（203/290/381/471 行） | `Assets/Main/Sprites/UI/UIHeadIcon/*.png`、`Assets/Main/Sprites/UI/UIMain2.0/common_blackzhezhao3.png` |
-| `Assets/GUI/Resources/UI Elements/Buttons/*.prefab` | 9 个文件 | `Assets/GUI/Sprites/Icons/**` |
+| `Assets/GUI/Resources/UI Elements/Buttons/*.prefab` | 9 个文件（目录已删除） | `Assets/GUI/Sprites/Icons/**` |
 
-**这些引用全部落在 `Assets/GUI/` 与 `Assets/Main/Sprites/` 下 —— 按用户口径（2026-12-30），这两个目录是待清理的测试目录，不属于本方案范围。**
+**这些引用全部落在 `Assets/GUI/` 与 `Assets/Main/Sprites/` 下 —— 按用户口径（2026-12-30 修订）：`Assets/GUI/` 测试目录已删除；`Assets/Main/Sprites/` 是直接打包进首包的存量目录（代码写死路径或 splash 开屏相关资源），保留不动，不属于本方案范围。**
 
-- 现状记录在此仅供清理时参考，**HD 方案不为它们做任何设计、不做门禁、不排期**。
-- 「prefab 不得烘焙 `_Art_` 下的 sprite」这条门禁**当前零命中**，P1 不需要清理存量 —— 清理测试目录时会一并消失。
+- 现状记录在此供参考，**HD 方案不为它们做任何设计、不做门禁、不排期**。
+- 「prefab 不得烘焙 `_Art_` 下的 sprite」这条门禁**当前零命中**，P1 不需要清理存量（烘焙目标都不是 `_Art_` 前缀）。
 
-### 1.8 📌 现状记录：`_Art_` 目录规范未落地（测试目录待清理，本方案不管）
+### 1.8 📌 现状记录：`_Art_` 目录规范未落地（首包存量目录保留，本方案不管）
 
 全工程 `_Art_` 目录只有 `Assets/_Art_Demo`（1 张 `UI/bg.png`）。其余美术图：
 
-- `Assets/Main/Sprites/UI/UIHeadIcon/` 3 张、`Assets/Main/Sprites/UI/UIMain2.0/` 1 张
-- `Assets/GUI/Sprites/Icons/Colored/**` 5 张
+- `Assets/Main/Sprites/UI/UIHeadIcon/` 3 张、`Assets/Main/Sprites/UI/UIMain2.0/` 1 张 —— 首包内嵌资源（代码写死路径或 splash 开屏相关），保留
+- `Assets/GUI/Sprites/Icons/Colored/**` 5 张 —— 随 `Assets/GUI/` 测试目录已删除
 
-**按用户口径（2026-12-30）：`Assets/GUI/`、`Assets/Main/Sprites/` 都是测试目录，后续会统一清理，本方案不处理。**
+**按用户口径（2026-12-30 修订）：`Assets/GUI/` 已清理；`Assets/Main/Sprites/` 直接打包进首包，不是测试目录，保留不动，本方案不处理。**
 
 对 HD 方案的影响：
 
-- HD 覆盖集只认 `Assets/_Art_*` 前缀。**HD 的验证基线就是「`_Art_` 下的资源」**，测试目录在不在都不影响方案正确性。
+- HD 覆盖集只认 `Assets/_Art_*` 前缀。**HD 的验证基线就是「`_Art_` 下的资源」**，首包存量目录与非 `_Art_` 资源都不影响方案正确性。
 - 原文档把「目录迁移」提为 **P-1 前置阻塞项** —— 现降级为**非阻塞**：真正的美术资源进 `_Art_` 由业务侧按自身节奏推进，HD 方案只需要 `_Art_` 下有内容即可验证（`_Art_Demo` 已经够跑通链路）。
 - 分期里删掉 P-1。
 
@@ -195,9 +195,9 @@ if (customLoadPath == null) { return; }   // Versions.cs:195-198
 
 `Assets/Main/Sprites/` 不在任何显式 group 里（`UISprite.asset` 的 `assets: []` 为空；`MainPrefab.asset` 只覆盖 `Assets/Main/Prefabs`）。它现在能被打包，靠的是 `AnalysisDependencies`（`Editor/Classes/Settings/Manifest.cs`）从 prefab 依赖反查 → `AutoGrouping`（同文件 `AutoGrouping()`）。
 
-**如果把 prefab 里烘焙的 sprite 引用改成运行时路径加载，这些图就失去依赖来源，可能不再进任何 bundle。**
+**如果把 prefab 里烘焙的 sprite 引用改成运行时路径加载，这些图就失去依赖来源，可能不再进任何 bundle —— 因此首包内嵌的 `Assets/Main/Sprites/` 保持现状，不得改成路径加载。**
 
-**这是 `_Art_` 目录下的资源未来要注意的通用约束**（测试目录不在本方案范围）：`_Art_` 下的图必须有**显式 group**，不能只靠 prefab 依赖被 Auto 分组收集，否则清理烘焙引用时会掉出打包。
+**这是 `_Art_` 目录下的资源未来要注意的通用约束**（首包存量目录不在本方案范围）：`_Art_` 下的图必须有**显式 group**，不能只靠 prefab 依赖被 Auto 分组收集，否则清理烘焙引用时会掉出打包。
 
 ### 1.10 ✅ 成立：分组按目录走，bundle 名天然隔离（HD 名 = SD 名 + HD 标识）
 
@@ -699,7 +699,7 @@ HD 图集独立资产：`Assets/Main/Atlas/HD/{name}.spriteatlas`，与 SD 同�
 
 ### 8.1 前置条件（不是体检项）
 
-按用户口径（§1.8），`Assets/GUI/`、`Assets/Main/Sprites/` 是待清理的测试目录，**不属于本方案范围**，不做迁移、不做门禁。
+按用户口径（§1.8），`Assets/GUI/` 测试目录已删除；`Assets/Main/Sprites/` 是直接打包进首包的存量资源目录（代码写死路径 / splash 开屏相关），**不属于本方案范围**，不做迁移、不做门禁、保持现状。
 
 HD 链路用现有的 `Assets/_Art_Demo` 即可验证。业务侧把真实美术资源放进 `Assets/_Art_{ns}/` 按自身节奏推进。
 
@@ -773,7 +773,7 @@ HD 链路用现有的 `Assets/_Art_Demo` 即可验证。业务侧把真实美术
 
 **P0 的关键**：`ArtTierLoader` 在档位 SD 时**直接透传 `VEngine.Asset.Load`**，不做任何查询与改写 → 行为与现状逐字节一致，且插件零改动（§15）。
 
-**P-1 已删除**（原「美术图迁进 `_Art_`」）：按用户口径，`Assets/GUI/`、`Assets/Main/Sprites/` 是待清理的测试目录，不属于本方案范围（§1.8）。HD 链路用现有的 `Assets/_Art_Demo` 即可验证。
+**P-1 已删除**（原「美术图迁进 `_Art_`」）：按用户口径，`Assets/GUI/` 测试目录已删除；`Assets/Main/Sprites/` 是首包内嵌资源目录（代码写死 / splash 开屏相关），保留不动、不属于本方案范围（§1.8）。HD 链路用现有的 `Assets/_Art_Demo` 即可验证。
 
 ---
 
