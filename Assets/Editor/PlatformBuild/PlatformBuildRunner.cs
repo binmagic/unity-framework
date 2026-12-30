@@ -1,10 +1,11 @@
 /**
  * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep / MiniGame4399Step / WindowsBuildStep
- * [OUTPUT]: 对外提供 PlatformBuildRunner：菜单 Build/Platform/* 与批处理入口 BuildFromCommandLine(-buildTargetKey ...)
- *          + SwitchActiveTargetFromCommandLine(-buildTargetName ...)（集合↔活动目标配对切换）
+ * [OUTPUT]: 对外提供 PlatformBuildRunner：菜单 Build/校验检查/*、Build/环境配置/*、Build/构建出包/*、Build/产物归档/*
+ *          与批处理入口 BuildFromCommandLine(-buildTargetKey ...)
+ *          + BuildByKey(key)（动态菜单「构建出包/*」与档位面板的入口，与批处理共用 Build()）
  * [POS]: 配置驱动多平台打包的唯一入口：校验配置与集合 → 快照并应用宏/PlayerSettings → 分派 IBuildStep → 产物校验与 manifest → 还原设置
  *        档位数量不写死：新增平台 = 配置资产加一条 + ResolveStep 注册一个 IBuildStep；未知 buildTargetName 直接报错，不回落 WebGL
- *        同时守住「Package 集合 ↔ 活动构建目标」配对：装了小游戏 SDK 的集合只允许 WebGL 目标，否则 SDK 源码编译失败
+ *        「切平台」不在这里：统一走 PlatformSwitcher.SwitchTo（动态菜单 Build/切换平台/*），本类只负责构建语义（临时应用 + 快照还原）
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -21,7 +22,7 @@ public static class PlatformBuildRunner
 {
     private const string ManifestFileName = "build-manifest.json";
 
-    [MenuItem("Build/Platform/1. 校验全部档位配置")]
+    [MenuItem("Build/校验检查/1. 全部档位配置", false, 3100)]
     public static void MenuValidateConfig()
     {
         BuildTargetCatalog catalog = BuildTargetCatalog.LoadOrDefault();
@@ -41,13 +42,13 @@ public static class PlatformBuildRunner
         EditorUtility.DisplayDialog("档位配置校验（" + catalog.targets.Count + " 档）", text, "确定");
     }
 
-    [MenuItem("Build/Platform/2. 生成/刷新 BuildTargets.asset")]
+    [MenuItem("Build/环境配置/2. 生成/刷新 BuildTargets.asset", false, 4110)]
     public static void MenuCreateCatalog()
     {
         BuildTargetCatalog.SaveDefaultCatalog();
     }
 
-    [MenuItem("Build/Platform/3. 按配置构建 Default 档位（当前 WindowsOfficial）")]
+    [MenuItem("Build/构建出包/0. 按配置构建 Default 档位（WindowsOfficial）", false, 1100)]
     public static void MenuBuildDefault()
     {
         BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetCatalog.DefaultKey);
@@ -64,169 +65,13 @@ public static class PlatformBuildRunner
             string.Join("\n", context.Messages.ToArray()), "确定");
     }
 
-    /// <summary>Windows 官方独立客户端的编辑器入口（等价于 -buildTargetKey WindowsOfficial）</summary>
-    [MenuItem("Build/Platform/5. 构建 Windows 官方独立客户端（WindowsOfficial）")]
-    public static void MenuBuildWindows()
-    {
-        BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetKey.WindowsOfficial);
-        if (config == null)
-        {
-            EditorUtility.DisplayDialog("构建失败", "配置里没有 WindowsOfficial 档位（请先生成/刷新 BuildTargets.asset）", "确定");
-            return;
-        }
-        BuildContext context;
-        List<string> problems = Build(config, null, null, null, false, out context);
-        if (problems.Count > 0)
-        {
-            Debug.LogError("[PlatformBuildRunner] Windows 构建失败:\n- " + string.Join("\n- ", problems.ToArray()));
-            EditorUtility.DisplayDialog("Windows 构建失败", string.Join("\n", problems.ToArray()), "确定");
-            return;
-        }
-        EditorUtility.DisplayDialog("Windows 构建完成",
-            config.targetKey + " 构建完成\n" + context.ManifestPath + "\n\n" +
-            string.Join("\n", context.Messages.ToArray()), "确定");
-    }
-
-    // ===== 活动构建目标 ↔ Package 集合 配对守卫 =====
-
-    /// <summary>
-    /// 校验「当前 Package 集合」能否在指定活动构建目标下编译。
-    /// 背景：com.taptap.minigame 的 TapTouchInputOverride.cs 守卫是
-    ///   #if (UNITY_WEBGL || WEIXINMINIGAME || UNITY_EDITOR) &amp;&amp; !TAP_DEBUG_ENABLE
-    /// 而唯一定义 Tap 类型的 Tap.cs 守卫是
-    ///   #if (UNITY_WEBGL || UNITY_MINIGAME || WEIXINMINIGAME) &amp;&amp; !(UNITY_EDITOR &amp;&amp; TAP_DEBUG_ENABLE)
-    /// 两者不一致：只要编辑器活动目标不是 WebGL，前者照样编译、后者被剔除，
-    /// 必然报 CS0103: The name 'Tap' does not exist in the current context。
-    ///
-    /// 根治方式（方案 A）：把包以 embedded 形式落到 Packages/，并给包内所有 asmdef / 托管 dll 加
-    /// defineConstraints=TAPTAP_MINIGAME。符号不满足时整包不编译也不被引用，于是这条配对限制自动消失。
-    /// 本方法只对「还没按宏隔离」的平台 SDK 生效——已隔离的包常驻工程但由符号开关，不受活动目标影响。
-    /// </summary>
-    public static List<string> ValidateTargetForCurrentSet(BuildTarget target)
-    {
-        List<string> problems = new List<string>();
-        if (target == BuildTarget.WebGL) return problems;
-        if (!PackageSetValidator.HasUnisolatedPlatformSdk()) return problems;
-
-        string set = PackageSetValidator.DetectCurrent();
-        problems.Add("当前 Package 集合为 " + set + "（含未按宏隔离的小游戏平台 SDK），活动构建目标只能是 WebGL；" +
-                     "切到 " + target + " 会让 SDK 源码编译失败" +
-                     "（TapTouchInputOverride.cs 报 CS0103: The name 'Tap' does not exist in the current context）。" +
-                     "两条出路：① 切到 base 集合（Tools/switch_platform.sh &lt;targetKey&gt;）；" +
-                     "② 先把平台包按宏隔离（Tools/vendor_platform_package.sh taptap），之后活动目标可自由切换。");
-        return problems;
-    }
-
-    [MenuItem("Build/Platform/6. 切换活动构建目标 → WebGL（小游戏集合必须）")]
-    public static void MenuSwitchTargetWebGL()
-    {
-        MenuSwitchTarget(BuildTarget.WebGL, BuildTargetGroup.WebGL);
-    }
-
-    [MenuItem("Build/Platform/7. 切换活动构建目标 → Windows（需 base 集合）")]
-    public static void MenuSwitchTargetWindows()
-    {
-        MenuSwitchTarget(BuildTarget.StandaloneWindows64, BuildTargetGroup.Standalone);
-    }
-
-    private static void MenuSwitchTarget(BuildTarget target, BuildTargetGroup group)
-    {
-        List<string> problems = ValidateTargetForCurrentSet(target);
-        if (problems.Count > 0)
-        {
-            Debug.LogError("[PlatformBuildRunner] 拒绝切换活动目标:\n- " + string.Join("\n- ", problems.ToArray()));
-            EditorUtility.DisplayDialog("拒绝切换活动构建目标", string.Join("\n", problems.ToArray()), "确定");
-            return;
-        }
-
-        if (EditorUserBuildSettings.activeBuildTarget == target)
-        {
-            EditorUtility.DisplayDialog("活动构建目标", "当前已经是 " + target + "，无需切换。", "确定");
-            return;
-        }
-
-        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
-        {
-            string msg = "切换活动构建目标到 " + target + " 失败（请确认已安装对应 Build Support 模块，且工程未被其他 Unity 实例锁定）";
-            Debug.LogError("[PlatformBuildRunner] " + msg);
-            EditorUtility.DisplayDialog("切换失败", msg, "确定");
-            return;
-        }
-
-        Debug.Log("[PlatformBuildRunner] 活动构建目标已切换 -> " + target + "（当前集合 " +
-                  PackageSetValidator.DetectCurrent() + "）");
-        EditorUtility.DisplayDialog("已切换活动构建目标",
-            "活动构建目标 -> " + target + "\n当前 Package 集合: " + PackageSetValidator.DetectCurrent() +
-            "\n\nUnity 会重新编译脚本，请等待编译完成。", "确定");
-    }
-
-    /// <summary>
-    /// 批处理入口：-executeMethod PlatformBuildRunner.SwitchActiveTargetFromCommandLine -buildTargetName &lt;WebGL|StandaloneWindows64|...&gt;
-    /// 供 Tools/switch_platform.sh 在切完 Package 集合后把活动目标配对切过去（Unity 关闭时也能用）。
-    /// </summary>
-    public static void SwitchActiveTargetFromCommandLine()
-    {
-        int code = 0;
-        try
-        {
-            string name = GetArgValue("-buildTargetName");
-            if (string.IsNullOrEmpty(name))
-            {
-                Debug.LogError("[PlatformBuildRunner] 缺少 -buildTargetName");
-                code = 1;
-                return;
-            }
-
-            BuildTarget target;
-            if (!TryGetBuildTarget(name, out target))
-            {
-                Debug.LogError("[PlatformBuildRunner] 未知 -buildTargetName: " + name);
-                code = 1;
-                return;
-            }
-
-            BuildTargetGroup group;
-            if (!TryGetBuildTargetGroup(name, out group))
-            {
-                Debug.LogError("[PlatformBuildRunner] 未知目标组: " + name);
-                code = 1;
-                return;
-            }
-
-            List<string> problems = ValidateTargetForCurrentSet(target);
-            if (problems.Count > 0)
-            {
-                Debug.LogError("[PlatformBuildRunner] 拒绝切换活动目标:\n- " + string.Join("\n- ", problems.ToArray()));
-                code = 1;
-                return;
-            }
-
-            if (EditorUserBuildSettings.activeBuildTarget == target)
-            {
-                Debug.Log("[PlatformBuildRunner] 活动构建目标已是 " + target + "，无需切换");
-                return;
-            }
-
-            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(group, target))
-            {
-                Debug.LogError("[PlatformBuildRunner] 切换活动构建目标到 " + target + " 失败（缺 Build Support 模块或工程被锁）");
-                code = 1;
-                return;
-            }
-
-            Debug.Log("[PlatformBuildRunner] 活动构建目标已切换 -> " + target + "（集合 " +
-                      PackageSetValidator.DetectCurrent() + "）");
-        }
-        catch (Exception e)
-        {
-            Debug.LogError("[PlatformBuildRunner] 切换活动目标异常: " + e);
-            code = 1;
-        }
-        finally
-        {
-            if (Application.isBatchMode) EditorApplication.Exit(code);
-        }
-    }
+    // ===== 说明：档位级「切换 / 构建」入口已统一到动态菜单 =====
+    // Build/切换平台/* 与 Build/构建出包/* 由 PlatformSwitcher.RefreshMenus() 按 BuildTargets.asset 生成，
+    // 走的是 PlatformSwitcher.SwitchTo（切换，持久）与 PlatformBuildRunner.BuildByKey（构建，快照还原）。
+    // 旧的硬编码入口（菜单 5 构建 Windows、6/7 只切活动构建目标）已删除：
+    //   · 菜单 5 与动态「构建/Windows 官方独立客户端」完全重复；
+    //   · 菜单 6/7 只切 EditorUserBuildSettings.activeBuildTarget，不应用该档位的宏 / bundleId / productName /
+    //     平台专属配置，正是「切完并不等于变成该平台」这个旧缺口本身，留在菜单上会误导人。
 
     // ===== 批处理入口 =====
 
@@ -324,10 +169,22 @@ public static class PlatformBuildRunner
             return problems;
         }
 
-        SettingsSnapshot snapshot = SettingsSnapshot.Capture();
+        // 构建前置门禁：宏 / 活动目标必须**已经**就位（validateOnly 例外：它只做预检，不真出包）。
+        // 原因：ApplySettings 写宏后 Unity 不会同步重编译，而各 Step 与平台插件走的是编辑器**已加载程序集**
+        // （反射找 TapTapMiniGame.TapTapUtil 之类）。宏或活动目标在本次调用里才改的话，
+        // 后续步骤读到的仍是旧程序集，表现为「找不到平台程序集」这类含糊失败。
+        // 因此这里直接拒绝，并要求先「切换到该档位」（持久应用 + 等编译结束）再构建。
+        if (!validateOnly)
+        {
+            problems = EnsureBuildableNow(effective);
+            if (problems.Count > 0) return problems;
+        }
+
+        SettingsSnapshot snapshot = SettingsSnapshot.Capture(effective);
         try
         {
-            problems = ApplySettings(effective);
+            // 构建路径允许读环境变量里的签名密码（临时写入，快照还原）；切换路径走 ApplySettings(config) 不写密码
+            problems = ApplySettings(effective, true);
             if (problems.Count > 0) return problems;
 
             if (validateOnly)
@@ -364,7 +221,7 @@ public static class PlatformBuildRunner
             context = new BuildContext();
             return new List<string>
             {
-                "配置里没有档位 " + key + "（请先执行 Build/Platform/2. 生成/刷新 BuildTargets.asset）"
+                "配置里没有档位 " + key + "（请先执行 Build/环境配置/2. 生成/刷新 BuildTargets.asset）"
             };
         }
         return Build(config, null, null, null, false, out context);
@@ -516,7 +373,7 @@ public static class PlatformBuildRunner
     /// 只执行产物归档，不构建：用于验证归档链路 / 手工归档上一版产物。
     /// 不校验 ready、不切 Package 集合、不应用宏、不需要 IBuildStep。
     /// </summary>
-    [MenuItem("Build/Platform/4. 仅归档上一版产物（不构建）")]
+    [MenuItem("Build/产物归档/1. 仅归档上一版产物（不构建）", false, 5100)]
     public static void MenuArchiveOnly()
     {
         BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(BuildTargetCatalog.DefaultKey);
@@ -753,6 +610,140 @@ public static class PlatformBuildRunner
         }
     }
 
+    /// <summary>
+    /// 桌面（Standalone）PlayerSettings 的快照值。
+    /// 构建路径：内存快照，构建结束后原样写回；切换路径：同样的字段写进 PlatformSwitcher 的 baseline.json。
+    /// 只在「本档位真的要改桌面设置」时才快照——没改就不碰，避免无谓地脏化 ProjectSettings。
+    /// </summary>
+    [Serializable]
+    internal sealed class StandalonePlayerSettings
+    {
+        public int screenWidth;
+        public int screenHeight;
+        public FullScreenMode fullScreenMode;
+        public bool resizableWindow;
+        public bool runInBackground;
+        public bool allowFullscreenSwitch;
+        public Texture2D[] icons;
+        /// <summary>图标的资产路径（写 json 用；Unity 默认图标没有资产路径，会是空数组）</summary>
+        public string[] iconPaths;
+
+        public static StandalonePlayerSettings Capture()
+        {
+            StandalonePlayerSettings s = new StandalonePlayerSettings();
+            s.screenWidth = PlayerSettings.defaultScreenWidth;
+            s.screenHeight = PlayerSettings.defaultScreenHeight;
+            s.fullScreenMode = PlayerSettings.fullScreenMode;
+            s.resizableWindow = PlayerSettings.resizableWindow;
+            s.runInBackground = PlayerSettings.runInBackground;
+            s.allowFullscreenSwitch = PlayerSettings.allowFullscreenSwitch;
+            s.icons = PlayerSettings.GetIcons(UnityEditor.Build.NamedBuildTarget.Standalone, IconKind.Application);
+            s.iconPaths = ToAssetPaths(s.icons);
+            return s;
+        }
+
+        public static string[] ToAssetPaths(Texture2D[] textures)
+        {
+            if (textures == null) return new string[0];
+            string[] paths = new string[textures.Length];
+            for (int i = 0; i < textures.Length; i++)
+                paths[i] = textures[i] != null ? AssetDatabase.GetAssetPath(textures[i]) : "";
+            return paths;
+        }
+
+        /// <summary>把快照写回 PlayerSettings；只在值真的变了时才写，避免无谓地脏化资产</summary>
+        public void Restore()
+        {
+            if (PlayerSettings.defaultScreenWidth != screenWidth) PlayerSettings.defaultScreenWidth = screenWidth;
+            if (PlayerSettings.defaultScreenHeight != screenHeight) PlayerSettings.defaultScreenHeight = screenHeight;
+            if (PlayerSettings.fullScreenMode != fullScreenMode) PlayerSettings.fullScreenMode = fullScreenMode;
+            if (PlayerSettings.resizableWindow != resizableWindow) PlayerSettings.resizableWindow = resizableWindow;
+            if (PlayerSettings.runInBackground != runInBackground) PlayerSettings.runInBackground = runInBackground;
+            if (PlayerSettings.allowFullscreenSwitch != allowFullscreenSwitch)
+                PlayerSettings.allowFullscreenSwitch = allowFullscreenSwitch;
+
+            if (icons != null && icons.Length > 0)
+            {
+                Texture2D[] current = PlayerSettings.GetIcons(UnityEditor.Build.NamedBuildTarget.Standalone, IconKind.Application);
+                if (!SameIcons(current, icons))
+                    PlayerSettings.SetIcons(UnityEditor.Build.NamedBuildTarget.Standalone, icons, IconKind.Application);
+            }
+        }
+
+        private static bool SameIcons(Texture2D[] a, Texture2D[] b)
+        {
+            if (a == null || b == null) return a == b;
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 原生（Android / iOS）PlayerSettings 的快照值：横竖屏 / iOS Team ID / Android keystore 与 alias。
+    /// 与桌面同一口径：构建路径内存快照后原样写回；切换路径写进 PlatformSwitcher 的 baseline.json。
+    /// 签名密码只在构建路径从环境变量读，且只存在内存快照里——切换路径不写密码，baseline.json 也就不会落盘密码。
+    /// </summary>
+    [Serializable]
+    internal sealed class NativePlayerSettings
+    {
+        public UIOrientation interfaceOrientation;
+        public string iosTeamId;
+        public string androidKeystoreName;
+        public string androidKeyaliasName;
+        public bool androidUseCustomKeystore;
+        public string androidKeystorePass;
+        public string androidKeyaliasPass;
+
+        /// <summary>该档位是否会写原生 PlayerSettings（只有 Android / iOS 系目标才会）</summary>
+        public static bool WillTouch(BuildTargetConfig config)
+        {
+            return config != null && IsMobileTarget(config.buildTargetName);
+        }
+
+        internal static bool IsMobileTarget(string buildTargetName)
+        {
+            string t = (buildTargetName ?? "").Trim();
+            return t == "Android" || t == "iOS" || t == "Android+iOS";
+        }
+
+        public static NativePlayerSettings Capture()
+        {
+            NativePlayerSettings s = new NativePlayerSettings();
+            s.interfaceOrientation = PlayerSettings.defaultInterfaceOrientation;
+            s.iosTeamId = PlayerSettings.iOS.appleDeveloperTeamID ?? "";
+            s.androidKeystoreName = PlayerSettings.Android.keystoreName ?? "";
+            s.androidKeyaliasName = PlayerSettings.Android.keyaliasName ?? "";
+            s.androidUseCustomKeystore = PlayerSettings.Android.useCustomKeystore;
+            s.androidKeystorePass = PlayerSettings.Android.keystorePass ?? "";
+            s.androidKeyaliasPass = PlayerSettings.Android.keyaliasPass ?? "";
+            return s;
+        }
+
+        /// <summary>把快照写回 PlayerSettings；只在值真的变了时才写，避免无谓地脏化资产</summary>
+        public void Restore()
+        {
+            if (PlayerSettings.defaultInterfaceOrientation != interfaceOrientation)
+                PlayerSettings.defaultInterfaceOrientation = interfaceOrientation;
+            if ((PlayerSettings.iOS.appleDeveloperTeamID ?? "") != iosTeamId)
+                PlayerSettings.iOS.appleDeveloperTeamID = iosTeamId;
+            if ((PlayerSettings.Android.keystoreName ?? "") != androidKeystoreName)
+                PlayerSettings.Android.keystoreName = androidKeystoreName;
+            if ((PlayerSettings.Android.keyaliasName ?? "") != androidKeyaliasName)
+                PlayerSettings.Android.keyaliasName = androidKeyaliasName;
+            if (PlayerSettings.Android.useCustomKeystore != androidUseCustomKeystore)
+                PlayerSettings.Android.useCustomKeystore = androidUseCustomKeystore;
+            // 密码同样要还原：构建路径临时写了环境变量里的密码，不还原就会留在 ProjectSettings 里
+            if ((PlayerSettings.Android.keystorePass ?? "") != androidKeystorePass)
+                PlayerSettings.Android.keystorePass = androidKeystorePass;
+            if ((PlayerSettings.Android.keyaliasPass ?? "") != androidKeyaliasPass)
+                PlayerSettings.Android.keyaliasPass = androidKeyaliasPass;
+        }
+    }
+
     private sealed class SettingsSnapshot
     {
         public string WebGLDefines;
@@ -765,8 +756,12 @@ public static class PlatformBuildRunner
         public string IosIdentifier;
         public string StandaloneIdentifier;
         public FileSnapshot PluginConfig;
+        /// <summary>桌面 PlayerSettings 快照；本档位不覆盖桌面设置时为 null（还原时也就不碰）</summary>
+        public StandalonePlayerSettings Standalone;
+        /// <summary>原生（Android / iOS）PlayerSettings 快照；本档位不覆盖原生设置时为 null</summary>
+        public NativePlayerSettings Native;
 
-        public static SettingsSnapshot Capture()
+        public static SettingsSnapshot Capture(BuildTargetConfig config)
         {
             SettingsSnapshot s = new SettingsSnapshot();
             s.WebGLDefines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.WebGL) ?? "";
@@ -781,6 +776,18 @@ public static class PlatformBuildRunner
             s.IosIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.iOS) ?? "";
             s.StandaloneIdentifier = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Standalone) ?? "";
             s.PluginConfig = FileSnapshot.Capture(TapTapMiniGameBuilder.ConfigAssetPath);
+
+            // 只有「本档位会覆盖桌面 / 原生 PlayerSettings」时才快照对应字段
+            BuildTargetGroup group;
+            if (config != null && config.standaloneApplyPlayerSettings &&
+                TryGetBuildTargetGroup(config.buildTargetName, out group) && group == BuildTargetGroup.Standalone)
+            {
+                s.Standalone = StandalonePlayerSettings.Capture();
+            }
+            if (config != null && NativePlayerSettings.WillTouch(config))
+            {
+                s.Native = NativePlayerSettings.Capture();
+            }
             return s;
         }
 
@@ -797,6 +804,8 @@ public static class PlatformBuildRunner
             RestoreIdentifier(BuildTargetGroup.Android, AndroidIdentifier);
             RestoreIdentifier(BuildTargetGroup.iOS, IosIdentifier);
             RestoreIdentifier(BuildTargetGroup.Standalone, StandaloneIdentifier);
+            if (Standalone != null) Standalone.Restore();
+            if (Native != null) Native.Restore();
             AssetDatabase.SaveAssets();
             if (PluginConfig != null) PluginConfig.Restore();
             Debug.Log("[PlatformBuildRunner] PlayerSettings / 插件配置快照已还原");
@@ -869,11 +878,18 @@ public static class PlatformBuildRunner
     }
 
     /// <summary>
-    /// 把档位配置写进 PlayerSettings（宏 / bundleId / productName）。
+    /// 把档位配置写进 PlayerSettings（宏 / bundleId / productName / bundleVersion / 原生与桌面设置）。
     /// internal 供 PlatformSwitcher 在「切换平台」时复用——切换要的是持久生效，
     /// 构建要的是临时生效 + 快照还原，两者必须用同一份实现，否则会出现「切换后的状态」与「构建时的状态」不一致。
+    /// allowSecrets：只有构建路径传 true（读环境变量里的签名密码临时写入）；切换路径不写密码，
+    /// 否则密码会随 ProjectSettings 一起被提交。
     /// </summary>
     internal static List<string> ApplySettings(BuildTargetConfig config)
+    {
+        return ApplySettings(config, false);
+    }
+
+    internal static List<string> ApplySettings(BuildTargetConfig config, bool allowSecrets)
     {
         List<string> problems = new List<string>();
         BuildTargetGroup group;
@@ -947,10 +963,222 @@ public static class PlatformBuildRunner
         if (!string.IsNullOrEmpty(config.productName))
             PlayerSettings.productName = config.productName;
 
+        // 版本号：此前只进 manifest / 构建上下文，从不写 PlayerSettings.bundleVersion，
+        // 结果是「切到某档位」后 Player Settings 里仍是旧版本号，与产物 manifest 对不上。
+        if (!string.IsNullOrEmpty(config.appVersion) &&
+            (PlayerSettings.bundleVersion ?? "") != config.appVersion)
+            PlayerSettings.bundleVersion = config.appVersion;
+
+        // 原生（Android / iOS）设置：横竖屏 / Team ID / keystore + alias。
+        // 只有 Android / iOS 系目标才碰，避免把移动端设置写进 WebGL / Standalone 档位。
+        if (NativePlayerSettings.IsMobileTarget(config.buildTargetName))
+            ApplyNativePlayerSettings(config, allowSecrets, problems);
+
+        // 桌面 PlayerSettings（分辨率 / 全屏 / 窗口 / 后台运行 / 图标）：
+        // 开关关闭时完全不碰工程现状；打开时切换与构建都按档位覆盖（构建路径由 SettingsSnapshot 还原）。
+        if (group == BuildTargetGroup.Standalone && config.standaloneApplyPlayerSettings)
+            ApplyStandalonePlayerSettings(config, problems);
+
         AssetDatabase.SaveAssets();
         Debug.Log("[PlatformBuildRunner] 已应用 " + group + " 宏: " +
                   PlayerSettings.GetScriptingDefineSymbolsForGroup(group));
         return problems;
+    }
+
+    /// <summary>
+    /// 构建前置门禁：档位需要的活动目标与宏必须**已经**就位，且编辑器不在编译中。
+    /// 背景：ApplySettings 写宏 / SwitchActiveBuildTarget 之后 Unity 不会同步重编译，
+    /// 而各 IBuildStep 与平台插件走的是编辑器**已加载程序集**（反射找 TapTapMiniGame.TapTapUtil 之类）。
+    /// 宏或活动目标在本次调用里才改的话，后续步骤读到的仍是旧程序集，
+    /// 表现为「找不到平台程序集」「找不到类型」这类含糊失败，且很难定位。
+    /// 因此这里直接拒绝，要求先「切换到该档位」（持久应用 + 等编译结束）再构建。
+    /// </summary>
+    private static List<string> EnsureBuildableNow(BuildTargetConfig config)
+    {
+        List<string> problems = new List<string>();
+        BuildTarget target;
+        BuildTargetGroup group;
+        if (!TryGetBuildTarget(config.buildTargetName, out target) ||
+            !TryGetBuildTargetGroup(config.buildTargetName, out group))
+        {
+            problems.Add("未知 buildTargetName: " + config.buildTargetName + "（不静默回落到 WebGL）");
+            return problems;
+        }
+
+        if (EditorApplication.isCompiling)
+        {
+            problems.Add("Unity 正在编译脚本，请等编译结束后再构建" +
+                         "（编译中读到的程序集可能与最终宏不一致）");
+            return problems;
+        }
+
+        string fix = "请先执行菜单 Build/切换平台/<" + config.targetKey + " 对应档位>" +
+                     "（或 Build/切换平台/9. 平台档位面板…，或 bash Tools/switch_platform.sh " +
+                     config.targetKey + " --open），等 Unity 编译结束后再构建。";
+
+        if (EditorUserBuildSettings.activeBuildTarget != target)
+        {
+            problems.Add("活动构建目标是 " + EditorUserBuildSettings.activeBuildTarget +
+                         "，档位 " + config.targetKey + " 需要 " + target + "。" + fix);
+        }
+
+        // 档位需要的宏（含注册表补写的平台包符号）必须已在目标组里
+        string defines = PlayerSettings.GetScriptingDefineSymbolsForGroup(group) ?? "";
+        HashSet<string> present = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string raw in defines.Split(';'))
+        {
+            string s = raw.Trim();
+            if (s.Length > 0) present.Add(s);
+        }
+
+        List<string> required = new List<string>();
+        if (!string.IsNullOrEmpty(config.defineSymbols))
+        {
+            foreach (string raw in config.defineSymbols.Split(';'))
+            {
+                string s = raw.Trim();
+                if (s.Length > 0 && !required.Contains(s)) required.Add(s);
+            }
+        }
+        PlatformPackageIsolation.PackageEntry platformPackage =
+            PlatformPackageIsolation.FindByPackageSet(config.packageSet);
+        if (platformPackage != null && !string.IsNullOrEmpty(platformPackage.symbol))
+        {
+            BuildTargetGroup packageGroup;
+            if (TryGetBuildTargetGroup(platformPackage.buildTargetName, out packageGroup) && packageGroup == group &&
+                !required.Contains(platformPackage.symbol))
+                required.Add(platformPackage.symbol);
+        }
+
+        List<string> missing = new List<string>();
+        foreach (string s in required)
+        {
+            if (!present.Contains(s)) missing.Add(s);
+        }
+        if (missing.Count > 0)
+        {
+            problems.Add(group + " 组缺少宏 " + string.Join("; ", missing.ToArray()) +
+                         "（本次构建才补写的话，平台程序集不会同步重编译）。" + fix);
+        }
+
+        // 其它档位的互斥宏残留：ApplySettings 会剔除它们，同样需要一次重编译才能生效
+        HashSet<string> exclusive = BuildExclusiveDefines();
+        List<string> stale = new List<string>();
+        foreach (string s in present)
+        {
+            if (exclusive.Contains(s) && !required.Contains(s)) stale.Add(s);
+        }
+        if (stale.Count > 0)
+        {
+            problems.Add(group + " 组残留其它档位的互斥宏 " + string.Join("; ", stale.ToArray()) +
+                         "（剔除后需要重编译才生效）。" + fix);
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// 按档位覆盖桌面（Standalone）PlayerSettings。
+    /// 只在 config.standaloneApplyPlayerSettings = true 且目标组是 Standalone 时调用（调用方已判定）。
+    /// 分辨率 <= 0 视为「不改这一项」；图标数组为空同样不改——不写就保持工程现状，避免误清空。
+    /// </summary>
+    internal static void ApplyStandalonePlayerSettings(BuildTargetConfig config, List<string> problems)
+    {
+        try
+        {
+            if (config.standaloneScreenWidth > 0 && PlayerSettings.defaultScreenWidth != config.standaloneScreenWidth)
+                PlayerSettings.defaultScreenWidth = config.standaloneScreenWidth;
+            if (config.standaloneScreenHeight > 0 && PlayerSettings.defaultScreenHeight != config.standaloneScreenHeight)
+                PlayerSettings.defaultScreenHeight = config.standaloneScreenHeight;
+
+            if (PlayerSettings.fullScreenMode != config.standaloneFullScreenMode)
+                PlayerSettings.fullScreenMode = config.standaloneFullScreenMode;
+            if (PlayerSettings.resizableWindow != config.standaloneResizableWindow)
+                PlayerSettings.resizableWindow = config.standaloneResizableWindow;
+            if (PlayerSettings.runInBackground != config.standaloneRunInBackground)
+                PlayerSettings.runInBackground = config.standaloneRunInBackground;
+            if (PlayerSettings.allowFullscreenSwitch != config.standaloneAllowFullscreenSwitch)
+                PlayerSettings.allowFullscreenSwitch = config.standaloneAllowFullscreenSwitch;
+
+            if (config.standaloneIcons != null && config.standaloneIcons.Length > 0)
+            {
+                PlayerSettings.SetIcons(UnityEditor.Build.NamedBuildTarget.Standalone,
+                                        config.standaloneIcons, IconKind.Application);
+            }
+
+            Debug.Log("[PlatformBuildRunner] 已应用桌面 PlayerSettings: " +
+                      config.standaloneScreenWidth + "x" + config.standaloneScreenHeight +
+                      " / " + config.standaloneFullScreenMode +
+                      " / resizable=" + config.standaloneResizableWindow +
+                      " / runInBackground=" + config.standaloneRunInBackground +
+                      " / icons=" + (config.standaloneIcons == null ? 0 : config.standaloneIcons.Length));
+        }
+        catch (Exception e)
+        {
+            problems.Add("应用桌面 PlayerSettings 失败: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// 按档位覆盖原生（Android / iOS）PlayerSettings：横竖屏 / iOS Team ID / Android keystore + alias。
+    /// 只在 buildTargetName 属于 Android / iOS / Android+iOS 时调用（调用方已判定）。
+    /// keystore / alias / teamId 留空 = 不改这一项（保持工程现状）；keystore 非空时才打开 useCustomKeystore。
+    /// 密码只在 allowSecrets（构建路径）为 true 时从环境变量读，且构建结束由 NativePlayerSettings 快照还原；
+    /// 切换路径不写密码，避免密码随 ProjectSettings 一起被提交。
+    /// </summary>
+    internal static void ApplyNativePlayerSettings(BuildTargetConfig config, bool allowSecrets, List<string> problems)
+    {
+        try
+        {
+            // 横竖屏：0 = 竖屏 / 1 = 横屏。defaultInterfaceOrientation 是全局项（不分目标组），
+            // 所以只在移动端档位写；AutoRotation 不由本配置驱动（allowedAutorotate* 沿用工程现状）。
+            UIOrientation want = config.orientation == 1 ? UIOrientation.LandscapeLeft : UIOrientation.Portrait;
+            if (PlayerSettings.defaultInterfaceOrientation != want)
+                PlayerSettings.defaultInterfaceOrientation = want;
+
+            bool isAndroid = config.buildTargetName == "Android" || config.buildTargetName == "Android+iOS";
+            bool isIos = config.buildTargetName == "iOS" || config.buildTargetName == "Android+iOS";
+
+            if (isIos && !string.IsNullOrEmpty(config.iosTeamId) &&
+                (PlayerSettings.iOS.appleDeveloperTeamID ?? "") != config.iosTeamId)
+                PlayerSettings.iOS.appleDeveloperTeamID = config.iosTeamId;
+
+            if (isAndroid && !string.IsNullOrEmpty(config.androidKeystoreName))
+            {
+                if ((PlayerSettings.Android.keystoreName ?? "") != config.androidKeystoreName)
+                    PlayerSettings.Android.keystoreName = config.androidKeystoreName;
+                if (!string.IsNullOrEmpty(config.androidKeyaliasName) &&
+                    (PlayerSettings.Android.keyaliasName ?? "") != config.androidKeyaliasName)
+                    PlayerSettings.Android.keyaliasName = config.androidKeyaliasName;
+                // 填了 keystore 却没打开 useCustomKeystore，Unity 仍会用调试 keystore 出包 —— 必须一起打开
+                if (!PlayerSettings.Android.useCustomKeystore)
+                    PlayerSettings.Android.useCustomKeystore = true;
+
+                if (allowSecrets)
+                {
+                    string keystorePass = Environment.GetEnvironmentVariable("UNITY_ANDROID_KEYSTORE_PASS") ?? "";
+                    string keyaliasPass = Environment.GetEnvironmentVariable("UNITY_ANDROID_KEYALIAS_PASS") ?? "";
+                    if (keystorePass.Length > 0) PlayerSettings.Android.keystorePass = keystorePass;
+                    if (keyaliasPass.Length > 0) PlayerSettings.Android.keyaliasPass = keyaliasPass;
+                    if (keystorePass.Length == 0 || keyaliasPass.Length == 0)
+                    {
+                        problems.Add("档位 " + config.targetKey + " 配置了 androidKeystoreName，但环境变量 " +
+                                     (keystorePass.Length == 0 ? "UNITY_ANDROID_KEYSTORE_PASS " : "") +
+                                     (keyaliasPass.Length == 0 ? "UNITY_ANDROID_KEYALIAS_PASS " : "") +
+                                     "未设置，无法签名（密码刻意不进配置资产，避免入库泄密）");
+                    }
+                }
+            }
+
+            Debug.Log("[PlatformBuildRunner] 已应用原生 PlayerSettings: orientation=" + want +
+                      " / teamId=" + (string.IsNullOrEmpty(config.iosTeamId) ? "（不改）" : "已写") +
+                      " / keystore=" + (string.IsNullOrEmpty(config.androidKeystoreName) ? "（不改）" : "已写") +
+                      (allowSecrets ? " / 密码=从环境变量读取" : " / 密码=不写（切换路径）"));
+        }
+        catch (Exception e)
+        {
+            problems.Add("应用原生 PlayerSettings 失败: " + e.Message);
+        }
     }
 
     // ===== Manifest =====

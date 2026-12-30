@@ -5,6 +5,10 @@
  *          + ToTapTapBuildInfo() / ToMiniGame4399BuildInfo()
  * [POS]: 配置驱动打包的单一档位数据模型，由 BuildTargetCatalog 持有，供 PlatformBuildRunner 与各 IBuildStep 读取；不含任何密钥
  *        档位数不写死：新增档位只追加枚举值 + 配置条目，禁止改动已有枚举数值（资产按数值序列化）
+ *        桌面（Standalone）PlayerSettings 也在这里：standaloneApplyPlayerSettings 为 false 时完全不碰工程现状，
+ *        为 true 时切换（持久）与构建（临时 + 快照还原）都按档位覆盖分辨率 / 全屏 / 窗口 / 后台运行 / 图标
+ *        移动端同理：orientation / appVersion / iosTeamId / androidKeystoreName / androidKeyaliasName 都会落到 PlayerSettings，
+ *        签名密码只从环境变量读（UNITY_ANDROID_KEYSTORE_PASS / UNITY_ANDROID_KEYALIAS_PASS），绝不写进本资产
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -84,11 +88,11 @@ public sealed class BuildTargetConfig
     public string defineSymbols = "";
     public string appId = "";
     public string developerId = "";
-    [Tooltip("三段版本号 x.y.z")]
+    [Tooltip("三段版本号 x.y.z；会写进 PlayerSettings.bundleVersion（切换持久 / 构建临时）")]
     public string appVersion = "0.1.0";
     public string bundleId = "";
     public string productName = "";
-    [Tooltip("0 = 竖屏 / 1 = 横屏")]
+    [Tooltip("0 = 竖屏 / 1 = 横屏；Android / iOS 档位会写进 PlayerSettings.defaultInterfaceOrientation")]
     public int orientation = 0;
     [Tooltip("输出目录（相对工程根或绝对路径）")]
     public string outputDir = "";
@@ -110,9 +114,16 @@ public sealed class BuildTargetConfig
     public bool taptapScriptDebugging = false;
 
     [Header("原生专属")]
+    [Tooltip("Android keystore 路径（相对工程根或绝对路径）。留空 = 不动工程现状；" +
+             "填写后切换/构建都会写 PlayerSettings.Android.keystoreName 并打开 useCustomKeystore")]
     public string androidKeystoreName = "";
+    [Tooltip("Android keyalias 名。与 androidKeystoreName 成对使用；只填 alias 不填 keystore 会被校验拒绝")]
     public string androidKeyaliasName = "";
+    [Tooltip("iOS Team ID（Apple Developer 团队 ID）。留空 = 不动工程现状")]
     public string iosTeamId = "";
+    // 签名密码（keystorePass / keyaliasPass）刻意不在本资产里：配置资产会入库，写密码等于泄密。
+    // 需要签名时由环境变量提供：UNITY_ANDROID_KEYSTORE_PASS / UNITY_ANDROID_KEYALIAS_PASS，
+    // 只在「构建」路径读取并临时写入 PlayerSettings，构建结束由快照还原；「切换」路径不写密码。
 
     // ===== 4399 小游戏专属（映射到 MiniGame4399BuildInfo，字段名与官方 d.ts 的 Options 一致） =====
     // 依据：docs.open.17m3.com/v2/client/4399minigame/init.html 与 dh-mini-sdk-for-4399-2.0.1.d.ts
@@ -143,6 +154,29 @@ public sealed class BuildTargetConfig
     public string m4399ReqLog = "";
     public string m4399ReqErrorLog = "";
 
+    // ===== 桌面（Standalone）PlayerSettings =====
+    // 背景：分辨率 / 全屏 / 图标此前沿用工程现状，切换档位不会改它们（设计文档 §9.3 曾列为待办）。
+    // 现在改为「按档位可覆盖」：开关为 false 时完全不动工程现状（也就无需快照），
+    // 为 true 时切换（持久）与构建（临时 + 快照还原）都按这里的值写 PlayerSettings。
+
+    [Header("桌面（Standalone）PlayerSettings")]
+    [Tooltip("true = 切到本档位 / 构建本档位时按下面字段覆盖桌面 PlayerSettings；false = 完全不动（沿用工程现状）")]
+    public bool standaloneApplyPlayerSettings = false;
+    [Tooltip("默认窗口宽度（像素）；<= 0 表示不改这一项")]
+    public int standaloneScreenWidth = 0;
+    [Tooltip("默认窗口高度（像素）；<= 0 表示不改这一项")]
+    public int standaloneScreenHeight = 0;
+    [Tooltip("全屏模式（ExclusiveFullScreen / FullScreenWindow / MaximizedWindow / Windowed）")]
+    public FullScreenMode standaloneFullScreenMode = FullScreenMode.FullScreenWindow;
+    [Tooltip("窗口是否可缩放")]
+    public bool standaloneResizableWindow = false;
+    [Tooltip("失去焦点后是否继续运行")]
+    public bool standaloneRunInBackground = false;
+    [Tooltip("是否允许运行时切换全屏")]
+    public bool standaloneAllowFullscreenSwitch = true;
+    [Tooltip("应用图标（IconKind.Application）；留空 = 不改图标")]
+    public Texture2D[] standaloneIcons = new Texture2D[0];
+
     /// <summary>配置合法性校验；返回全部问题（空列表 = 通过）</summary>
     public List<string> Validate()
     {
@@ -154,6 +188,18 @@ public sealed class BuildTargetConfig
         if (orientation < 0 || orientation > 1) errors.Add("orientation 只能是 0（竖屏）或 1（横屏）");
         if (!string.IsNullOrEmpty(appVersion) && !IsThreePartVersion(appVersion))
             errors.Add("appVersion 必须是三段数字 x.y.z（当前 " + appVersion + "）");
+
+        // 原生签名 / 团队 ID：成对校验，且只允许写在会用到它的目标档位上（避免静默忽略）
+        bool isAndroidTarget = buildTargetName == "Android" || buildTargetName == "Android+iOS";
+        bool isIosTarget = buildTargetName == "iOS" || buildTargetName == "Android+iOS";
+        if (string.IsNullOrEmpty(androidKeystoreName) != string.IsNullOrEmpty(androidKeyaliasName))
+            errors.Add("androidKeystoreName 与 androidKeyaliasName 必须成对填写（当前 keystore=" +
+                       (string.IsNullOrEmpty(androidKeystoreName) ? "空" : "已填") + "，alias=" +
+                       (string.IsNullOrEmpty(androidKeyaliasName) ? "空" : "已填") + "）");
+        if (!string.IsNullOrEmpty(androidKeystoreName) && !isAndroidTarget)
+            errors.Add("androidKeystoreName 只适用于 Android / Android+iOS 档位（当前 " + buildTargetName + "）");
+        if (!string.IsNullOrEmpty(iosTeamId) && !isIosTarget)
+            errors.Add("iosTeamId 只适用于 iOS / Android+iOS 档位（当前 " + buildTargetName + "）");
 
         if (targetKey == BuildTargetKey.TapTapMiniGame)
         {
@@ -206,6 +252,26 @@ public sealed class BuildTargetConfig
                 errors.Add("windows_official.packageSet 必须是 base（当前 " + packageSet + "；带平台 SDK 的 PC 渠道版请另建档位与集合）");
             // outputDir 为空会让归档守卫拒绝、相对路径回落工程根，必须显式配置
             if (string.IsNullOrEmpty(outputDir)) errors.Add("windows_official.outputDir 为空（产物目录必须显式配置）");
+        }
+
+        if (standaloneApplyPlayerSettings)
+        {
+            // 桌面字段只对 Standalone 组有意义；写在 WebGL/Android 档位上会被静默忽略，这里直接报错
+            bool isStandalone = buildTargetName == "StandaloneWindows64" ||
+                                buildTargetName == "StandaloneWindows" ||
+                                buildTargetName == "StandaloneWindows32";
+            if (!isStandalone)
+                errors.Add("standaloneApplyPlayerSettings=true 只适用于 Standalone 目标档位（当前 " + buildTargetName + "）");
+            if (standaloneScreenWidth < 0 || standaloneScreenHeight < 0)
+                errors.Add("standaloneScreenWidth / standaloneScreenHeight 不能为负（0 = 不改这一项）");
+            if (standaloneIcons != null)
+            {
+                for (int i = 0; i < standaloneIcons.Length; i++)
+                {
+                    if (standaloneIcons[i] == null)
+                        errors.Add("standaloneIcons[" + i + "] 是空引用（不设图标请把数组整体留空）");
+                }
+            }
         }
         return errors;
     }
@@ -297,6 +363,17 @@ public sealed class BuildTargetConfig
         c.m4399ReqPay = m4399ReqPay;
         c.m4399ReqLog = m4399ReqLog;
         c.m4399ReqErrorLog = m4399ReqErrorLog;
+        // postSwitchScript 此前漏拷：命令行覆盖走 Clone()，漏字段会让「脚本切换」与「菜单切换」的钩子口径漂移
+        c.postSwitchScript = postSwitchScript;
+        c.standaloneApplyPlayerSettings = standaloneApplyPlayerSettings;
+        c.standaloneScreenWidth = standaloneScreenWidth;
+        c.standaloneScreenHeight = standaloneScreenHeight;
+        c.standaloneFullScreenMode = standaloneFullScreenMode;
+        c.standaloneResizableWindow = standaloneResizableWindow;
+        c.standaloneRunInBackground = standaloneRunInBackground;
+        c.standaloneAllowFullscreenSwitch = standaloneAllowFullscreenSwitch;
+        // 图标数组按引用拷一份即可：元素是资产引用，Clone 只用于命令行覆盖，不需要深拷贝
+        c.standaloneIcons = standaloneIcons;
         return c;
     }
 

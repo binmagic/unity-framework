@@ -7,7 +7,7 @@
  *          cancel 不发奖/no-fill 降级/caps=false 隐藏 AdBtn；覆盖 Fire→DispatchCSEvent→Lua 运行时段。
  *          逐项 PASS/FAIL；批处理 exit code = FAIL 数是否为 0
  * [POS]: Assets/Editor/PlatformBuild 的统一服务层验收工具（S2 落地于 LianLianRevive，master 合并后迁 DemoMain）。
- *        批处理：-executeMethod MiniGameAdFlowPlaymodeTest.Run；菜单 Build/MiniGame Services/S2 Ad Flow Test (Playmode)
+ *        批处理：-executeMethod MiniGameAdFlowPlaymodeTest.Run；菜单 Build/校验检查/MiniGame Services/2. S2 Ad Flow Test (Playmode)
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md；发奖纪律与契约见 Docs/minigame_services_design.md §3/D6
  */
 
@@ -46,7 +46,7 @@ public static class MiniGameAdFlowPlaymodeTest
         EditorApplication.update += Tick;
     }
 
-    [MenuItem("Build/MiniGame Services/S2 Ad Flow Test (Playmode)")]
+    [MenuItem("Build/校验检查/MiniGame Services/2. S2 Ad Flow Test (Playmode)", false, 3210)]
     public static void Run()
     {
         s_Pass = 0;

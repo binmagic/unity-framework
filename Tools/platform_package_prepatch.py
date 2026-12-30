@@ -107,29 +107,57 @@ def patch_asmdef(path, symbol):
 
 
 def patch_meta(path, symbol):
-    """写 defineConstraints。约束是 AND 语义、顺序无关，所以已有列表时直接在首行后插一项。"""
+    """写 defineConstraints。
+
+    注意：YAML 列表项缩进必须与已有的同级项一致。原实现固定用「key 缩进 + 2」插入新项，
+    而微信包部分 meta 的列表项本来就和 key 同级（缩进 2）→ 同一列表混入 4 和 2 两种缩进，
+    Unity 的 YAML 解析器直接报 `Parser Failure at line 10: Expect ':' between key and value`，
+    导致插件导入失败、编辑器每次刷新/切平台都刷屏报错。
+    所以这里：有已有列表项时沿用首项缩进；无列表项时用 key 缩进 + 2。
+    """
     with io.open(path, encoding="utf-8", newline="") as f:
         text = f.read()
 
     if re.search(r'^\s*-\s*%s\s*$' % re.escape(symbol), text, re.M):
         return "skip"
 
-    empty = re.search(r'^(\s*)defineConstraints:\s*\[\]\s*$', text, re.M)
-    if empty:
-        indent = empty.group(1)
-        replaced = re.sub(
-            r'^(\s*)defineConstraints:\s*\[\]\s*$',
-            lambda m: '%sdefineConstraints:\n%s  - %s' % (m.group(1), m.group(1), symbol),
-            text, count=1, flags=re.M)
+    lines = text.splitlines(keepends=True)
+    eol = "\r\n" if "\r\n" in text else "\n"
+
+    def find_key(pred):
+        for idx, line in enumerate(lines):
+            if pred(line.rstrip("\r\n")):
+                return idx
+        return -1
+
+    def item_indent_of(key_idx, key_indent):
+        """列表项统一用 key 缩进 + 2（Unity 自己写出的标准格式）。
+        历史脏数据可能把列表项写成与 key 同级缩进，这里不沿用，改完会一并归一化。"""
+        return key_indent + "  "
+
+    empty_idx = find_key(lambda b: re.match(r'^([ \t]*)defineConstraints:\s*\[\]\s*$', b) is not None)
+    if empty_idx >= 0:
+        key_indent = re.match(r'^([ \t]*)', lines[empty_idx]).group(1)
+        new_lines = "%sdefineConstraints:%s%s  - %s%s" % (key_indent, eol, key_indent, symbol, eol)
     else:
-        listed = re.search(r'^(\s*)defineConstraints:\s*$', text, re.M)
-        if not listed:
+        listed_idx = find_key(lambda b: re.match(r'^([ \t]*)defineConstraints:\s*$', b) is not None)
+        if listed_idx < 0:
             return "error: 缺少 defineConstraints 字段"
-        indent = listed.group(1)
-        replaced = re.sub(
-            r'^(\s*)defineConstraints:\s*$',
-            lambda m: '%sdefineConstraints:\n%s  - %s' % (m.group(1), m.group(1), symbol),
-            text, count=1, flags=re.M)
+        key_indent = re.match(r'^([ \t]*)', lines[listed_idx]).group(1)
+        item_indent = item_indent_of(listed_idx, key_indent)
+        new_lines = "%sdefineConstraints:%s%s- %s%s" % (key_indent, eol, item_indent, symbol, eol)
+        # 顺带把已有但缩进不一致的项对齐到同一缩进，避免历史脏数据继续报错
+        j = listed_idx + 1
+        while j < len(lines):
+            m = re.match(r'^([ \t]*)-(.*)$', lines[j].rstrip("\r\n"))
+            if not m:
+                break
+            lines[j] = "%s-%s%s" % (item_indent, m.group(2), eol)
+            j += 1
+        empty_idx = listed_idx
+
+    lines[empty_idx:empty_idx + 1] = [new_lines]
+    replaced = "".join(lines)
 
     with io.open(path, "w", encoding="utf-8", newline="") as f:
         f.write(replaced)

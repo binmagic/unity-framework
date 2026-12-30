@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 MiniGame4399BuildInfo(BuildProfile)、Templates/minigame4399.game.js.template、LitJson，以及 4399 官方单文件 SDK
- * [OUTPUT]: 对外提供 MiniGame4399Builder：菜单 Build/4399/*（构建 WebGL / 注入 SDK 到已转换产物 / 校验产物）与 Inject/Validate 静态入口供 CI 调用
+ * [OUTPUT]: 对外提供 MiniGame4399Builder：菜单 Build/渠道工具/4399/*（构建 WebGL / 注入 SDK 到已转换产物 / 校验产物）与 Inject/Validate 静态入口供 CI 调用
  * [POS]: Editor 侧 4399 构建后处理器：把 DHMiniSDK 注入 game.js 顶部、拷贝单文件 SDK、写 dh-sdk-version.txt 并做产物校验
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -23,7 +23,7 @@ public static class MiniGame4399Builder
     private const string PlaceholderSdkFile = "__DH_SDK_JS_FILE__";
     private const string DefaultOutputRoot = "../4399_build";
 
-    [MenuItem("Build/4399/1. Build WebGL (4399 define)")]
+    [MenuItem("Build/渠道工具/4399/1. Build WebGL (4399 define)", false, 2200)]
     public static void MenuBuildWebGL()
     {
         string outputPath = EditorUtility.SaveFolderPanel("选择 4399 WebGL 输出目录", DefaultOutputRoot, "4399_webgl");
@@ -37,10 +37,10 @@ public static class MiniGame4399Builder
         }
 
         EditorUtility.DisplayDialog("构建完成",
-            "WebGL 产物: " + outputPath + "\n\n下一步：用 4399 转换工具产出含 game.js 的工程，再执行「Build/4399/2. 注入 SDK 到已转换产物」。", "确定");
+            "WebGL 产物: " + outputPath + "\n\n下一步：用 4399 转换工具产出含 game.js 的工程，再执行「Build/渠道工具/4399/2. 注入 SDK 到已转换产物…」。", "确定");
     }
 
-    [MenuItem("Build/4399/2. 注入 SDK 到已转换产物...")]
+    [MenuItem("Build/渠道工具/4399/2. 注入 SDK 到已转换产物...", false, 2210)]
     public static void MenuInject()
     {
         string dir = EditorUtility.OpenFolderPanel("选择 4399 转换工具产出的目录（含 game.js）", DefaultOutputRoot, "");
@@ -66,7 +66,7 @@ public static class MiniGame4399Builder
         EditorUtility.DisplayDialog("注入完成", "DHMiniSDK 已注入 game.js，产物校验通过。\n\n" + dir, "确定");
     }
 
-    [MenuItem("Build/4399/3. 校验产物...")]
+    [MenuItem("Build/渠道工具/4399/3. 校验产物...", false, 2220)]
     public static void MenuValidate()
     {
         string dir = EditorUtility.OpenFolderPanel("选择待校验的 4399 产物目录", DefaultOutputRoot, "");

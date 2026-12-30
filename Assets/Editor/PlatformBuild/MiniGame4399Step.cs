@@ -57,7 +57,7 @@ public sealed class MiniGame4399Step : IBuildStep
         // 官方 @4399ywkf/aigame 工具链当前只交付 Godot 模板（README 未提及 Unity），不能替代。
         context.Messages.Add(
             "[断点] 后续「注入 DHMiniSDK 到 game.js」与「产物校验」需先用 4399 转换工具把 WebGL 产物转换为含 game.js 的小游戏工程，" +
-            "再执行菜单 Build/4399/2（注入）与 Build/4399/3（校验）。本 Step 不覆盖这两段。");
+            "再执行菜单 Build/渠道工具/4399/2（注入）与 Build/渠道工具/4399/3（校验）。本 Step 不覆盖这两段。");
         return new List<string>();
     }
 }

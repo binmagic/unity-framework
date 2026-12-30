@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / PlatformSwitcher / PackageSetValidator / PlatformPackageIsolation
- * [OUTPUT]: 对外提供 PlatformSwitchWindow：菜单 Build/Platform/8. 平台档位面板… 的窗口实现
+ * [OUTPUT]: 对外提供 PlatformSwitchWindow：菜单 Build/切换平台/9. 平台档位面板… 的窗口实现
  * [POS]: 动态菜单的降级出口与增强视图。Unity 没有公开的运行时菜单注册 API，PlatformSwitcher 用反射注册
- *        「切换到 / 构建」子菜单，失败时本面板仍可完成同样的事；面板额外显示就绪状态、blockers 与当前档位。
+ *        「Build/切换平台/* 与 Build/构建出包/*」子菜单，失败时本面板仍可完成同样的事；面板额外显示就绪状态、blockers 与当前档位。
  *        档位列表完全来自 BuildTargets.asset，新增平台不需要改本文件。
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -49,7 +49,7 @@ public sealed class PlatformSwitchWindow : EditorWindow
         List<BuildTargetConfig> targets = catalog.targets;
         if (targets == null || targets.Count == 0)
         {
-            EditorGUILayout.HelpBox("配置里没有任何档位。请先执行 Build/Platform/2. 生成/刷新 BuildTargets.asset。", MessageType.Warning);
+            EditorGUILayout.HelpBox("配置里没有任何档位。请先执行 Build/环境配置/2. 生成/刷新 BuildTargets.asset。", MessageType.Warning);
         }
         else
         {

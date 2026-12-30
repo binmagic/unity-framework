@@ -282,7 +282,7 @@ ai, androidjni, animation, assetbundle, audio, cloth, director, imageconversion,
 | **DOTween** | 动画缓动库 |
 | **Odin Inspector** | Unity 编辑器增强 |
 
-**WebGL 原生 Lua 源码**：工程根 `WebGLPlugins/` 提供 XLua WebGL 构建所需的 Lua 5.3.4 核心与 i64/perf/xlua 源码，由 `Assets/Plugins/WebGL/xlua_webgl.cpp` include；项目自定义 C 扩展（cutils/pbnode/rapidjson/lpeg/mpack/split/native）仍需补齐。
+**WebGL 原生 Lua 源码**：工程根 `WebGLPlugins/` 提供 XLua WebGL 构建所需的完整源码 —— Lua 5.3.4 核心 + i64/perf/xlua + 生产 ABI 兼容层（cutils/md5/base64/AES/split/native/pbnode/async）+ SFS2X 序列化 + lua-protobuf + lpeg + lua-mpack + rapidjson + zlib 1.3.1。由 `Assets/Plugins/WebGL/xlua_webgl*.cpp` 分 8 个翻译单元 include（核心 / pb+mpack / lpeg / zlib 4 个 / C++ 模块）；原因与约束见 `WebGLPlugins/README.md`。验收：`Tools/wasm_symbol_check.py` 返回 `exit=0`。
 
 ---
 

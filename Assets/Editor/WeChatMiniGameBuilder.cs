@@ -14,7 +14,7 @@ public class WeChatMiniGameBuilder
     /// <summary>
     /// 菜单: 构建 WebGL 并转换为微信小游戏格式
     /// </summary>
-    [MenuItem("Build/Build WeChat Mini Game")]
+    [MenuItem("Build/渠道工具/微信小游戏/1. 构建 WebGL 并转换…", false, 2300)]
     public static void BuildWeChatMiniGame()
     {
         string outputPath = EditorUtility.SaveFolderPanel("选择微信小游戏输出目录", "", "wechat_minigame");

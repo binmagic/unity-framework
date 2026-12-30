@@ -16,7 +16,7 @@ using UnityEngine;
 
 public static class TapTapAdApiDump
 {
-    [MenuItem("Build/TapTap/Dump Ad API (S1.5)")]
+    [MenuItem("Build/渠道工具/TapTap/4. Dump Ad API (S1.5)", false, 2130)]
     public static void Dump()
     {
         var sb = new StringBuilder();

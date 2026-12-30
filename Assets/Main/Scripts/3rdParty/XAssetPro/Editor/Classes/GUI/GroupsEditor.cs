@@ -51,6 +51,7 @@ namespace VEngine.Editor
 
         public void OnDisable()
         {
+            if (settings == null) return;
             settings.Save();
         }
 

@@ -129,6 +129,7 @@ namespace VEngine.Editor
             Debug.LogFormat("ReadDownloadBundles - manifests : {0}", manifests.Count);
             foreach (var manifest in manifests)
             {
+                if (manifest == null) continue;
                 Debug.LogFormat("ReadDownloadBundles - manifests name : {0}", manifest.name);
                 
                 string filename = $"{EditorUtility.PlatformBuildPath}/{manifest.name}_buildInfo.txt";
@@ -185,6 +186,7 @@ namespace VEngine.Editor
 
             foreach (var manifest in manifests)
             {
+                if (manifest == null) continue;
                 var manifestName = manifest.name.ToLower();
                 var manifestVersionName = VEngine.Manifest.GetVersionFile(manifestName);
                 bundleAssets.Add(manifestName);
@@ -253,9 +255,14 @@ namespace VEngine.Editor
             AssetDatabase.StopAssetEditing();
             AssetDatabase.Refresh();
 
-            config.manifests = manifests.ConvertAll(m => m.name);
-            config.bkgroundManifest = bkgroundManifest ? bkgroundManifest.name : "";
-            config.packageResManifest = packageResManifest ? packageResManifest.name : "";
+            // AssetDatabase.Refresh 会销毁并重建 ScriptableObject，旧 Manifest 引用会变成 destroyed；
+            // 重新读取当前 Settings 实例，避免访问已销毁的 Manifest 抛 MissingReferenceException
+            var current = GetDefaultSettings();
+            config.manifests = current == null
+                ? new List<string>()
+                : current.manifests.FindAll(m => m != null).ConvertAll(m => m.name);
+            config.bkgroundManifest = current != null && current.bkgroundManifest ? current.bkgroundManifest.name : "";
+            config.packageResManifest = current != null && current.packageResManifest ? current.packageResManifest.name : "";
             EditorUtility.SaveAsset(config);
             
             AssetDatabase.Refresh();
@@ -318,6 +325,7 @@ namespace VEngine.Editor
 
             foreach (var manifest in manifests)
             {
+                if (manifest == null) continue;
                 manifest.Save(clear);
             }
 

@@ -16,7 +16,7 @@ public static class MiniGameServicesSmokeTest
     private static int s_Pass;
     private static int s_Fail;
 
-    [MenuItem("Build/MiniGame Services/S1 Smoke Test (Mock)")]
+    [MenuItem("Build/校验检查/MiniGame Services/1. S1 Smoke Test (Mock)", false, 3200)]
     public static void Run()
     {
         s_Pass = 0;

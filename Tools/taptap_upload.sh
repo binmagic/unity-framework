@@ -97,7 +97,7 @@ PKG_BASE="$(basename "${PKG_DIR}")"
 ZIP_PATH="${PKG_DIR}/${ZIP_NAME}"
 
 echo "[1/4] 本地预检: ${ZIP_PATH}"
-[[ -f "${ZIP_PATH}" ]] || { echo "[ERR] 找不到 ${ZIP_PATH}，先跑 Unity 构建器 Build/TapTap/2.构建并导出" >&2; exit 2; }
+[[ -f "${ZIP_PATH}" ]] || { echo "[ERR] 找不到 ${ZIP_PATH}，先跑 Unity 构建器 Build/渠道工具/TapTap/2. 构建并导出（生成 game.zip）" >&2; exit 2; }
 if [[ "${ZIP_NAME}" == *split* ]]; then
     echo "[WARN] ${ZIP_NAME} 是分包全量包；官方上传用 game.zip（剔符号文件），除非平台明确要求 split" >&2
 fi

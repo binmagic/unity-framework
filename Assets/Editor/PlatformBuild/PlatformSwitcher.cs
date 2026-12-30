@@ -2,13 +2,16 @@
  * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / PlatformBuildRunner（internal 的目标映射与 ApplySettings）/
  *          PackageSetValidator / PlatformPackageIsolation / TapTapMiniGameBuilder；UnityEditor 的 EditorUserBuildSettings / PlayerSettings
  * [OUTPUT]: 对外提供 PlatformSwitcher：SwitchTo(key) 统一切换平台、CurrentKey()、CaptureBaselineIfNeeded() / RestoreBaseline()、
- *          动态菜单注册（Build/Platform/切换到/*、Build/Platform/构建/*）与菜单 Build/Platform/9. 还原 ProjectSettings 基线
- * [POS]: 「切平台」的唯一实现。切换 = 切活动构建目标 + 持久应用该档位的宏 / bundleId / productName + 落地平台专属配置资产
- *        + 执行该档位的平台钩子脚本（PlatformHookRunner），切完工程就停在该平台状态；
+ *          动态菜单注册（Build/切换平台/*、Build/构建出包/*）与菜单 Build/环境配置/1. 还原 ProjectSettings 基线
+ * [POS]: 「切平台」的唯一实现。切换 = 切 Package 集合 + 切活动构建目标 + 持久应用该档位的宏 / bundleId / productName /
+ *        bundleVersion + 落地平台专属配置资产 + 执行该档位的平台钩子脚本（PlatformHookRunner），切完工程就停在该平台状态；
  *        这与构建路径的「临时应用 + 快照还原」是两套语义，但共用 PlatformBuildRunner.ApplySettings
  *        同一份实现，避免「切换后的状态」与「构建时的状态」漂移。
- *        Package 集合不在 Unity 运行中改（manifest 会被 Package Manager 写回 / Library 被锁）：平台包已按宏隔离时免切集合；
- *        未隔离且集合不匹配时直接报错并给出 Tools/switch_platform.sh 命令，由用户决定是否重启。
+ *        桌面 PlayerSettings（分辨率 / 全屏 / 窗口 / 后台运行 / 图标）与原生 PlayerSettings（横竖屏 / Team ID / keystore + alias）
+ *        同样纳入基线，可用菜单 9 还原；签名密码只在构建路径从环境变量读，切换路径不写、baseline.json 也不存。
+ *        Package 集合**菜单与脚本都切**（同一份 PackageSetValidator.SwitchTo / switch_package_set.sh 语义）：
+ *        平台包已按宏隔离时，切集合只决定包由 manifest 还是 embedded 目录提供，不影响编译；
+ *        真的切过集合时置 needsRestart，由用户决定何时重启让包重新解析。
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 #if UNITY_EDITOR
@@ -33,7 +36,7 @@ public static class PlatformSwitcher
         /// <summary>不阻断但需要知道的问题（配置未就绪 / 平台包未隔离 / 档位 ready=false）</summary>
         public List<string> warnings = new List<string>();
         public List<string> messages = new List<string>();
-        /// <summary>需要关闭 Unity 走脚本切 Package 集合才能完成</summary>
+        /// <summary>本次切换改过 Packages/manifest.json（切了 Package 集合），需要重启 Unity 让包重新解析</summary>
         public bool needsRestart;
 
         public bool Ok { get { return errors.Count == 0; } }
@@ -44,7 +47,9 @@ public static class PlatformSwitcher
             if (errors.Count > 0) sb.AppendLine("【错误】\n- " + string.Join("\n- ", errors.ToArray()));
             if (warnings.Count > 0) sb.AppendLine("【警告】\n- " + string.Join("\n- ", warnings.ToArray()));
             if (messages.Count > 0) sb.AppendLine("【已执行】\n- " + string.Join("\n- ", messages.ToArray()));
-            if (needsRestart) sb.AppendLine("\n需要重启：关闭 Unity 后执行 Tools/switch_platform.sh <targetKey> 切 Package 集合。");
+            if (needsRestart) sb.AppendLine("\n需要重启：Package 集合已切换（manifest.json / packages-lock.json 已改），" +
+                                             "请关闭并重新打开 Unity 让包重新解析；其余设置（活动目标 / 宏 / PlayerSettings / " +
+                                             "平台专属配置 / 钩子）都是持久写，重启后依然生效。");
             return sb.ToString();
         }
     }
@@ -72,6 +77,32 @@ public static class PlatformSwitcher
         public string pluginConfigPath;
         public string pluginConfigText;
         public bool pluginConfigExisted;
+
+        /// <summary>
+        /// 桌面 PlayerSettings 基线。standaloneCaptured 是哨兵：
+        /// 旧版本写下的 baseline.json 没有这些字段，JsonUtility 会给 0/false，
+        /// 若不判哨兵就会把分辨率写成 0、把全屏模式写成枚举 0（ExclusiveFullScreen）。
+        /// </summary>
+        public bool standaloneCaptured;
+        public int standaloneScreenWidth;
+        public int standaloneScreenHeight;
+        public int standaloneFullScreenMode;
+        public bool standaloneResizableWindow;
+        public bool standaloneRunInBackground;
+        public bool standaloneAllowFullscreenSwitch;
+        public string[] standaloneIconPaths;
+
+        /// <summary>
+        /// 原生（Android / iOS）PlayerSettings 基线，nativeCaptured 同样是哨兵。
+        /// 刻意**不含** keystorePass / keyaliasPass：baseline.json 会落盘，密码不能进去；
+        /// 切换路径也不写密码，所以基线里没有密码可还原（构建路径的密码由内存快照负责还原）。
+        /// </summary>
+        public bool nativeCaptured;
+        public int nativeInterfaceOrientation;
+        public string nativeIosTeamId;
+        public string nativeAndroidKeystoreName;
+        public string nativeAndroidKeyaliasName;
+        public bool nativeAndroidUseCustomKeystore;
     }
 
     [Serializable]
@@ -118,7 +149,7 @@ public static class PlatformSwitcher
         BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(key);
         if (config == null)
         {
-            r.errors.Add("配置里没有档位 " + key + "（请先执行 Build/Platform/2. 生成/刷新 BuildTargets.asset）");
+            r.errors.Add("配置里没有档位 " + key + "（请先执行 Build/环境配置/2. 生成/刷新 BuildTargets.asset）");
             return r;
         }
 
@@ -137,17 +168,28 @@ public static class PlatformSwitcher
         if (!config.ready)
             r.warnings.Add("档位尚未就绪" + (string.IsNullOrEmpty(config.blockers) ? "" : "：" + config.blockers));
 
-        // 2) Package 集合：已按宏隔离的平台包常驻工程，不需要切集合；
-        //    未隔离且集合不匹配时，Unity 运行中不能安全改 Packages/manifest.json —— 报错并给出脚本命令
+        // 2) Package 集合预检：**菜单与脚本都切**（真正的切集合放在 8.5，避免域重载打断后续步骤）。
+        //    切集合 = 用 Packages/minigame/manifest.<set>.json 覆盖 Packages/manifest.json 并删除 packages-lock.json
+        //    （PackageSetValidator.SwitchTo，与菜单 Build/环境配置/Package 集合/* 同一实现）。
+        //    平台包已按宏隔离时，集合只决定「包由 manifest 提供还是由 embedded 目录提供」，
+        //    包本身常驻 Packages/、由 defineConstraints 符号开关 —— 切集合不会让它重新编译失败。
+        //    Unity 运行中改 manifest 会被 Package Manager 重新解析、甚至写回，
+        //    所以只要真的切了集合就置 needsRestart，要求重启后再确认包解析结果；
+        //    其余步骤（活动目标 / 宏 / PlayerSettings / 平台资产 / 钩子）照常执行——
+        //    它们都是持久写，重启后依然生效，不会因为重启而丢失。
         string checkSet = config.packageSet == "taptap_app" ? "base" : config.packageSet;
-        List<string> setProblems = PackageSetValidator.ValidateFor(checkSet);
-        if (setProblems.Count > 0)
+
+        // 2a) 配对守卫必须在切集合**之前**跑：切过去之后才发现活动目标不配对，工程就停在半切换状态了。
+        //     含未按宏隔离的小游戏 SDK 的集合只能配 WebGL 活动目标，否则
+        //     TapTouchInputOverride.cs 报 CS0103: The name 'Tap' does not exist in the current context。
+        List<string> unisolatedInSet = PackageSetValidator.UnisolatedSdksInSet(checkSet);
+        if (unisolatedInSet.Count > 0 && target != BuildTarget.WebGL)
         {
-            r.errors.Add("Package 集合不匹配（当前 " + PackageSetValidator.DetectCurrent() + "，需要 " +
-                         config.packageSet + "）: " + string.Join("; ", setProblems.ToArray()));
-            r.errors.Add("Unity 运行中改 Packages/manifest.json 会被 Package Manager 写回；请关闭 Unity 后执行：" +
-                         "bash Tools/switch_platform.sh " + key);
-            r.needsRestart = true;
+            r.errors.Add("集合 " + checkSet + " 含未按宏隔离的平台 SDK（" +
+                         string.Join(", ", unisolatedInSet.ToArray()) + "），只能配 WebGL 活动目标，" +
+                         "而档位 " + key + " 要求 " + target + "；切过去会编译失败。");
+            r.errors.Add("根治：bash Tools/vendor_platform_package.sh <key>（或 Tools/ci_bootstrap.sh）" +
+                         "把平台包以 embedded 形式落地并加 defineConstraints，之后集合与活动目标都能自由切换。");
             return r;
         }
 
@@ -180,7 +222,16 @@ public static class PlatformSwitcher
             foreach (string p in applyProblems) r.errors.Add(p);
             return r;
         }
-        r.messages.Add("已应用 " + group + " 组宏 / bundleId / productName（持久生效，不随构建还原）");
+        r.messages.Add("已应用 " + group + " 组宏 / bundleId / productName / bundleVersion（持久生效，不随构建还原）");
+        if (PlatformBuildRunner.NativePlayerSettings.IsMobileTarget(config.buildTargetName))
+            r.messages.Add("已覆盖原生 PlayerSettings（横竖屏" +
+                           (string.IsNullOrEmpty(config.iosTeamId) ? "" : " / Team ID") +
+                           (string.IsNullOrEmpty(config.androidKeystoreName) ? "" : " / keystore + alias") +
+                           "；签名密码不写入，切换路径不落密码）；可用 Build/环境配置/1 还原基线");
+        if (group == BuildTargetGroup.Standalone && config.standaloneApplyPlayerSettings)
+            r.messages.Add("已覆盖桌面 PlayerSettings（分辨率 / 全屏 / 窗口 / 后台运行" +
+                           (config.standaloneIcons != null && config.standaloneIcons.Length > 0 ? " / 图标" : "") +
+                           "）；可用 Build/环境配置/1 还原基线");
 
         // 7) 平台专属配置资产
         ApplyPlatformSpecificAssets(config, r);
@@ -188,6 +239,29 @@ public static class PlatformSwitcher
         // 8) 平台钩子脚本（Tools/platform_hooks/<TargetKey>.py 或配置里的 postSwitchScript）
         //    钩子失败只进 warnings：切换到这里已经完成，回滚反而会留下半切换状态。
         PlatformHookRunner.RunForTarget(key, config, r);
+
+        // 8.5) 最后才切 Package 集合（**无条件**，菜单与脚本同口径）：
+        //      放在最后的理由是稳定性 —— 改 Packages/manifest.json 会让 Package Manager 重新解析包、删 packages-lock.json，
+        //      并可能触发域重载；若在切活动构建目标之前做，域重载可能打断后续的 ApplySettings / 平台资产 / 钩子。
+        //      配对守卫（2a）已经在前置阶段通过，所以这里不会把工程切到「集合含未隔离 SDK 但目标不是 WebGL」的状态。
+        if (PackageSetValidator.IsCurrentSet(checkSet))
+        {
+            r.messages.Add("Package 集合已是 " + checkSet + "，无需切换");
+        }
+        else
+        {
+            string setError = PackageSetValidator.SwitchTo(checkSet);
+            if (!string.IsNullOrEmpty(setError))
+            {
+                r.errors.Add("切 Package 集合到 " + checkSet + " 失败（当前 " + PackageSetValidator.DetectCurrent() +
+                             "，档位需要 " + config.packageSet + "）: " + setError);
+                return r;
+            }
+
+            r.needsRestart = true;
+            r.messages.Add("Package 集合 -> " + checkSet +
+                           "（已用 manifest." + checkSet + ".json 覆盖 Packages/manifest.json，并删除 packages-lock.json）");
+        }
 
         // 9) 记录当前档位（面板与脚本都读它）
         WriteCurrent(key);
@@ -198,31 +272,105 @@ public static class PlatformSwitcher
 
     private static void ApplyPlatformSpecificAssets(BuildTargetConfig config, SwitchResult r)
     {
-        if (config.targetKey == BuildTargetKey.TapTapMiniGame)
+        switch (config.targetKey)
         {
-            try
+            case BuildTargetKey.TapTapMiniGame:
+                ApplyTapTapAssets(config, r);
+                return;
+
+            case BuildTargetKey.MiniGame4399:
+                Apply4399Assets(config, r);
+                return;
+
+            case BuildTargetKey.WeChatMiniGame:
+                r.messages.Add("微信档位没有需要落地的工程内配置资产：平台参数由官方转换工具在出包阶段处理，" +
+                               "本档位只落地宏（" + config.defineSymbols + "）与平台包符号；" +
+                               "Package 集合按 packageSet 切到 " + config.packageSet);
+                return;
+
+            case BuildTargetKey.DouyinMiniGame:
+                r.messages.Add("抖音档位没有需要落地的工程内配置资产：TTSDK/BGDT 是 .unitypackage（装进 Assets/），" +
+                               "不适用 embedded + defineConstraints 隔离，需另立机制；当前仅落地宏（" +
+                               config.defineSymbols + "）");
+                return;
+
+            case BuildTargetKey.AndroidOfficial:
+            case BuildTargetKey.IOSOfficial:
+            case BuildTargetKey.TapTapApp:
+                r.messages.Add("原生档位没有需要落地的工程内配置资产：横竖屏 / bundleId / 版本号 / Team ID / keystore " +
+                               "已由 ApplySettings 写进 PlayerSettings");
+                return;
+
+            default:
+                r.messages.Add("该档位没有需要落地的平台专属配置资产");
+                return;
+        }
+    }
+
+    private static void ApplyTapTapAssets(BuildTargetConfig config, SwitchResult r)
+    {
+        try
+        {
+            TapTapBuildInfo info = config.ToTapTapBuildInfo();
+            List<string> problems = TapTapMiniGameBuilder.ApplyBuildInfo(info);
+            if (problems.Count > 0)
             {
-                TapTapBuildInfo info = config.ToTapTapBuildInfo();
-                List<string> problems = TapTapMiniGameBuilder.ApplyBuildInfo(info);
-                if (problems.Count > 0)
-                {
-                    foreach (string p in problems) r.warnings.Add("TapTap 插件配置: " + p);
-                }
-                else
-                {
-                    r.messages.Add("已写入 " + TapTapMiniGameBuilder.ConfigAssetPath +
-                                   "（AppID=" + info.appId + "，version=" + info.appVersion + "）");
-                }
+                foreach (string p in problems) r.warnings.Add("TapTap 插件配置: " + p);
             }
-            catch (Exception e)
+            else
             {
-                // 平台包未编译（隔离生效 / 未安装）时 ApplyBuildInfo 内部反射会失败；这是预期降级，不阻断切换
-                r.warnings.Add("写 TapTap 插件配置失败（平台包可能未编译）: " + e.Message);
+                r.messages.Add("已写入 " + TapTapMiniGameBuilder.ConfigAssetPath +
+                               "（AppID=" + info.appId + "，version=" + info.appVersion + "）");
             }
-            return;
+        }
+        catch (Exception e)
+        {
+            // 平台包未编译（隔离生效 / 未安装）时 ApplyBuildInfo 内部反射会失败；这是预期降级，不阻断切换
+            r.warnings.Add("写 TapTap 插件配置失败（平台包可能未编译）: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// 4399 的平台参数（DHMiniSDK 选项）最终是注入到产物 game.js 的，工程内没有「必须存在」的配置资产；
+    /// 但 Assets/Editor/PlatformBuild/MiniGame4399BuildInfo.asset 若存在，ValidateConfig 会拿它与配置源比对，
+    /// 不一致就拒绝构建。因此切换时把已存在的资产同步成配置源的值（保持单一事实源）。
+    /// 刻意**不主动创建**该资产：它含 requests 域名与 AppID，属于「凭据与域名不入库」的范畴，
+    /// 凭空建一个会把它带进版本库。
+    /// </summary>
+    private static void Apply4399Assets(BuildTargetConfig config, SwitchResult r)
+    {
+        string assetPath = MiniGame4399BuildInfo.DefaultAssetPath;
+        MiniGame4399BuildInfo asset = AssetDatabase.LoadAssetAtPath<MiniGame4399BuildInfo>(assetPath);
+        MiniGame4399BuildInfo src = config.ToMiniGame4399BuildInfo();
+        if (asset == null)
+        {
+            r.messages.Add("4399 平台参数在构建/注入阶段落地（DHMiniSDK 注入 game.js）；工程内没有 " + assetPath +
+                           "，无需同步（该资产含域名与 AppID，不主动创建以免入库）");
+        }
+        else
+        {
+            asset.dhMiniSdkVersion = src.dhMiniSdkVersion;
+            asset.dhMiniSdkFile = src.dhMiniSdkFile;
+            asset.gameAppId = src.gameAppId;
+            asset.appId = src.appId;
+            asset.appVersion = src.appVersion;
+            asset.packageName = src.packageName;
+            asset.channel = src.channel;
+            asset.mainChannel = src.mainChannel;
+            asset.secondChannel = src.secondChannel;
+            asset.heartbeatEnable = src.heartbeatEnable;
+            asset.reqLogin = src.reqLogin;
+            asset.reqPay = src.reqPay;
+            asset.reqLog = src.reqLog;
+            asset.reqErrorLog = src.reqErrorLog;
+            EditorUtility.SetDirty(asset);
+            AssetDatabase.SaveAssets();
+            r.messages.Add("已把配置源同步进 " + assetPath + "（避免与单一事实源不一致导致构建被拒）");
         }
 
-        r.messages.Add("该档位没有需要落地的平台专属配置资产");
+        // 切换不该被 ready 挡住，但 4399 的必填项缺太多时必须说清楚，否则出包阶段才炸
+        foreach (string p in src.Validate())
+            r.warnings.Add("4399 配置未就绪: " + p);
     }
 
     // ===== 当前档位 =====
@@ -281,8 +429,28 @@ public static class PlatformSwitcher
         b.pluginConfigExisted = File.Exists(pluginAbs);
         b.pluginConfigText = b.pluginConfigExisted ? File.ReadAllText(pluginAbs, Encoding.UTF8) : "";
 
+        // 桌面 PlayerSettings：切换是持久写，必须能还原（与宏 / bundleId 同一口径）
+        PlatformBuildRunner.StandalonePlayerSettings sp = PlatformBuildRunner.StandalonePlayerSettings.Capture();
+        b.standaloneCaptured = true;
+        b.standaloneScreenWidth = sp.screenWidth;
+        b.standaloneScreenHeight = sp.screenHeight;
+        b.standaloneFullScreenMode = (int)sp.fullScreenMode;
+        b.standaloneResizableWindow = sp.resizableWindow;
+        b.standaloneRunInBackground = sp.runInBackground;
+        b.standaloneAllowFullscreenSwitch = sp.allowFullscreenSwitch;
+        b.standaloneIconPaths = sp.iconPaths;
+
+        // 原生（Android / iOS）PlayerSettings：同样持久写，必须能还原；密码不进 baseline.json
+        PlatformBuildRunner.NativePlayerSettings np = PlatformBuildRunner.NativePlayerSettings.Capture();
+        b.nativeCaptured = true;
+        b.nativeInterfaceOrientation = (int)np.interfaceOrientation;
+        b.nativeIosTeamId = np.iosTeamId ?? "";
+        b.nativeAndroidKeystoreName = np.androidKeystoreName ?? "";
+        b.nativeAndroidKeyaliasName = np.androidKeyaliasName ?? "";
+        b.nativeAndroidUseCustomKeystore = np.androidUseCustomKeystore;
+
         WriteJson(BaselineFile, JsonUtility.ToJson(b, true));
-        Debug.Log("[PlatformSwitcher] 已记录 ProjectSettings 基线（" + b.capturedAt + "），可用 Build/Platform/9 还原");
+        Debug.Log("[PlatformSwitcher] 已记录 ProjectSettings 基线（" + b.capturedAt + "），可用 Build/环境配置/1 还原");
     }
 
     /// <summary>还原到第一次切换前的状态；返回问题列表（空 = 成功）</summary>
@@ -325,7 +493,73 @@ public static class PlatformSwitcher
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.iOS, b.iosIdentifier);
         if (!string.IsNullOrEmpty(b.standaloneIdentifier))
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Standalone, b.standaloneIdentifier);
+
+        if (b.standaloneCaptured)
+        {
+            PlayerSettings.defaultScreenWidth = b.standaloneScreenWidth;
+            PlayerSettings.defaultScreenHeight = b.standaloneScreenHeight;
+            PlayerSettings.fullScreenMode = (FullScreenMode)b.standaloneFullScreenMode;
+            PlayerSettings.resizableWindow = b.standaloneResizableWindow;
+            PlayerSettings.runInBackground = b.standaloneRunInBackground;
+            PlayerSettings.allowFullscreenSwitch = b.standaloneAllowFullscreenSwitch;
+
+            // 图标只有「基线里是工程资产」才能按路径还原；Unity 默认图标没有资产路径，
+            // 若切换时用档位图标覆盖过它，这里还原不了，必须如实报出来而不是假装还原成功
+            if (b.standaloneIconPaths != null && b.standaloneIconPaths.Length > 0)
+            {
+                Texture2D[] icons = new Texture2D[b.standaloneIconPaths.Length];
+                bool allFound = true;
+                for (int i = 0; i < icons.Length; i++)
+                {
+                    icons[i] = AssetDatabase.LoadAssetAtPath<Texture2D>(b.standaloneIconPaths[i]);
+                    if (icons[i] == null) { allFound = false; break; }
+                }
+                if (allFound)
+                {
+                    PlayerSettings.SetIcons(UnityEditor.Build.NamedBuildTarget.Standalone, icons, IconKind.Application);
+                }
+                else
+                {
+                    problems.Add("基线里的桌面图标资产已不存在，未还原图标: " +
+                                 string.Join(", ", b.standaloneIconPaths));
+                }
+            }
+            else
+            {
+                Texture2D[] currentIcons =
+                    PlayerSettings.GetIcons(UnityEditor.Build.NamedBuildTarget.Standalone, IconKind.Application);
+                string[] currentPaths = PlatformBuildRunner.StandalonePlayerSettings.ToAssetPaths(currentIcons);
+                bool hasAssetIcon = false;
+                foreach (string p in currentPaths)
+                {
+                    if (!string.IsNullOrEmpty(p)) { hasAssetIcon = true; break; }
+                }
+                if (hasAssetIcon)
+                {
+                    problems.Add("基线里的桌面图标是 Unity 默认图标（无资产路径），无法从 baseline.json 还原；" +
+                                 "请在 Player Settings 里手动恢复默认图标");
+                }
+            }
+        }
+
         AssetDatabase.SaveAssets();
+
+        if (b.nativeCaptured)
+        {
+            // 与桌面同一口径：逐项「值不同才写」。密码不在基线里，因此这里也不碰密码——
+            // 切换路径本来就不写密码，构建路径的密码由内存快照还原。
+            if ((int)PlayerSettings.defaultInterfaceOrientation != b.nativeInterfaceOrientation)
+                PlayerSettings.defaultInterfaceOrientation = (UIOrientation)b.nativeInterfaceOrientation;
+            if ((PlayerSettings.iOS.appleDeveloperTeamID ?? "") != (b.nativeIosTeamId ?? ""))
+                PlayerSettings.iOS.appleDeveloperTeamID = b.nativeIosTeamId ?? "";
+            if ((PlayerSettings.Android.keystoreName ?? "") != (b.nativeAndroidKeystoreName ?? ""))
+                PlayerSettings.Android.keystoreName = b.nativeAndroidKeystoreName ?? "";
+            if ((PlayerSettings.Android.keyaliasName ?? "") != (b.nativeAndroidKeyaliasName ?? ""))
+                PlayerSettings.Android.keyaliasName = b.nativeAndroidKeyaliasName ?? "";
+            if (PlayerSettings.Android.useCustomKeystore != b.nativeAndroidUseCustomKeystore)
+                PlayerSettings.Android.useCustomKeystore = b.nativeAndroidUseCustomKeystore;
+            AssetDatabase.SaveAssets();
+        }
 
         if (!string.IsNullOrEmpty(b.pluginConfigPath))
         {
@@ -449,12 +683,17 @@ public static class PlatformSwitcher
             if (!s_menuApiWarned)
             {
                 s_menuApiWarned = true;
-                Debug.LogWarning("[PlatformSwitcher] 动态菜单注册失败，已降级为档位面板（Build/Platform/8）: " + e.Message);
+                Debug.LogWarning("[PlatformSwitcher] 动态菜单注册失败，已降级为档位面板（Build/切换平台/9. 平台档位面板…）: " + e.Message);
             }
         }
     }
 
-    /// <summary>按当前 BuildTargets.asset 重新生成「切换到 / 构建」子菜单；可重复调用</summary>
+    /// <summary>
+    /// 按当前 BuildTargets.asset 重新生成「Build/切换平台/&lt;档位&gt;」与「Build/构建出包/&lt;档位&gt;」子菜单；
+    /// 可重复调用。菜单按「操作分类」组织：切换平台 / 构建出包 / 渠道工具 / 校验检查 / 环境配置 / 产物归档。
+    /// 优先级分段：切换平台 100~999、构建出包 1000~1999、渠道工具 2000~2999、
+    /// 校验检查 3000~3999、环境配置 4000~4999、产物归档 5000~5999。
+    /// </summary>
     public static void RefreshMenus()
     {
         // Unity 2021+ 把 UnityEditor 拆成多个模块程序集，Menu 未必与 EditorWindow 同程序集，
@@ -498,9 +737,9 @@ public static class PlatformSwitcher
                 MenuEntry entry = new MenuEntry();
                 entry.key = c.targetKey;
                 AddMenuItem(add, entry, "OnSwitch", "OnValidateSwitch",
-                            "Build/Platform/切换到/" + label, 200 + index, registered);
+                            "Build/切换平台/" + label, 200 + index, registered);
                 AddMenuItem(add, entry, "OnBuild", "OnValidateBuild",
-                            "Build/Platform/构建/" + label, 300 + index, registered);
+                            "Build/构建出包/" + label, 1200 + index, registered);
             }
         }
 
@@ -701,20 +940,20 @@ public static class PlatformSwitcher
 
     // ===== 菜单入口 =====
 
-    /// <summary>切回默认档位（Windows 官方独立客户端）。与动态菜单里的「切换到」走同一个 SwitchTo。</summary>
-    [MenuItem("Build/Platform/0. 切回默认档位（Windows）")]
+    /// <summary>切回默认档位（Windows 官方独立客户端）。与动态菜单里的「切换平台」走同一个 SwitchTo。</summary>
+    [MenuItem("Build/切换平台/0. 切回默认档位（Windows）", false, 100)]
     public static void MenuSwitchDefault()
     {
         Report(SwitchTo(BuildTargetCatalog.DefaultKey), "切回默认档位");
     }
 
-    [MenuItem("Build/Platform/8. 平台档位面板…")]
+    [MenuItem("Build/切换平台/9. 平台档位面板…", false, 900)]
     public static void MenuOpenPanel()
     {
         PlatformSwitchWindow.Open();
     }
 
-    [MenuItem("Build/Platform/9. 还原 ProjectSettings 基线")]
+    [MenuItem("Build/环境配置/1. 还原 ProjectSettings 基线", false, 4100)]
     public static void MenuRestoreBaseline()
     {
         List<string> problems = RestoreBaseline();

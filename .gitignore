@@ -76,6 +76,7 @@ Thumbs.db
 Assets/Plugins/XLua/Gen/*
 !Assets/Plugins/XLua/Gen/.gitkeep
 Assets/Main/LuaTxt/*
+Assets/Main/DataTable/LuaTxt/*
 Assets/Main/Scripts/XLuaGen/*
 
 # --- XLua Examples (可选，如不需要可取消注释) ---
@@ -92,6 +93,10 @@ Assets/XLua/Gen/*
 # =============== #
 #   Common Tools   #
 # =============== #
+
+# --- Python ---
+__pycache__/
+*.pyc
 
 # --- NuGet ---
 *.nupkg
@@ -148,3 +153,5 @@ Assets/TJ-WASM-SDK-V2.meta
 #   CI  ：bash Tools/ci_bootstrap.sh
 # 包内 node_modules 由 vendor 脚本用 npm ci 恢复；Unity 本来也不导入隐藏目录。
 /Packages/com.taptap.minigame/
+# 微信小游戏 SDK（团结引擎适配包）约 250MB，同样按注册表本地 vendor，不入库。
+/Packages/com.qq.weixin.minigame/

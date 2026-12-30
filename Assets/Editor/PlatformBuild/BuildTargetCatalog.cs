@@ -119,6 +119,16 @@ public sealed class BuildTargetCatalog : ScriptableObject
             "Windows 官方独立客户端", "StandaloneWindows64", "base", "", true, "");
         windows.appVersion = "0.1.0";
         windows.outputDir = "../WindowsBuild";
+        // 桌面 PlayerSettings 纳入档位配置：取值与工程现状一致（1920x1080 / FullScreenWindow /
+        // 不可缩放 / 不后台运行 / 允许切全屏），所以「纳入管理」不改变现有出包行为。
+        // 图标留空 = 不改图标（沿用工程现状 / Unity 默认图标）。
+        windows.standaloneApplyPlayerSettings = true;
+        windows.standaloneScreenWidth = 1920;
+        windows.standaloneScreenHeight = 1080;
+        windows.standaloneFullScreenMode = FullScreenMode.FullScreenWindow;
+        windows.standaloneResizableWindow = false;
+        windows.standaloneRunInBackground = false;
+        windows.standaloneAllowFullscreenSwitch = true;
         catalog.targets.Add(windows);
 
         return catalog;

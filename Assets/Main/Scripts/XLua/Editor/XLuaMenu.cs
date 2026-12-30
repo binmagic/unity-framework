@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 UnityEditor 菜单与 System.IO,读写 LuaScripts/LuaTxt 及横竖屏路径常量
- * [OUTPUT]: 对外提供 XLuaMenu 编辑器菜单,把 Lua 源码导出/拷贝为运行时可加载的 LuaTxt(含横竖屏两套路径)
- * [POS]: XLua/Editor 的构建工具,是 Lua 脚本进包的打包入口,与 XLuaManager 运行时加载的路径约定一一对应
+ * [OUTPUT]: 对外提供 XLuaMenu 编辑器菜单,把 Lua 源码导出为运行时可加载的 LuaTxt（LuaScripts2LuaTxt/DataTable2LuaTxt 编译字节码，CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt 拷贝源码，含横竖屏两套路径）
+ * [POS]: XLua/Editor 的构建工具,是 Lua 脚本进包的打包入口,与 XLuaManager 运行时加载的路径约定一一对应；导出接口对齐参考项目 LastZ 的 PublishTool.BuildAB
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System;
@@ -25,120 +25,104 @@ public static class XLuaMenu
     public const string LuaScriptPath_Land = "Landscape/Main/LuaScripts/";
     public const string LuaScriptExportPath_Land = "Landscape/Main/LuaTxt/";
 
-
+    /// <summary>
+    /// 菜单入口（XASSET/构建本地LuaTxt）：按参考项目 PublishTool 的做法导出脚本与数据表，均用 luac 编译字节码。
+    /// type: 1=仅脚本，2=仅数据表，-1=全部。
+    /// </summary>
     public static void Lua2Txt(int type = -1)
     {
         Debug.LogFormat("Lua2Txt begin!!!");
-        string luaPath, exportPath;
-        string luaPath_land, exportPath_land;
-
-        // 导出 Lua 脚本
-        //        luaPath = Path.Combine(Application.dataPath, LuaScriptPath);
-        //        exportPath = Path.Combine(Application.dataPath, LuaScriptExportPath);
-        //        ExportLuaTxt(luaPath, exportPath);
-        //
-        //        // 导出 Lua 数据表
-        //        luaPath = Path.Combine(Application.dataPath, LuaDataTablePath);
-        //        exportPath = Path.Combine(Application.dataPath, LuaDataTableExportPath);
-        //        ExportLuaTxt(luaPath, exportPath);
-
         try
         {
-            AssetDatabase.StartAssetEditing();
             if (type == 1 || type == -1)
             {
-                //在这个时候我们在使用luaC进行加密的时候,直接进行luaC的转换+文件位置的处理
-                luaPath = Path.Combine(Application.dataPath, LuaScriptPath);
-                exportPath = Path.Combine(Application.dataPath, LuaScriptExportPath);
-
-                luaPath_land = Path.Combine(Application.dataPath, LuaScriptPath_Land);
-                exportPath_land = Path.Combine(Application.dataPath, LuaScriptExportPath_Land);
-
-
-                DoLuaAS(luaPath, exportPath);
-
-                DoLuaAS(luaPath_land, exportPath_land);
-
-                Debug.LogFormat("Lua2Txt : {0}", exportPath);
-                Debug.LogFormat("Lua2Txt : {0}", exportPath_land);
+                LuaScripts2LuaTxt();
             }
 
             if (type == 2 || type == -1)
             {
-                luaPath = Path.Combine(Application.dataPath, LuaDataTablePath);
-                exportPath = Path.Combine(Application.dataPath, LuaDataTableExportPath);
-                DoLuaAS(luaPath, exportPath);
-
-                Debug.LogFormat("Lua2Txt : {0}", exportPath);
+                DataTable2LuaTxt();
             }
-
-            //            EditorUtility.DisplayDialog("", "导出luac成功", "确定");
         }
         catch (Exception e)
         {
             Debug.LogFormat("Lua2Txt error!! {0}", e.Message);
-            //            EditorUtility.DisplayDialog("", "导出luac失败", "确定");
             Console.WriteLine(e);
             throw;
         }
         finally
         {
-            AssetDatabase.Refresh();
-            AssetDatabase.StopAssetEditing();
-
             Debug.LogFormat("Lua2Txt end!!!");
         }
-
-
     }
 
+    /// <summary>
+    /// 导出 Lua 脚本为字节码（Assets/Main/LuaScripts → Assets/Main/LuaTxt，横屏目录存在时一并导出）。
+    /// 对应参考项目 PublishTool.BuildAB 中 GameRes 清单的 XLuaMenu.LuaScripts2LuaTxt()。
+    /// </summary>
     public static void LuaScripts2LuaTxt()
     {
-        string luaPath, exportPath;
+        ExportLuaScripts(LuaScriptPath, LuaScriptExportPath, true, false);
+        ExportLuaScripts(LuaScriptPath_Land, LuaScriptExportPath_Land, true, true);
+    }
 
+    /// <summary>
+    /// 原样拷贝 Lua 源码为 .bytes（不编译）。
+    /// WebGL 运行时 xlua 是 Lua 5.3.4、32 位 Windows 是 Lua 5.3.5，都加载不了 luac 5.4 生成的字节码，
+    /// 而 xluaL_loadbuffer 可直接解析源码文本，因此这些平台走本方法（与 CopyDataTable2LuaTxt 同属“拷贝源码”分支）。
+    /// </summary>
+    public static void CopyLuaScripts2LuaTxt()
+    {
+        ExportLuaScripts(LuaScriptPath, LuaScriptExportPath, false, false);
+        ExportLuaScripts(LuaScriptPath_Land, LuaScriptExportPath_Land, false, true);
+    }
+
+    private static void ExportLuaScripts(string srcConst, string dstConst, bool compileBytecode, bool optional)
+    {
+        string luaPath = Path.Combine(Application.dataPath, srcConst);
+        if (!Directory.Exists(luaPath))
+        {
+            if (optional)
+            {
+                Debug.LogFormat("skip（目录不存在）: {0}", luaPath);
+                return;
+            }
+
+            throw new Exception("Lua 路径不存在！ " + luaPath);
+        }
+
+        string exportPath = Path.Combine(Application.dataPath, dstConst);
         try
         {
             AssetDatabase.StartAssetEditing();
-            luaPath = Path.Combine(Application.dataPath, LuaScriptPath);
-            exportPath = Path.Combine(Application.dataPath, LuaScriptExportPath);
-            DoLuaAS(luaPath, exportPath);
-
-            luaPath = Path.Combine(Application.dataPath, LuaScriptPath_Land);
-            exportPath = Path.Combine(Application.dataPath, LuaScriptExportPath_Land);
-            DoLuaAS(luaPath, exportPath);
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine(e);
-            throw;
+            DoLuaAS(luaPath, exportPath, compileBytecode);
+            Debug.LogFormat("Lua2Txt : {0} (compileBytecode={1})", exportPath, compileBytecode);
         }
         finally
         {
-            AssetDatabase.Refresh();
             AssetDatabase.StopAssetEditing();
+            AssetDatabase.Refresh();
         }
     }
 
+    /// <summary>
+    /// 导出 Lua 数据表为字节码（Assets/Main/DataTable/Lua → Assets/Main/DataTable/LuaTxt）。
+    /// 对应参考项目 PublishTool.BuildAB 中 DataTable 清单在 FINAL_RELEASE 下的 XLuaMenu.DataTable2LuaTxt()。
+    /// </summary>
     public static void DataTable2LuaTxt()
     {
-        string luaPath, exportPath;
-
+        string luaPath = Path.Combine(Application.dataPath, LuaDataTablePath);
+        string exportPath = Path.Combine(Application.dataPath, LuaDataTableExportPath);
         try
         {
             AssetDatabase.StartAssetEditing();
-            luaPath = Path.Combine(Application.dataPath, LuaDataTablePath);
-            exportPath = Path.Combine(Application.dataPath, LuaDataTableExportPath);
-            DoLuaAS(luaPath, exportPath);
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine(e);
-            throw;
+            DoLuaAS(luaPath, exportPath, true);
+            Debug.LogFormat("Lua2Txt : {0} (compileBytecode=True)", exportPath);
         }
         finally
         {
-            AssetDatabase.Refresh();
             AssetDatabase.StopAssetEditing();
+            AssetDatabase.Refresh();
         }
     }
 
@@ -207,27 +191,19 @@ public static class XLuaMenu
         return;
     }
 
-    // 直接把原始目录的.lua 拷贝过去变成 目标目录的 .bytes
+    // 直接把原始目录的.lua 拷贝过去变成 目标目录的 .bytes（不编译；参考项目 PublishTool 在非 FINAL_RELEASE 下走这条路）
     public static void CopyDataTable2LuaTxt()
     {
         DoDataTable(LuaDataTablePath, LuaDataTableExportPath);
     }
 
-    static void DoLuaAS(string luaPath, string exportPath)
+    static void DoLuaAS(string luaPath, string exportPath, bool compileBytecode = true)
     {
         if (!Directory.Exists(luaPath))
         {
-            Debug.LogError("Lua 路径不存在！");
-            return;
+            throw new Exception("Lua 路径不存在！ " + luaPath);
         }
-        // if (Directory.Exists(exportPath))
-        // {
-        //     Directory.Delete(exportPath, true);
-        //     AssetDatabase.DeleteAsset(exportPath.Substring(exportPath.IndexOf("Assets") + "Assets".Length));
-        //     AssetDatabase.Refresh();
-        // }
-
-        EncodeLua2Bytes(luaPath, exportPath);
+        EncodeLua2Bytes(luaPath, exportPath, compileBytecode);
     }
 
     static void ExportLuaTxt(string luaPath, string exportPath)
@@ -270,89 +246,96 @@ public static class XLuaMenu
         File.Copy(fileFrom, fileTo, true);
     }
 
-    static void EncodeLua2Bytes(string oldFilePath, string newFilePath)
+    /// <summary>
+    /// 把 oldFilePath 下的所有 .lua 导出为 newFilePath 下同结构的 .bytes。
+    /// 实现对齐参考项目 LastZ 的 XLuaMenu.EncodeLua2Bytes：逐文件直接启动 luac（ProcessStartInfo，不经过 shell），
+    /// 按 ExitCode 判定编译失败，全部跑完后统一抛出。
+    /// 额外加固：参数加引号（工程路径含空格时不被拆词）、校验输出文件存在且非空、缺编译器直接报错。
+    /// compileBytecode=false 时不编译，直接把源码文本拷贝为 .bytes（WebGL 5.3.4 / Win32 5.3.5 用）。
+    /// </summary>
+    static void EncodeLua2Bytes(string oldFilePath, string newFilePath, bool compileBytecode = true)
     {
         var files = Directory.GetFiles(oldFilePath, "*.lua", SearchOption.AllDirectories);
+        // 相对路径基准：Application.dataPath 在 Windows 上是正斜杠，而 Directory.GetFiles 返回的是
+        // GetFullPath 规范化后的反斜杠路径，直接用 Replace(oldFilePath, "") 会匹配不上，必须两边都规范化
+        string basePath = Path.GetFullPath(oldFilePath)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string luaCPath = null;
+        if (compileBytecode)
+        {
+            // 工程根目录 = Assets 的上级；用 GetDirectoryName 而不是 Replace("Assets","")，
+            // 避免工程路径本身含 "Assets" 字样时被误删
+            string projectRoot = Path.GetDirectoryName(Application.dataPath);
 #if UNITY_EDITOR_WIN
-        string luaCPath = Application.dataPath.Replace("Assets", "") + "Tools/LuaC/luac.exe";
+            luaCPath = Path.Combine(projectRoot, "Tools/LuaC/luac.exe");
 #elif UNITY_EDITOR_OSX
-        string luaCPath = Application.dataPath.Replace("Assets", "") + "Tools/LuaC/luac";
+            luaCPath = Path.Combine(projectRoot, "Tools/LuaC/luac");
 #endif
+            if (string.IsNullOrEmpty(luaCPath) || !File.Exists(luaCPath))
+            {
+                throw new Exception("找不到 Lua 编译器: " + luaCPath +
+                                    "（需要 Tools/LuaC/luac.exe，或改用 CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt 导出源码文本）");
+            }
+        }
 
         Directory.CreateDirectory(newFilePath);
-        //File.WriteAllText(newFilePath + "placeholder","");
-        var compileErrors = new StringBuilder();
 
-        // 1. 删除目标文件夹的所有的bytes目标文件
-        // 2. 把lua生成txt文件
-        // 3. 删除目标文件夹的多余的meta文件
+        // 1. 删除目标文件夹的所有的 bytes 目标文件
         var txtfiles = Directory.GetFiles(newFilePath, "*.bytes", SearchOption.AllDirectories);
         foreach (var file in txtfiles)
         {
             File.Delete(file);
         }
 
-        UnityEditor.EditorUtility.DisplayProgressBar("", $"luac begin ... ", 0);
-        var cmdString = new StringBuilder();
+        var compileErrors = new StringBuilder();
+        UnityEditor.EditorUtility.DisplayProgressBar("", "luac begin ... ", 0);
+
         for (int i = 0; i < files.Length; i++)
         {
             var srcfile = files[i];
-            var destName = srcfile.Replace(oldFilePath, "")
-                //.Replace("/", ".")
-                //.Replace("\\", ".")
+            var relName = srcfile.Substring(basePath.Length)
+                .TrimStart('\\', '/')
                 .Replace(".lua", ".bytes");
-
-            var destPath = newFilePath + destName;
+            var destPath = Path.Combine(newFilePath, relName);
             var dir = Path.GetDirectoryName(destPath);
             if (!Directory.Exists(dir))
             {
                 Directory.CreateDirectory(dir);
             }
 
-            cmdString.AppendFormat($"{luaCPath} -o '{destPath}' '{srcfile}'; ");
-
-            //100个执行一次, 指令参数长度最大32699字符，100个是一个舒适值
-            if ((i % 100 == 0 && i / 100 > 0) || i == files.Length - 1 ||
-                cmdString.Length > 30000)
+            if (i % 20 == 0)
             {
-#if UNITY_EDITOR
                 UnityEditor.EditorUtility.DisplayProgressBar($"luac ... ({i}/{files.Length}) ", srcfile,
                     i * 1f / files.Length);
-#endif
+            }
 
-                ProcessStartInfo info = new ProcessStartInfo();
-#if UNITY_EDITOR_OSX
-                info.FileName = "/bin/bash";
-#elif UNITY_EDITOR_WIN
-                    info.FileName = "powershell";
-#endif
-                // info.FileName = luaCPath;
-#if UNITY_EDITOR_OSX
-                info.Arguments = $"-c \'{cmdString.ToString()}\'";
-#elif UNITY_EDITOR_WIN
-                    info.Arguments = $"{cmdString.ToString()}";
-#endif
-                info.UseShellExecute = false;
-                info.CreateNoWindow = true;
-                info.RedirectStandardOutput = true;
-                info.RedirectStandardError = true;
-                Process process = Process.Start(info);
+            if (!compileBytecode)
+            {
+                File.Copy(srcfile, destPath, true);
+                continue;
+            }
+
+            ProcessStartInfo info = new ProcessStartInfo();
+            info.FileName = luaCPath;
+            info.Arguments = $"-o \"{destPath}\" \"{srcfile}\"";
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardError = true;
+            using (Process process = Process.Start(info))
+            {
                 process.WaitForExit();
                 var errOutput = process.StandardError.ReadToEnd();
-                if (errOutput.Length > 0)
+                // 以退出码 + 产物文件为准（luac 语法/IO 错误时退出码非 0；stderr 仅用于拼错误信息）
+                if (process.ExitCode != 0 || !File.Exists(destPath) ||
+                    new FileInfo(destPath).Length == 0)
                 {
-                    var errMsg =
-                        $"lua complie error: \n stderr:{errOutput}";
+                    var errMsg = $"lua compile error: {srcfile}\n stderr:{errOutput}";
                     compileErrors.AppendLine(errMsg);
                     Debug.LogError(errMsg);
                 }
-
-                process.Dispose();
-                cmdString.Clear();
             }
         }
 
-        UnityEditor.EditorUtility.DisplayProgressBar("", $"luac end ... ", 0);
         UnityEditor.EditorUtility.ClearProgressBar();
 
         // 删除多余的meta
@@ -371,11 +354,6 @@ public static class XLuaMenu
         }
 
         AssetDatabase.Refresh();
-
-
     }
 
 }
-
-
-

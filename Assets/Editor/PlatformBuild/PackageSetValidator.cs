@@ -1,7 +1,8 @@
 /**
  * [INPUT]: 读取 Packages/minigame/manifest.*.json 与当前 Packages/manifest.json，依赖 UnityEditor 菜单；
  *          平台包隔离状态读 Assets/Editor/PlatformBuild/PlatformPackages.json（PlatformPackageIsolation）
- * [OUTPUT]: 对外提供 PackageSetValidator：ValidateFor(target) / DetectCurrent() / SwitchTo(set)，菜单 Build/Package Set/*
+ * [OUTPUT]: 对外提供 PackageSetValidator：ValidateFor(target) / DetectCurrent() / SwitchTo(set)，
+ *          菜单 Build/校验检查/2、Build/环境配置/Package 集合/*
  * [POS]: 小游戏四平台构建隔离的入口守卫：校验当前 Package 集合与目标平台匹配，并提供编辑器内切换（切换后需重启 Unity）
  *        已按宏隔离的平台包（embedded + defineConstraints）常驻工程但只在符号满足时编译，
  *        「manifest 里有没有它」不再决定会不会被编译，因此不参与集合互斥校验——由 PlatformPackageIsolation.Verify 把关。
@@ -120,7 +121,7 @@ public static class PackageSetValidator
         return problems;
     }
 
-    [MenuItem("Build/Package Set/Validate Current Set")]
+    [MenuItem("Build/校验检查/2. 当前 Package 集合", false, 3110)]
     public static void MenuValidateCurrent()
     {
         string current = DetectCurrent();
@@ -140,19 +141,19 @@ public static class PackageSetValidator
         EditorUtility.DisplayDialog("Package Set 校验", text, "确定");
     }
 
-    [MenuItem("Build/Package Set/Switch To/Base (no platform SDK)")]
+    [MenuItem("Build/环境配置/Package 集合/Base (no platform SDK)", false, 4200)]
     public static void MenuSwitchBase() { MenuSwitch("base"); }
 
-    [MenuItem("Build/Package Set/Switch To/WeChat")]
+    [MenuItem("Build/环境配置/Package 集合/WeChat", false, 4210)]
     public static void MenuSwitchWeChat() { MenuSwitch("wechat"); }
 
-    [MenuItem("Build/Package Set/Switch To/Douyin")]
+    [MenuItem("Build/环境配置/Package 集合/Douyin", false, 4220)]
     public static void MenuSwitchDouyin() { MenuSwitch("douyin"); }
 
-    [MenuItem("Build/Package Set/Switch To/TapTap")]
+    [MenuItem("Build/环境配置/Package 集合/TapTap", false, 4230)]
     public static void MenuSwitchTapTap() { MenuSwitch("taptap"); }
 
-    [MenuItem("Build/Package Set/Switch To/4399")]
+    [MenuItem("Build/环境配置/Package 集合/4399", false, 4240)]
     public static void MenuSwitch4399() { MenuSwitch("4399"); }
 
     private static void MenuSwitch(string set)
@@ -190,6 +191,15 @@ public static class PackageSetValidator
         return null;
     }
 
+    /// <summary>
+    /// 当前 Packages/manifest.json 与 manifest.&lt;set&gt;.json 内容是否已经一致（一致就不必再切）。
+    /// 菜单与脚本都按 packageSet **无条件切集合**，这里只用来判断「要不要真的写文件 + 提示重启」。
+    /// </summary>
+    public static bool IsCurrentSet(string set)
+    {
+        return SameFileContent(SetManifestPath(set), CurrentManifestPath);
+    }
+
     private static List<string> ValidateManifestForSet(string manifestPath, string set)
     {
         List<string> problems = new List<string>();
@@ -211,6 +221,21 @@ public static class PackageSetValidator
             problems.Add("manifest." + set + ".json 不应包含平台 SDK 包");
 
         return problems;
+    }
+
+    /// <summary>
+    /// 指定集合的 manifest 里会包含哪些「未按宏隔离」的平台 SDK。
+    /// 切集合**之前**预判用：切过去之后再发现活动目标不配对，工程就已经处于半切换状态了。
+    /// </summary>
+    public static List<string> UnisolatedSdksInSet(string set)
+    {
+        List<string> result = new List<string>();
+        string manifest;
+        if (!TryRead(SetManifestPath(set), out manifest)) return result;
+        if (HasPackage(manifest, WeChatPackage) && !IsIsolated(WeChatPackage)) result.Add(WeChatPackage);
+        if (HasPackage(manifest, TapTapPackage) && !IsIsolated(TapTapPackage)) result.Add(TapTapPackage);
+        if (HasMinihost(manifest)) result.Add("minihost");
+        return result;
     }
 
     private static bool TryRead(string path, out string content)

@@ -118,6 +118,11 @@ public sealed class WindowsBuildStep : IBuildStep
             return problems;
         }
 
+        // 2b) XAsset AB 资源：出包前构建当前平台 bundle 并复制到 Assets/StreamingAssets/AssetBundles。
+        //     缺这一步时包内没有 gameres / datatable 清单，运行时找不到 GameFramework*.prefab 直接黑屏。
+        problems = XAssetResourceBuild.Prepare(target);
+        if (problems.Count > 0) return problems;
+
         // 3) 场景：没有启用场景时 BuildPlayer 会产出不可运行的空壳
         string[] scenes = EnabledScenes();
         if (scenes.Length == 0)
@@ -163,12 +168,14 @@ public sealed class WindowsBuildStep : IBuildStep
         {
             problems.Add("Windows 构建失败: result=" + summary.result + "，errors=" + summary.totalErrors +
                          "，warnings=" + summary.totalWarnings);
+            if (summary.result == BuildResult.Unknown && summary.totalErrors == 0)
+                problems.Add("  构建报告无 error 明细，通常是编辑器存在脚本编译错误（Console 中的 CSxxxx）或构建被中止；请先修复编译错误再重试");
             AppendReportErrors(report, problems);
             return problems;
         }
 
         // 4) 产物校验：失败必须报错，不能留一个空目录让后续归档/manifest 伪装成功
-        List<string> artifactProblems = ValidateArtifacts(outputDir, exeName);
+        List<string> artifactProblems = ValidateArtifacts(outputDir, exeName, target);
         if (artifactProblems.Count > 0)
         {
             problems.AddRange(artifactProblems);
@@ -225,7 +232,7 @@ public sealed class WindowsBuildStep : IBuildStep
         return name;
     }
 
-    private static List<string> ValidateArtifacts(string outputDir, string exeName)
+    private static List<string> ValidateArtifacts(string outputDir, string exeName, BuildTarget target)
     {
         List<string> problems = new List<string>();
 
@@ -240,6 +247,15 @@ public sealed class WindowsBuildStep : IBuildStep
         string unityPlayer = Path.Combine(outputDir, "UnityPlayer.dll");
         if (!File.Exists(unityPlayer)) problems.Add("缺少 UnityPlayer.dll: " + unityPlayer);
 
+        // XLua 原生插件：源文件存在 ≠ 被复制进包，必须核对产物（曾因 meta CPU=None 漏拷导致 DllNotFoundException）
+        string archFolder = target == BuildTarget.StandaloneWindows64 ? "x86_64" : "x86";
+        string builtXlua = Path.Combine(outputDir, Path.GetFileNameWithoutExtension(exeName) + "_Data",
+            "Plugins", archFolder, "xlua.dll");
+        if (!File.Exists(builtXlua) || new FileInfo(builtXlua).Length <= 0)
+            problems.Add("产物缺少 XLua 原生插件: " + builtXlua +
+                         "（请检查源 Assets/Plugins/" + archFolder +
+                         "/xlua.dll.meta 的 Standalone Win64/Win 平台 CPU 是否为 AnyCPU 并 Reimport）");
+
         string dataDir = Path.Combine(outputDir, Path.GetFileNameWithoutExtension(exeName) + "_Data");
         if (!Directory.Exists(dataDir))
         {
@@ -248,6 +264,27 @@ public sealed class WindowsBuildStep : IBuildStep
         else if (Directory.GetFileSystemEntries(dataDir).Length == 0)
         {
             problems.Add("数据目录为空: " + dataDir);
+        }
+
+        // XAsset 首包资源：必须随 exe 一起打进 StreamingAssets/AssetBundles，否则运行时资源表为空
+        string streamingBundles = Path.Combine(dataDir, "StreamingAssets", VEngine.Utility.buildPath);
+        if (!Directory.Exists(streamingBundles) || Directory.GetFileSystemEntries(streamingBundles).Length == 0)
+        {
+            problems.Add("产物缺少首包 AB 资源目录: " + streamingBundles +
+                         "（请确认出包前已执行 XAssetResourceBuild.Prepare）");
+        }
+        else
+        {
+            // Lua 进包兜底：AB 目录存在 ≠ 清单里有 LuaTxt 资产。缺 Lua 时能出包、能进场景，
+            // 但运行到 XLuaManager.LoadScript 就 module 'Common.Main' not found 直接退出（表现为黑屏/蓝屏）。
+            List<string> missingLua = XAssetResourceBuild.FindMissingLuaAssets(streamingBundles);
+            if (missingLua.Count > 0)
+            {
+                problems.Add("产物首包清单缺少 Lua 资产: " + string.Join(", ", missingLua.ToArray()) +
+                             "（请确认 Assets/Main/LuaTxt 已由 XLuaMenu.LuaScripts2LuaTxt/DataTable2LuaTxt 导出" +
+                             "（WebGL/Win32 为 CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt）、" +
+                             "XAsset 分组 GameRes/LuaScript 已登记导出目录（PackTogether + label 分包），并重新执行 Prepare）");
+            }
         }
 
         return problems;

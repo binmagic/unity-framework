@@ -10,6 +10,17 @@
       "packageSets": ["taptap"],
       "embeddedPath": "Packages/com.taptap.minigame",
       "notes": "TapTap 小游戏 SDK。包内全部 asmdef 与托管 dll 加 defineConstraints=TAPTAP_MINIGAME：符号不满足时整包不编译也不被引用，编辑器停在任意目标都不会报 CS0103。原生插件（Editor/Brotli）不支持 defineConstraints，但已限定 Editor 平台，不进玩家包。"
+    },
+    {
+      "key": "wechat",
+      "upmName": "com.qq.weixin.minigame",
+      "source": "https://github.com/wechat-miniprogram/minigame-tuanjie-transform-sdk.git#ed4076052089270ddd4524086fd727e933d8ff53",
+      "version": "0.1.1",
+      "symbol": "WECHAT_MINIGAME",
+      "buildTargetName": "WebGL",
+      "packageSets": ["wechat"],
+      "embeddedPath": "Packages/com.qq.weixin.minigame",
+      "notes": "微信小游戏 SDK（团结引擎适配包，package.json name=com.qq.weixin.minigame）。上游只有一个语义不明的 TuanJie tag，没有版本 tag，所以 source 用 40 位 commit SHA 锁版本（vendor 脚本支持 SHA：clone 后 fetch 该 SHA 并 checkout）。包内 Wx / WxEditor 两个 asmdef 与全部托管 dll 加 defineConstraints=WECHAT_MINIGAME；WxEditor 引用 Unity.InstantGame.Editor（本工程未装 com.unity.instantgame），符号不满足时整包不编译，因此不会因缺引用报错。包体约 250MB，不入库。"
     }
   ]
 }

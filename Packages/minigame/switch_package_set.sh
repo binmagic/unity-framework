@@ -118,4 +118,4 @@ if [ "$CLEAN" -eq 1 ]; then
 fi
 
 echo "[switch] 完成。下一步: 打开 Unity 等待包解析，再执行对应平台的构建菜单。"
-echo "[switch] 提示: 切换后建议在 Unity 中执行 Build/Package Set/Validate Current Set 复核。"
+echo "[switch] 提示: 切换后建议在 Unity 中执行 Build/校验检查/2. 当前 Package 集合 复核。"

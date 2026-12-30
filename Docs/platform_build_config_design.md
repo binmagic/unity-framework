@@ -1,6 +1,7 @@
 # 配置驱动的多平台打包设计（8 档位）
 
-> 状态：🟢 设计定稿（2026-12-28），第一档 `taptap_minigame` 同步落地实现；2026-12-29 新增第 8 档 `windows_official`（见 §9）
+> 状态：🟢 设计定稿（2026-12-28），第一档 `taptap_minigame` 同步落地实现；2026-12-29 新增第 8 档 `windows_official`（见 §9）；
+> 2026-12-30 按「操作分类」重构 Build 菜单（见 §15，**§15 为当前菜单的唯一权威说明**，§11/§13/§14 中的旧菜单路径为历史记录）
 > 父级：[minigame_plan.md](./minigame_plan.md) §1.1 / §1.2 · [minigame_technical_design.md](./minigame_technical_design.md) §3.2 / §3.3
 > 相关：[taptap_implementation_plan.md](./taptap_implementation_plan.md) · [taptap_export_report.md](./taptap_export_report.md) · [minigame_progress.md](./minigame_progress.md)
 > 代码落点：`Assets/Editor/PlatformBuild/` · `Tools/build_platform.sh`
@@ -304,7 +305,7 @@ PlatformBuildRunner.BuildFromCommandLine()
 
 - **未在 Windows 构建机实跑**（本轮未运行 Unity 批处理，编译与出包均待验证）：`-buildTargetKey WindowsOfficial -validateOnly` 应通过；真实出包后核对 `../WindowsBuild/<productName>.exe` + `*_Data` + `build-manifest.json`（含 exe/UnityPlayer.dll 的 sha256 与 `*_Data` 聚合字节数）。
 - **XLuaGen 目标一致**：`Assets/Main/Scripts/XLuaGen/` 被 `.gitignore` 忽略；换机或切目标后需按 Standalone 目标重生成（`CSObjectWrapEditor.Generator.GenAll`），否则可能出现与 WebGL 同类的 CS1061。
-- **桌面 PlayerSettings 未纳入配置**：分辨率/全屏模式/图标等沿用工程现状，本轮不改（不改即无需快照）。若后续要按档位覆盖，需同步扩 `SettingsSnapshot`。
+- **桌面 PlayerSettings 已纳入配置（§13.2）**：分辨率 / 全屏模式 / 窗口 / 后台运行 / 图标现在由档位字段 `standalone*` 控制，开关 `standaloneApplyPlayerSettings` 关闭时完全不动工程现状；开启时切换（持久）与构建（临时 + 快照还原）都会覆盖，`SettingsSnapshot` 与切换基线已同步扩展。
 - **渠道版（②）未建档**：接入 Steam / TapTap PC 时应新增独立 `targetKey` + 独立 Package 集合 + 桌面平台适配器，并在 `PlatformStandalone` 之外新增实现，不要在本档位里补能力。
 - **运行时能力仍是「不支持」**：登录/支付/账号/原生数据通道在 Windows 官方客户端上全部显式失败；若业务依赖平台登录，需先接渠道 SDK 或改走自有账号体系。
 
@@ -321,7 +322,7 @@ PlatformBuildRunner.BuildFromCommandLine()
 ./Tools/build_platform.sh WindowsOfficial --version 0.1.0
 ```
 
-编辑器内等价入口：`Build/Platform/5. 构建 Windows 官方独立客户端（WindowsOfficial）`。
+编辑器内等价入口：动态菜单 `Build/Platform/构建/8. Windows 官方独立客户端`（原硬编码的 `Build/Platform/5` 已在 §13.1 删除）。
 
 ### 9.5 Package 集合 × 活动构建目标必须配对（2026-12-29 补）
 
@@ -352,7 +353,7 @@ error CS0103: The name 'Tap' does not exist in the current context
 |---|---|
 | `Tools/switch_platform.sh`（新增） | 一键配对切换：读配置 → 校验 Unity 已关闭（Windows 用 `tasklist` 查 `Unity.exe`）→ 调 `switch_package_set.sh` 切集合 → 用 `-buildTarget <WebGL\|Win64>` 打开 Unity（`--open`）；`--dry-run` 只打印 |
 | `Packages/minigame/switch_package_set.sh` | Unity 进程检测补 Windows 分支（原 `pgrep` 在 Git Bash 下看不到 `Unity.exe`，会漏检） |
-| `PlatformBuildRunner.ValidateTargetForCurrentSet()` | 集合 ↔ 目标配对校验；菜单 `Build/Platform/6. 切换活动构建目标 → WebGL`、`7. → Windows（需 base 集合）` 先校验再切；批处理入口 `SwitchActiveTargetFromCommandLine`（`-buildTargetName`） |
+| `PlatformBuildRunner.ValidateTargetForCurrentSet()` | 集合 ↔ 目标配对校验；菜单 `Build/Platform/6. 切换活动构建目标 → WebGL`、`7. → Windows（需 base 集合）` 先校验再切；批处理入口 `SwitchActiveTargetFromCommandLine`（`-buildTargetName`）。**已在 §13 删除**：菜单 6/7 只切活动目标、不应用该档位宏 / bundleId / 配置，正是「切完不等于变成该平台」的旧缺口本身；配对校验由 `PlatformSwitcher.SwitchTo` 与 `WindowsBuildStep` 各自承担 |
 | `WindowsBuildStep` | ① 前置守卫：当前集合为 `taptap/wechat/mixed` 时直接报错并给出切换命令；② 构建结束（无论成败）把活动构建目标**复位**为构建前的目标，避免外部脚本回滚集合后编辑器停在 Standalone |
 
 **注意**：不要用 Unity Hub 直接打开工程——Hub 不带 `-buildTarget`，工程会停在上一次的目标上，切了集合就可能编译失败；用 `Tools/switch_platform.sh <key> --open`。
@@ -397,9 +398,9 @@ error CS0103: The name 'Tap' does not exist in the current context
 | `PlatformBuildRunner.ApplySettings` | 按注册表给本档位的目标组**补写**隔离符号（否则包虽已落地但整包不编译，构建找不到 SDK）；符号被配到错误目标组时报错；互斥宏集合 = 硬编码清单 ∪ 注册表全部符号 |
 | `PlatformBuildRunner` TapTap 类型检查 | 只有 `TAPTAP_MINIGAME` **已定义**却找不到 `TapTapMiniGame.TapTapUtil` 才报错；符号未定义时「找不到类型」是隔离生效的预期行为，只打 Warning |
 | `PackageSetValidator` | 新增 `IsIsolated(pkg)` / `HasUnisolatedPlatformSdk()`；已隔离的包**不参与集合互斥判定**（否则「常驻」会被误判成冲突），但**算作「目标需要该包」已满足**（否则切到 base 集合后反而报缺包） |
-| `PlatformBuildRunner.ValidateTargetForCurrentSet` / `WindowsBuildStep` | 配对守卫从「集合是 taptap/wechat 就禁止非 WebGL」改为「**只有未隔离的平台 SDK 才禁止**」 |
-| `Tools/build_platform.sh` | 默认**能不切集合就不切**：manifest 里没有未隔离 SDK 且档位需要的平台包已隔离 ⇒ 直接出包；否则退回老的切集合兜底路径。新增 `--force-switch`（`--skip-switch` 语义不变，两者互斥） |
-| `Tools/switch_platform.sh` | 同上：已隔离时只切活动目标、不切集合；配对硬拦截只在「未隔离」时生效。新增 `--force-switch` |
+| `PlatformBuildRunner.ValidateTargetForCurrentSet` / `WindowsBuildStep` | 配对守卫从「集合是 taptap/wechat 就禁止非 WebGL」改为「**只有未隔离的平台 SDK 才禁止**」（`ValidateTargetForCurrentSet` 已在 §13 随菜单 6/7 一并删除，守卫现由 `PlatformSwitcher.SwitchTo` + `WindowsBuildStep` 承担） |
+| `Tools/build_platform.sh` | **每次都按档位 packageSet 切 Package 集合**（与菜单 / `switch_platform.sh` 同口径）：`--skip-switch` 才跳过（仅当工程已停在该集合）。旧 `--force-switch` 已废弃，保留为兼容别名 |
+| `Tools/switch_platform.sh` | **默认切 Package 集合，与菜单完全同口径**（§14.4）：按 `packageSet` 切到 `manifest.<set>.json`；`--skip-set` 才保留当前 manifest（旧 `--switch-set` / `--force-switch` 为兼容别名）。配对硬拦截在切集合前生效 |
 
 ### 10.5 状态与后续
 
@@ -409,7 +410,7 @@ error CS0103: The name 'Tap' does not exist in the current context
 - **未在 Unity 中编译验证**：本轮未运行 Unity（工程规则：未经授权不跑 Unity/导出/测试）。C# 侧改动只做了括号配平与跨文件引用核对。
 - **原生插件**：`Editor/Brotli/*.dll`（7 个）不支持 `defineConstraints`，靠已有的 Editor 平台限定兜底，不进玩家包。
 - **顺带修掉的隐患**：`minihost-plugin.taptap.runtime.dll.meta` 的 `Standalone: Win/Win64/OSXUniversal/Linux64` 原本是 `enabled: 1`，TapTap 的托管 dll 会被打进 Windows 包；隔离后符号不满足即不引用。
-- **复用方式**：接微信/抖音时，在 `PlatformPackages.json` 加一条（`symbol` / `buildTargetName` / `packageSets` / `embeddedPath`），跑 `vendor_platform_package.sh <key>` 即可，代码侧无需新增守卫。
+- **复用方式**：接新平台包时，在 `PlatformPackages.json` 加一条（`symbol` / `buildTargetName` / `packageSets` / `embeddedPath`），跑 `vendor_platform_package.sh <key>` 即可，代码侧无需新增守卫。**微信已按此接入（§13.3）**；抖音是 `.unitypackage` 不是 UPM 包，方案 A 不适用（§13.4）。
 
 ## 11. 统一「切平台」与动态菜单（2026-12-29）
 
@@ -467,7 +468,7 @@ error CS0103: The name 'Tap' does not exist in the current context
 
 - **未在 Unity 中编译验证**（工程规则：未经授权不跑 Unity）。C# 改动只做了括号配平与跨文件引用核对；动态菜单的反射注册**尤其需要实跑确认**——若 `Menu.AddMenuItem` 签名与预期不符，会降级为面板并在 Console 打一条 Warning，功能不受影响。
 - **持久写 ProjectSettings 会产生脏文件**：切换后 `ProjectSettings/ProjectSettings.asset` 会变（宏 / bundleId / productName）。提交前请用菜单 9 还原基线，或确认该档位就是要入库的状态。
-- **桌面 PlayerSettings 仍未纳入配置**（分辨率 / 全屏 / 图标），切换不会改它们（设计文档 §9.3 已列为待办）。
+- **桌面 PlayerSettings 已纳入配置**（§13.2）：切换会按档位覆盖分辨率 / 全屏 / 窗口 / 后台运行 / 图标，并写进切换基线，可用菜单 9 还原。
 - **4399 档位没有平台专属配置资产**（DHMiniSDK 是 JS 注入），切换时该项只打印提示。
 
 ## 12. 平台包本地 vendor + 切换钩子 + 跨平台（2026-12-29）
@@ -487,8 +488,9 @@ error CS0103: The name 'Tap' does not exist in the current context
 `Tools/ci_bootstrap.sh` 是幂等的：已落地且 `light-check` 通过的包直接跳过，不重复跑 Unity 批处理（CI 缓存命中时很快）。
 `--check-only` 只校验不落地，可当 CI 门禁（未就绪 exit 1）。
 
-**包未落地时的行为**（不会静默出错）：`light-check` / `Verify` 如实报「未落地」，`build_platform.sh` 与
-`switch_platform.sh` 自动退回老的「切 Package 集合」兜底路径；`ci_bootstrap.sh --check-only` 直接失败。
+**包未落地时的行为**（不会静默出错）：`light-check` / `Verify` 如实报「未落地」，`ci_bootstrap.sh --check-only` 直接失败；
+`build_platform.sh` / `switch_platform.sh` / 菜单仍按档位 `packageSet` 切集合，但含未隔离平台 SDK 的集合只能配 WebGL 活动目标，
+否则在切集合**之前**就拒绝并给出 `Tools/vendor_platform_package.sh <key>` 命令。
 
 ### 12.2 菜单切换后自动执行平台脚本
 
@@ -533,3 +535,226 @@ Windows 原生包，小游戏 / 移动端档位都要显式切换。
 - `PlatformHookRunner` 依赖 `System.Diagnostics.Process`：编辑器主线程同步执行钩子，120s 超时是硬上限，
   长任务应改成异步或放到构建流水线里。
 - 钩子只覆盖「切换」路径，**构建路径不跑钩子**（构建有自己的 `IBuildStep`）。
+
+## 13. 补齐差距：清理误导入口 / 桌面 PlayerSettings 配置化 / 微信平台包入注册表（2026-12-29）
+
+背景：§11/§12 落地后复盘，列出 5 项差距，其中「统一 SwitchPlatform」「ApplySettings 两种语义」「菜单按配置源动态生成」
+三项已做，剩下两项（桌面 PlayerSettings、平台包全覆盖）加上若干残留入口，本节一次性补齐。
+
+### 13.1 删除误导性硬编码入口
+
+| 删除项 | 原因 |
+|---|---|
+| `Build/Platform/5. 构建 Windows 官方独立客户端` | 与动态菜单「构建/8. Windows 官方独立客户端」完全重复 |
+| `Build/Platform/6. 切换活动构建目标 → WebGL`、`7. → Windows` | 只调 `SwitchActiveBuildTarget`，**不应用该档位的宏 / bundleId / productName / 平台专属配置**——正是「切完不等于变成该平台」这个旧缺口本身，留在菜单上会让人以为切过平台了 |
+| `PlatformBuildRunner.ValidateTargetForCurrentSet()` / `MenuSwitchTarget()` / `SwitchActiveTargetFromCommandLine()` | 随菜单 6/7 一起失去调用方（`Tools/switch_platform.sh` 早已改用 `PlatformSwitcher.SwitchFromCommandLine`）；配对守卫现由 `PlatformSwitcher.SwitchTo`（集合校验）与 `WindowsBuildStep`（未隔离 SDK 拦截）各自承担 |
+| `Build/Platform Package/2. 给平台包打隔离补丁（taptap）` | 硬编码 `Apply("taptap")`；改为 `2. 给全部平台包打隔离补丁（按注册表）`，遍历注册表逐个 Apply |
+
+保留的硬编码菜单只有与档位无关的：`1 校验全部档位配置`、`2 生成/刷新 BuildTargets.asset`、`3 按配置构建 Default 档位`、
+`4 仅归档上一版产物`、`0 切回默认档位`、`8 平台档位面板`、`9 还原 ProjectSettings 基线`。
+
+### 13.2 桌面 PlayerSettings 纳入档位配置
+
+| 落点 | 说明 |
+|---|---|
+| `BuildTargetConfig` 新增桌面段 | `standaloneApplyPlayerSettings`（总开关，默认 false = 完全不动工程现状）、`standaloneScreenWidth/Height`（`<= 0` = 不改）、`standaloneFullScreenMode`、`standaloneResizableWindow`、`standaloneRunInBackground`、`standaloneAllowFullscreenSwitch`、`standaloneIcons`（`Texture2D[]`，空 = 不改图标） |
+| `Validate()` | 开关打开时：目标必须是 Standalone（否则报错，避免静默忽略）、分辨率不能为负、图标数组不能有空引用 |
+| `PlatformBuildRunner.ApplyStandalonePlayerSettings` | 只在 `group == Standalone && standaloneApplyPlayerSettings` 时写 `PlayerSettings`；逐项「值不同才写」，避免无谓脏化资产 |
+| 构建路径 | `SettingsSnapshot.Capture(config)` 改为按档位决定是否快照桌面字段（不覆盖就不快照、还原时也就不碰）；`StandalonePlayerSettings` 负责 capture / restore（含图标，`SetIcons/GetIcons(NamedBuildTarget.Standalone, IconKind.Application)`） |
+| 切换路径 | `PlatformSwitcher.Baseline` 增加桌面字段与 `standaloneCaptured` 哨兵（旧 baseline.json 没有这些字段，JsonUtility 会给 0/false，不判哨兵会把分辨率写成 0）；图标按**资产路径**存进 json，还原时 `AssetDatabase.LoadAssetAtPath`；基线图标是 Unity 默认图标（无资产路径）而当前已被档位图标覆盖时**如实报错**，不假装还原成功 |
+| `Clone()` | 补齐桌面字段，并补上此前漏拷的 `postSwitchScript`（命令行覆盖走 Clone，漏字段会让脚本切换与菜单切换的钩子口径漂移） |
+| `BuildTargets.asset` / `BuildTargetCatalog` | Windows 档位开启开关，取值与工程现状一致（1920x1080 / FullScreenWindow / 不可缩放 / 不后台运行 / 允许切全屏 / 图标留空）→ **纳入管理但不改变现有出包行为** |
+
+### 13.3 微信平台包纳入注册表
+
+| 落点 | 说明 |
+|---|---|
+| `PlatformPackages.json` | 新增 `wechat`：`com.qq.weixin.minigame` / 符号 `WECHAT_MINIGAME` / `WebGL` / `packageSets=[wechat]` / `embeddedPath=Packages/com.qq.weixin.minigame` |
+| 版本锁定 | 上游只有一个语义不明的 `TuanJie` tag、没有版本 tag，因此 `source` 用 **40 位 commit SHA**（`ed4076052089270ddd4524086fd727e933d8ff53`）锁版本 |
+| `vendor_platform_package.sh` | 新增 SHA 支持：`--branch` 不认 SHA，改为浅克隆默认分支 → `git fetch --depth 1 origin <sha>` → `checkout --detach FETCH_HEAD`；服务端不允许按 SHA fetch 时退回完整克隆后 checkout，并打印最终 commit |
+| `.gitignore` | 忽略 `/Packages/com.qq.weixin.minigame/`（约 250MB） |
+| 实跑结果 | `bash Tools/vendor_platform_package.sh wechat` exit=0：离线预补丁改写 **2 个 asmdef + 33 个托管 dll、跳过 10 个原生 dll**；Unity 批处理 Apply + Verify 通过，日志 `Verify wechat 通过：asmdef 2 / 托管 dll 33，符号 WECHAT_MINIGAME 仅在 WebGL`；两次批处理日志 `error CS` 均为 **0**（同时证明 §13.1/§13.2 的 C# 改动可编译） |
+| `ci_bootstrap.sh --check-only` | 现在覆盖 `taptap wechat` 两个包，实跑 exit=0 |
+
+隔离生效后，`PackageSetValidator.IsIsolated(com.qq.weixin.minigame)` 为真：微信包**常驻工程但只在 WebGL 组含 `WECHAT_MINIGAME` 时编译**，
+切到微信档位不再需要切 Package 集合、不需要重启；`WxEditor.asmdef` 引用 `Unity.InstantGame.Editor`（本工程未装 `com.unity.instantgame`）
+也因为整包不编译而不会报缺引用。
+
+### 13.4 抖音：方案 A 不适用，单独立项
+
+抖音档位的 SDK 是 **`.unitypackage`**（TTSDK / BGDT，装进 `Assets/`），不是 UPM 包：
+既没有 `Packages/<upmName>` 可落地，也就没有 `embedded + defineConstraints` 的前提。要纳入隔离需要另一套机制
+（例如装到 `Assets/Plugins/DouyinSDK/` 后给其 asmdef 加 `defineConstraints`，或用 `AssetDatabase` 移入移出），
+不能混进方案 A。本轮**不改代码**，仅记录结论；抖音档位仍 `ready=0`（blockers：TTSDK 未安装 + WebGL 基线链接失败）。
+
+### 13.5 仍未做 / 未验证
+
+- **微信档位仍 `ready=0`**：blockers 是「WebGL 基线缺自定义 XLua C 扩展源码；`WeChatMiniGameBuilder` 需改走官方转换工具」——
+  隔离做完也还出不了包（隔离解决的是「编辑器停在别的目标会编译失败」，不是「能出微信包」）。
+- **未在编辑器里实跑「切换 / 构建」**：本轮只跑了 vendor（Apply/Verify）与静态校验；
+  桌面 PlayerSettings 的写入与基线还原、动态菜单在删掉 5/6/7 后的实际项数，都还需要开一次编辑器确认。
+- **切换会持久写 `ProjectSettings.asset`**（含新增的桌面字段），提交前用菜单 9 还原基线。
+- `Packages/packages-lock.json` 会因 embedded 包被 Unity 改写（taptap / wechat 都变成 `source: embedded`），**不要提交**：
+  别人检出后 lock 会指向不存在的目录。本轮已 `git checkout` 还原。
+
+
+## 14. 补齐剩余缺口：未落地配置项 / 平台专属资产 / 构建宏门禁 / 脚本与菜单对齐（2026-12-29）
+
+背景：§13 之后复盘，列出 5 项缺口，本节一次性补齐（改动未提交）。
+
+### 14.1 缺口 1：配置项「有字段但没人用」
+
+| 字段 | 之前 | 现在 |
+|---|---|---|
+| `appVersion` | 只进 manifest / 构建上下文，从不写 `PlayerSettings.bundleVersion`，切换后 Player Settings 仍是旧版本号 | `ApplySettings` 写 `PlayerSettings.bundleVersion`（切换持久 / 构建临时 + 快照还原） |
+| `orientation` | 只进 TapTap Profile，其它档位横竖屏完全不生效 | Android / iOS 档位写 `PlayerSettings.defaultInterfaceOrientation`（0=Portrait / 1=LandscapeLeft）；只在移动端目标写，避免污染 WebGL / Standalone |
+| `iosTeamId` | 全工程 0 引用 | iOS / Android+iOS 档位写 `PlayerSettings.iOS.appleDeveloperTeamID`（留空 = 不改） |
+| `androidKeystoreName` / `androidKeyaliasName` | 全工程 0 引用 | Android 档位写 `PlayerSettings.Android.keystoreName` / `keyaliasName`，并**一并打开 `useCustomKeystore`**（只填 keystore 不打开开关，Unity 仍用调试 keystore 出包）；留空 = 不改 |
+
+- **签名密码不进配置资产**：`BuildTargetConfig` 明确不提供密码字段（资产会入库）。构建路径从环境变量
+  `UNITY_ANDROID_KEYSTORE_PASS` / `UNITY_ANDROID_KEYALIAS_PASS` 读并临时写入，结束由快照还原；
+  **切换路径不写密码**，`baseline.json` 也不存密码。配置了 keystore 却没设环境变量时，构建直接报错而不是打出一个没签名的包。
+- **可还原**：新增 `PlatformBuildRunner.NativePlayerSettings`（内存快照，含密码）供构建路径；
+  `PlatformSwitcher.Baseline` 增加 `nativeCaptured` 哨兵 + 5 个原生字段（**不含密码**），菜单 9 可还原。
+  哨兵必要：旧 `baseline.json` 没有这些字段，`JsonUtility` 会给 0/false，不判哨兵会把横竖屏写成枚举 0。
+- **校验**：`Validate()` 新增「keystore 与 alias 必须成对」「keystore 只适用于 Android 系」「iosTeamId 只适用于 iOS 系」，
+  避免把移动端设置写在 WebGL / Standalone 档位上被静默忽略。
+
+### 14.2 缺口 2：平台专属资产只有 TapTap 一条分支
+
+`ApplyPlatformSpecificAssets` 从「if TapTap else 打印一句笼统提示」改为**按档位 switch 分派**：
+
+| 档位 | 切换时落地什么 |
+|---|---|
+| TapTap 小游戏 | 写 `Assets/TapTapMiniGame/Editor/MiniGameConfig.asset`（原有行为） |
+| 4399 小游戏 | 平台参数最终注入产物 `game.js`，工程内没有必须存在的资产；若 `MiniGame4399BuildInfo.asset` **已存在**则把配置源同步进去（否则 `ValidateConfig` 的单一事实源守卫会拒绝构建）。**刻意不主动创建**该资产——它含 requests 域名与 AppID，属「凭据与域名不入库」范畴。另把 `Validate()` 缺项作为警告列出 |
+| 微信 / 抖音 | 明确说明「没有需要落地的工程内配置资产」及原因（微信由官方转换工具处理；抖音是 `.unitypackage`，不适用方案 A），不再是一句笼统提示 |
+| Android / iOS / TapTap 平台游戏 | 说明横竖屏 / bundleId / 版本号 / Team ID / keystore 已由 `ApplySettings` 写进 PlayerSettings |
+
+### 14.3 缺口 3：菜单「直接出包」的宏生效问题
+
+根因：`ApplySettings` 写宏 / 切活动目标后 Unity **不会同步重编译**，而各 `IBuildStep` 与平台插件走的是编辑器
+**已加载程序集**（反射找 `TapTapMiniGame.TapTapUtil` 之类）。宏在本次调用里才改的话，后续步骤读到的是旧程序集，
+表现为「找不到平台程序集」这类含糊失败。
+
+修法：新增 `PlatformBuildRunner.EnsureBuildableNow(config)` **构建前置门禁**（`validateOnly` 例外，它只预检不出包）：
+
+- `EditorApplication.isCompiling` 为真 → 拒绝；
+- 活动构建目标 ≠ 档位目标 → 拒绝；
+- 目标组缺档位宏（含注册表补写的平台包符号）→ 拒绝；
+- 目标组残留其它档位的互斥宏（`ApplySettings` 会剔除，剔除同样需要重编译）→ 拒绝。
+
+拒绝时统一提示「先执行 `Build/切换平台/<档位>`（或 `Tools/switch_platform.sh <key> --open`），等编译结束再构建」（菜单路径以 §15 为准）。
+**菜单「构建」因此要求工程已停在该档位**——这与「切完后所有都会变成对应的平台，也可以直接在菜单中打出对应平台的包」的语义一致。
+
+配套：`Tools/build_platform.sh` 新增**预切换**步骤（默认开，`--no-pre-switch` 关闭）：
+先起一个独立 Unity 进程跑 `PlatformSwitcher.SwitchFromCommandLine`（与菜单同一入口）让宏生效，再起构建进程；
+预切换会持久改 `ProjectSettings`，因此之后重新取一次 git 脏基线，避免把切换当成构建副作用还原掉。
+
+### 14.4 缺口 4：脚本与菜单切换效果对齐（修正版）
+
+> **注（2026-12-29 修正）**：本节初版把口径定成「两者都不切集合」，这是错的。用户要的是
+> **菜单和脚本都会切 Package 集合** —— 切完工程要真正停在该档位的状态（manifest 也归位），
+> 这样「切平台」与「出包」才是同一份状态。下面按修正后的口径描述。
+
+**菜单（`PlatformSwitcher.SwitchTo`）** 与 **脚本（`Tools/switch_platform.sh`）** 都按档位 `packageSet` 切集合：
+菜单走 `PackageSetValidator.SwitchTo`（覆盖 `Packages/manifest.json` + 删 `packages-lock.json`），
+脚本走 `Packages/minigame/switch_package_set.sh`，两者语义一致。
+
+- **无条件切**（不是「校验失败才切」）：即使平台包已按宏隔离、`ValidateFor` 通过，也仍然把 manifest 落到该档位集合 ——
+  「包由 manifest 还是 embedded 目录提供」本身属于档位状态的一部分；集合一致时跳过写文件。
+- **配对守卫在切集合之前**：目标集合若含**未按宏隔离**的平台 SDK 且档位不是 WebGL，直接拒绝并给 vendor 命令
+  （切过去就会 `TapTouchInputOverride.cs(83,9) CS0103: The name 'Tap' does not exist`）。
+  这条判断基于「目标 manifest 里有没有它」而不是「当前 manifest」，所以切换失败时工程不会停在半切换状态。
+- **需要重启按需求**：真的切了集合就置 `needsRestart`（C# 侧弹窗/批处理日志，脚本侧直接告知），
+  提示关闭重开 Unity 让包重新解析；其余步骤（活动目标 / 宏 / PlayerSettings / 平台资产 / 钩子）
+  都是持久写，重启后仍然生效 —— 所以不存在「重启就丢」。
+- **`--skip-set`**（脚本）/ 不切集合仅为调试用；旧的 `--switch-set` / `--force-switch` 保留为兼容别名并提示已废弃。
+- 脚本侧 `switch_platform.sh` 的配对拦截同样在切集合前：`taptap`/`wechat` 集合的平台包未隔离时必须配 WebGL 目标。
+
+### 14.5 缺口 5：`BuildTargets.asset` 重复字段
+
+每个档位的 `m4399*` 字段在资产里**写了两遍**（共 91 处重复行，HEAD 版本就有，不是本轮引入）。
+Unity 按后者覆盖前者，值相同时看不出问题，但只改一处会静默失效。已去重（保留先出现的那份，行为不变），
+并用 `Tools/build_targets_query.py` 复核 8 个档位、`default-key`、`switch-set` 仍可正常解析。
+
+### 14.6 仍未验证
+
+- **未在 Unity 中编译**：本轮 C# 改动（`NativePlayerSettings`、`ApplyNativePlayerSettings`、`EnsureBuildableNow`、
+  `ApplyPlatformSpecificAssets` 分派、`BuildTargetConfig` 新校验、`PackageSetValidator.UnisolatedSdksInSet/IsCurrentSet`、
+  `SwitchTo` 的切集合新口径）只做了括号配平、跨文件引用核对与
+  `PlayerSettings.Android/iOS` API 存在性核对（`UnityEditor.xml`），**没有实际编译**。
+- **未实跑切换 / 构建**：桌面与原生字段的写入与基线还原、构建前置门禁的实际拦截效果、预切换链路，都需要开一次 Unity 确认。
+- 微信档位仍 `ready=0`；抖音仍不适用方案 A。
+- `Packages/packages-lock.json` 会因 embedded 包被 Unity 改写，**不要提交**。
+
+## 15. Build 菜单按「操作分类」重构（2026-12-30）
+
+### 15.1 设计原则
+
+旧菜单按「实现子系统」分组（`Build/Platform`、`Build/Package Set`、`Build/Platform Package`、`Build/4399`、`Build/TapTap`…），
+用户要完成一件事往往要在多个平级目录里来回找；动态菜单还多套了一层 `Build/Platform/切换到/*` 与 `Build/Platform/构建/*`（4 级）。
+改版后**按操作分类**，主路径统一为 3 级 `Build/<操作分类>/<具体项>`，只有同一渠道有多个连续步骤时才用 4 级 `Build/渠道工具/<渠道>/<步骤>`：
+
+| 分类 | 回答的问题 | 是否改变工程状态 |
+|---|---|---|
+| `切换平台` | 我要把工程切到哪个档位？ | 是（持久写） |
+| `构建出包` | 我要打哪个档位的包？ | 构建期间临时应用 + 快照还原 |
+| `渠道工具` | 渠道专属的构建/注入/校验怎么办？ | 视具体步骤 |
+| `校验检查` | 现在配置/集合/平台包/服务是否正常？ | 否（只读） |
+| `环境配置` | 怎么维护集合、配置资产、平台包隔离与基线？ | 是（维护类） |
+| `产物归档` | 怎么归档上一版产物？ | 是（文件搬运） |
+
+### 15.2 完整菜单树（含优先级）
+
+```
+Build/切换平台/                           [100~999]
+  0. 切回默认档位（Windows）               100
+  1..8. <displayName>                    201..208  (动态, PlatformSwitcher.RefreshMenus)
+  9. 平台档位面板…                         900
+Build/构建出包/                           [1000~1999]
+  0. 按配置构建 Default 档位（WindowsOfficial）  1100
+  1..8. <displayName>                    1201..1208 (动态, 未 ready 置灰)
+Build/渠道工具/                           [2000~2999]
+  TapTap/
+    1. 校验（集合 + 宏 + 配置）             2100
+    2. 构建并导出（生成 game.zip）           2110
+    3. 校验产物...                        2120
+    4. Dump Ad API (S1.5)                2130
+  4399/
+    1. Build WebGL (4399 define)          2200
+    2. 注入 SDK 到已转换产物...             2210
+    3. 校验产物...                        2220
+  微信小游戏/
+    1. 构建 WebGL 并转换…                  2300
+Build/校验检查/                           [3000~3999]
+  1. 全部档位配置                          3100
+  2. 当前 Package 集合                     3110
+  3. 全部平台包隔离                         3120
+  MiniGame Services/
+    1. S1 Smoke Test (Mock)              3200
+    2. S2 Ad Flow Test (Playmode)        3210
+Build/环境配置/                           [4000~4999]
+  1. 还原 ProjectSettings 基线              4100
+  2. 生成/刷新 BuildTargets.asset          4110
+  3. 给全部平台包打隔离补丁（按注册表）         4120
+  Package 集合/
+    Base (no platform SDK)               4200
+    WeChat                               4210
+    Douyin                               4220
+    TapTap                               4230
+    4399                                 4240
+Build/产物归档/                           [5000~5999]
+  1. 仅归档上一版产物（不构建）              5100
+```
+
+优先级分段写入 `PlatformSwitcher.RefreshMenus()` 头部注释，新增静态菜单项时沿用所在分类的号段，避免依赖 Unity 默认优先级 1000 导致分类顺序错乱。
+
+### 15.3 动态菜单与迁移
+
+- 动态注册入口仍为 `PlatformSwitcher.RefreshMenus()`（`[InitializeOnLoadMethod]`），路径由 `Build/Platform/切换到/*`、`Build/Platform/构建/*`
+  改为 `Build/切换平台/*`、`Build/构建出包/*`；档位列表仍来自 `BuildTargets.asset`，增删改档位不改代码。
+- 旧路径记在 `Library/PlatformSwitch/menus.txt`，`RefreshMenus()` 会先用 `UnityEditor.Menu.RemoveMenuItem` 逐条清理再注册新路径；
+  反射失败时降级为 `Build/切换平台/9. 平台档位面板…`，并打一条 Warning。
+- **批处理入口未变**：`-buildTargetKey` / `PlatformSwitcher.SwitchFromCommandLine` / `PlatformBuildRunner.BuildFromCommandLine`
+  与 `Tools/*.sh` 全部不受菜单路径调整影响；代码与脚本中的用户提示文案同步指向新路径。

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 XLua 的 [CSharpCallLua]/[GenPath] 特性与 CSObjectWrapEditor 生成器(编辑器期)
- * [OUTPUT]: 对外提供 GenConfig,声明需生成 wrap 代码的类型白名单、生成输出路径(XLuaGen) 与 WebGL 专用 BlackList
- * [POS]: XLua/Editor 的代码生成配置源,决定 Lua 可调用哪些 C# 类型; WebGL 下额外屏蔽 Editor 有、player 无的 Material/QualitySettings/Spine 成员
+ * [OUTPUT]: 对外提供 GenConfig,声明需生成 wrap 代码的类型白名单、生成输出路径(XLuaGen) 与 BlackList(屏蔽 Editor 有、player 无的成员)
+ * [POS]: XLua/Editor 的代码生成配置源,决定 Lua 可调用哪些 C# 类型; BlackList 对所有目标生效(Material/QualitySettings/Spine 的 Editor-only 成员)
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System.Collections.Generic;
@@ -777,9 +777,9 @@ public static class GenConfig
 		new List<string>(){ "UnityEngine.QualitySettings", "GetAllRenderPipelineAssetsForPlatform"},
 		new List<string>(){ "UnityEngine.QualitySettings", "streamingMipmapsRenderersPerFrame"},
 
-#if UNITY_WEBGL
-		// WebGL player 的 UnityEngine.CoreModule API 面比 Editor 小；以下成员在 Editor 存在、player 不存在。
-		// 不屏蔽会在 WebGL 构建时生成非法包装（CS1061/CS0117）。
+		// player 的 UnityEngine.CoreModule API 面比 Editor 小（所有平台目标都一样，不只 WebGL）：
+		// Editor 存在、player 不存在的成员（Material override 系列 / QualitySettings 平台系列 / Spine 的 UNITY_EDITOR-only 升级接口）。
+		// 不屏蔽会在 player 构建时生成非法包装（CS1061/CS0117）；Windows/WebGL 等所有目标共用这份黑名单。
 		new List<string>(){ "UnityEngine.Material", "IsChildOf"},
 		new List<string>(){ "UnityEngine.Material", "RevertAllPropertyOverrides"},
 		new List<string>(){ "UnityEngine.Material", "IsPropertyOverriden"},
@@ -797,7 +797,6 @@ public static class GenConfig
 		new List<string>(){ "UnityEngine.QualitySettings", "GetActiveQualityLevelsForPlatformCount"},
 		new List<string>(){ "Spine.Unity.SkeletonUtilityBone", "IncompatibleTransformMode"},
 		new List<string>(){ "Spine.Unity.SkeletonAnimation", "UpgradeTo43"},
-#endif
 		
 		new List<string>(){ "UnityEngine.UI.Graphic", "OnRebuildRequested"},
 		new List<string>(){ "UnityEngine.UI.Graphic", "OnValidate"},

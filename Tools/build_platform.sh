@@ -4,20 +4,19 @@
 # 用法：
 #   Tools/build_platform.sh <targetKey> [--validate-only] [--app-id <id>] [--version <x.y.z>]
 #                           [--output-dir <dir>] [--config-path <asset>] [--dry-run]
-#                           [--skip-switch | --force-switch] [--no-clean]
+#                           [--skip-switch] [--no-clean] [--no-pre-switch] [--no-rollback]
 #   Tools/build_platform.sh --all-ready [--validate-only] [--dry-run]
 #   Tools/build_platform.sh <targetKey> --archive-only [--output-dir <dir>] [--keep-archives <n>]
 #
 # 说明：
 # - targetKey 见 BuildTargets.asset（当前 8 档位，含 WindowsOfficial）；可传枚举名（TapTapMiniGame）或下划线写法
 #   （taptap_minigame），未知档位会列出配置里现有的全部档位
-# - 平台包按宏隔离（方案 A）之后，Package 集合默认「能不切就不切」：
-#   平台包以 embedded 形式常驻 Packages/<upmName>，包内 asmdef / 托管 dll 带 defineConstraints=<symbol>，
-#   符号只在对应目标组存在时才编译。判据来自注册表 Assets/Editor/PlatformBuild/PlatformPackages.json
-#   （Tools/platform_packages_query.py）：
-#     · 当前 manifest 里没有「未隔离」的平台 SDK，且档位需要的平台包已落地并打好补丁 → 不切集合，直接出包
-#     · 否则（包还靠 manifest 提供，或 manifest 里残留未隔离 SDK）→ 退回老的「按 packageSet 切集合」兜底路径
-#   --force-switch 强制走切集合路径；--skip-switch 完全不切（沿用工程当前 manifest）
+# - Package 集合**每次都按档位的 packageSet 切**（与编辑器菜单 / switch_platform.sh 同口径）：
+#   用 Packages/minigame/manifest.<set>.json 覆盖 Packages/manifest.json 并删 packages-lock.json。
+#   平台包已按宏隔离（embedded + defineConstraints，见 Assets/Editor/PlatformBuild/PlatformPackages.json）时，
+#   切集合只是换「包从哪来」（manifest vs embedded 目录），不会让工程编译失败；但为保证「出包前工程就是该档位状态」可复现，仍然切。
+#   未隔离的平台包则必须切集合（否则活动目标离开 WebGL 会报 CS0103）。
+#   --skip-switch 沿用工程当前 manifest（仅当工程已停在该集合时用）
 # - 每档位仍起独立 Unity 进程：-buildTarget 必须显式传，批处理会沿用工程上次保存的活动目标，
 #   沿用旧目标会打出错误平台的包
 # - --all-ready 从 BuildTargets.asset 读 ready=true 的档位（不再硬编码）
@@ -25,7 +24,10 @@
 #   脚本侧不再保留任何档位枚举；新增或改档位只改 BuildTargets.asset（+ 必要时 BuildTargetConfig.cs 枚举）
 # - --dry-run 只打印将执行的命令，不切包、不启动 Unity
 # - --archive-only 只把上一版产物挪进 <outputDir>-archive/，不切集合、不构建、不做符号体检
-# - 每次 Unity 执行前后做 git status 差集，自动还原白名单内的构建副作用并告警白名单外的新增脏文件
+# - Unity 侧各 IBuildStep 出包前会自动执行 XAssetResourceBuild.Prepare：按当前目标构建 AB 资源
+#   （AssetBundles/<Platform>）并复制到 Assets/StreamingAssets/AssetBundles（含首包清单），
+#   菜单 / 渠道工具 / 本脚本共用同一入口；产物校验同时核对 xlua.dll 与首包资源目录
+# - 每次 Unity 执行前后做 git status 差集，自动还原白名单内的构建副作用（含 AB/StreamingAssets/PlayerSettings.asset）并告警白名单外的新增脏文件
 # - 构建失败时自动把 Package 集合切回切换前的状态（--no-rollback 可关闭）
 # - 构建成功后跑 R1 符号体检（Tools/wasm_symbol_check.py）；默认只告警，--strict-symbol-check 才阻断
 #   （出包本身有价值：可归档、可验证流水线）；上传侧的硬门禁在 Tools/taptap_upload.sh
@@ -53,7 +55,6 @@ OUTPUT_DIR=""
 CONFIG_PATH=""
 DRY_RUN=0
 SKIP_SWITCH=0
-FORCE_SWITCH=0
 CLEAN=1
 NO_ROLLBACK=0
 KEEP_ARCHIVES=""
@@ -74,7 +75,10 @@ while [[ $# -gt 0 ]]; do
         --config-path)  CONFIG_PATH="$2"; shift 2 ;;
         --dry-run)      DRY_RUN=1; shift ;;
         --skip-switch)  SKIP_SWITCH=1; shift ;;
-        --force-switch) FORCE_SWITCH=1; shift ;;
+        --force-switch|--switch-set)
+            # 切集合已是默认行为，保留旧参数名避免老脚本/CI 突然失败
+            echo "[build_platform] 提示：$1 已废弃（切 Package 集合是默认行为），如需保留当前 manifest 请用 --skip-switch" >&2
+            shift ;;
         --no-clean)     CLEAN=0; shift ;;
         --no-rollback)  NO_ROLLBACK=1; shift ;;
         --keep-archives) KEEP_ARCHIVES="$2"; shift 2 ;;
@@ -94,11 +98,6 @@ if [[ "$ALL_READY" -eq 0 && -z "$TARGET" ]]; then
     exit 1
 fi
 
-if [[ "$SKIP_SWITCH" -eq 1 && "$FORCE_SWITCH" -eq 1 ]]; then
-    echo "[build_platform] --skip-switch 与 --force-switch 互斥" >&2
-    exit 1
-fi
-
 # 配置源查询器：档位名 / packageSet / outputDir / ready 全部从 BuildTargets.asset 读，
 # 脚本侧不再保留任何档位枚举（消除新增档位时的 drift）
 query() {
@@ -107,7 +106,7 @@ query() {
     run_python "$QUERY_SCRIPT" "${args[@]}" "$@"
 }
 
-# 平台包注册表查询器：平台包是否已按宏隔离、manifest 里是否残留未隔离 SDK
+# 平台包注册表查询器（预留：需要判断「平台包是否已按宏隔离」时用；当前主流程按 packageSet 一律切集合）
 pkg_query() { run_python "$PKG_QUERY_SCRIPT" --root "$ROOT_DIR" "$@"; }
 
 # 档位 -> 实际要切换的 Package 集合（配置里 packageSet 无对应 manifest 时回退 base 并告警）
@@ -138,7 +137,18 @@ is_side_effect() {
     case "$f" in
         "ProjectSettings/ProjectSettings.asset"|\
         "ProjectSettings/UnityConnectSettings.asset"|\
-        "Assets/TapTapMiniGame/Editor/MiniGameConfig.asset") return 0 ;;
+        "Assets/TapTapMiniGame/Editor/MiniGameConfig.asset"|\
+        "Assets/Resources/PlayerSettings.asset"|\
+        "Assets/Editor/VEngine/Data/DefaultSettings.asset"|\
+        "Assets/Editor/VEngine/Data/GameRes.asset"|\
+        "Assets/Editor/VEngine/Data/DataTable.asset"|\
+        "Assets/Editor/VEngine/Data/Groups/"*) return 0 ;;
+        "Assets/StreamingAssets"|\
+        "Assets/StreamingAssets/AssetBundles/"*) return 0 ;;
+        "Assets/Main/DataTable/LuaTxt"|\
+        "Assets/Main/DataTable/LuaTxt/"*) return 0 ;;
+        "Assets/Main/LuaTxt"|\
+        "Assets/Main/LuaTxt/"*) return 0 ;;
         "Assets/Main/Fonts/"*" SDF.asset") return 0 ;;
         "Assets/Plugins/Sirenix/Assemblies/"*.dll.meta) return 0 ;;
         "Assets/XLuaGen/link.xml") return 0 ;;
@@ -308,50 +318,26 @@ run_one() {
         current_set="$(detect_current_set)"
         echo "[build_platform] --skip-switch：沿用工程当前 manifest（集合 ${current_set:-未识别}）"
     else
-        # 平台包按宏隔离后，Package 集合「能不切就不切」：
-        #   ① 当前 manifest 里没有未隔离的平台 SDK；
-        #   ② 档位需要的平台包已 embedded 且全部 asmdef 带 defineConstraints。
-        # 两条都满足时包常驻工程、由符号开关，直接出包即可，不必再切集合（省掉一次重解析 / Library 重建）。
-        # 任一条不满足就退回老的「按 packageSet 切集合」兜底路径。
-        local need_switch=1 reason=""
-        if [[ "$FORCE_SWITCH" -eq 1 ]]; then
-            reason="--force-switch"
-        elif ! pkg_query keys >/dev/null 2>&1; then
-            reason="读不到平台包注册表（${PKG_QUERY_SCRIPT} 报错），按保守口径切集合"
+        # Package 集合**每次都切**（与菜单 / switch_platform.sh 同口径）：
+        # 用 manifest.<set>.json 覆盖 Packages/manifest.json 并删 packages-lock.json。
+        # 平台包已按宏隔离时切集合只是换「包从哪来」（manifest vs embedded 目录），不会导致编译失败；
+        # 未隔离时切集合是硬要求（否则活动目标离开 WebGL 会报 CS0103）。
+        echo "[build_platform] 切换 Package 集合 -> ${set_name}"
+        original_set="$(detect_current_set)"
+        if [[ -n "$original_set" && "$original_set" == "$set_name" ]]; then
+            echo "[build_platform] 当前已是 ${set_name} 集合，跳过切换"
         else
-            local unisolated pkg_key
-            unisolated="$(pkg_query manifest-unisolated 2>/dev/null || true)"
-            pkg_key="$(pkg_query key-for-set "$set_name" 2>/dev/null || true)"
-            if [[ -n "$unisolated" ]]; then
-                reason="当前 manifest 仍有未按宏隔离的平台 SDK: $(echo "$unisolated" | tr '\n' ' ')"
-            elif [[ -n "$pkg_key" ]] && ! pkg_query light-check "$pkg_key" >/dev/null 2>&1; then
-                reason="档位需要的平台包 ${pkg_key} 尚未按宏隔离（缺 embedded 落地或 defineConstraints 补丁）"
+            local switch_args=("$set_name")
+            [[ "$CLEAN" -eq 1 ]] && switch_args+=("--clean")
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "[dry-run] ${SWITCH_SCRIPT} ${switch_args[*]}"
             else
-                need_switch=0
-            fi
-        fi
-
-        if [[ "$need_switch" -eq 0 ]]; then
-            echo "[build_platform] 平台包已按宏隔离（常驻 Packages/、由符号开关），无需切换 Package 集合"
-        else
-            echo "[build_platform] 需要切到 ${set_name} 集合：${reason}"
-            echo "[build_platform] 提示：执行 Tools/vendor_platform_package.sh <key> 落地并隔离平台包后，可免切集合直接出包"
-            original_set="$(detect_current_set)"
-            if [[ -n "$original_set" && "$original_set" == "$set_name" ]]; then
-                echo "[build_platform] 当前已是 ${set_name} 集合，跳过切换"
-            else
-                local switch_args=("$set_name")
-                [[ "$CLEAN" -eq 1 ]] && switch_args+=("--clean")
-                if [[ "$DRY_RUN" -eq 1 ]]; then
-                    echo "[dry-run] ${SWITCH_SCRIPT} ${switch_args[*]}"
-                else
-                    if ! bash "$SWITCH_SCRIPT" "${switch_args[@]}"; then
-                        echo "[build_platform] 切换到 ${set_name} 失败" >&2
-                        rollback_set "$original_set" || true
-                        return 1
-                    fi
-                    switched=1
+                if ! bash "$SWITCH_SCRIPT" "${switch_args[@]}"; then
+                    echo "[build_platform] 切换到 ${set_name} 失败" >&2
+                    rollback_set "$original_set" || true
+                    return 1
                 fi
+                switched=1
             fi
         fi
     fi

@@ -145,13 +145,26 @@ if [[ ! -d "$DEST" ]]; then
             echo "[vendor] 注册表未配置 source，无法 git 拉取；请用 --from-cache" >&2
             exit 1
         fi
-        # 注册表里的 source 形如 <url>#<ref>；git clone 不认 URL 片段，必须拆成 url + --branch
+        # 注册表里的 source 形如 <url>#<ref>；git clone 不认 URL 片段，必须拆成 url + ref
         GIT_URL="${SOURCE%%#*}"
         GIT_REF=""
         [[ "$SOURCE" == *"#"* ]] && GIT_REF="${SOURCE##*#}"
         echo "[vendor] git clone ${GIT_URL}${GIT_REF:+ @ ${GIT_REF}}"
         mkdir -p "$(dirname "$DEST")"
-        if [[ -n "$GIT_REF" ]]; then
+        if [[ "$GIT_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            # commit SHA：--branch 不认 SHA。先浅克隆默认分支，再按 SHA 浅 fetch + checkout；
+            # 有些服务端不允许按 SHA fetch，失败就退回完整克隆（体积大但一定能拿到该 commit）
+            git clone --depth 1 "$GIT_URL" "$DEST"
+            if git -C "$DEST" fetch --depth 1 origin "$GIT_REF"; then
+                git -C "$DEST" checkout --detach FETCH_HEAD
+            else
+                echo "[vendor] 按 SHA 浅 fetch 失败，改用完整克隆后 checkout ${GIT_REF}" >&2
+                rm -rf "$DEST"
+                git clone "$GIT_URL" "$DEST"
+                git -C "$DEST" checkout --detach "$GIT_REF"
+            fi
+            echo "[vendor] 已锁定 commit: $(git -C "$DEST" rev-parse HEAD)"
+        elif [[ -n "$GIT_REF" ]]; then
             git clone --depth 1 --branch "$GIT_REF" "$GIT_URL" "$DEST"
         else
             git clone --depth 1 "$GIT_URL" "$DEST"

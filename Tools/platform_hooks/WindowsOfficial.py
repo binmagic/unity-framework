@@ -2,7 +2,7 @@
 # [POS]: 切到 WindowsOfficial 档位后的平台钩子 —— 复核该档位的前置条件并打印产物信息
 #
 # 由 PlatformHookRunner 在 PlatformSwitcher.SwitchTo 末尾自动执行
-# （菜单 Build/Platform/切换到/*、面板、Tools/switch_platform.sh 走的是同一份 SwitchTo）。
+# （菜单 Build/切换平台/*、面板、Tools/switch_platform.sh 走的是同一份 SwitchTo）。
 #
 # 钩子约定：
 # - 只做该平台特有的收尾，不改活动构建目标与宏（那些由 PlatformSwitcher 负责）

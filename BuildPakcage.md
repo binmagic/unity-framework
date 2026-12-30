@@ -1,7 +1,7 @@
 # 全平台打包流程
 
 > 记录本工程所有平台的出包、校验、归档与上传流程。
-> 更新口径：2026-12-28，依据 `BuildTargets.asset`、`PlatformBuildRunner.cs`、`Tools/build_platform.sh`、`Tools/taptap_upload.sh` 与 `Docs/minigame_progress.md` 实跑记录。
+> 更新口径：2026-12-30，依据 `BuildTargets.asset`、`PlatformBuildRunner.cs`、`WindowsBuildStep.cs`、`TapTapMiniGameBuilder.cs`、`XAssetResourceBuild.cs`、`Tools/build_platform.sh`、`Tools/taptap_upload.sh` 与 `Docs/minigame_progress.md` 实跑记录。
 > 工程：Unity `2022.3.62f3c1` / URP 14.0.12 / C# + Lua（XLua），工作区根目录记为 `<ROOT>`。
 
 ## 平台总览
@@ -34,21 +34,26 @@
 - **Runner 不执行真实上传**；上传必须由人工或 CI 显式调用对应上传脚本。
 - 命令行版本号必须是 `-buildVersion`（外部脚本为 `--version`），**不能用 `-version`**（Unity 内置参数会打印版本后直接退出）。
 - `targetKey` 支持枚举名（`TapTapMiniGame`）与下划线写法（`taptap_minigame`），**拒绝纯数字**（如 `6`）；Windows 档位另支持 `windows` / `win` / `win64` / `pc` 简写。
-- 菜单入口：`Build/Platform/1. 校验全部档位配置`、`2. 生成/刷新 BuildTargets.asset`、`3. 按配置构建 Default 档位（Windows）`、`4. 仅归档上一版产物`、`5. 构建 Windows 官方独立客户端（WindowsOfficial）`。
+- 菜单按**操作分类**组织（以 3 级菜单为主，完整树见设计文档 §15）：
+  - `Build/切换平台/*`：切回默认档位 + 8 个动态档位 + 平台档位面板…（切完工程停在该档位）
+  - `Build/构建出包/*`：按配置构建 Default 档位 + 8 个动态档位（要求工程已停在该档位）
+  - `Build/渠道工具/TapTap/*`、`4399/*`、`微信小游戏/*`：渠道专属构建与后处理
+  - `Build/校验检查/*`：档位配置 / 当前 Package 集合 / 平台包隔离 / MiniGame Services 测试
+  - `Build/环境配置/*`：还原 ProjectSettings 基线 / 生成刷新 BuildTargets.asset / 隔离补丁 / Package 集合切换
+  - `Build/产物归档/1. 仅归档上一版产物（不构建）`
 
 ### 0.2 外部编排与 Package 集合
 
 - 外部入口：`Tools/build_platform.sh <targetKey> [选项]`，配置查询由 `Tools/build_targets_query.py` 从 `BuildTargets.asset` 实时读取。
-- **平台包按宏隔离后，Package 集合「能不切就不切」**：平台包以 embedded 形式常驻 `Packages/<upmName>`，包内 asmdef / 托管 dll 带 `defineConstraints=<symbol>`，符号只在对应目标组存在时才编译。判据来自注册表 `Assets/Editor/PlatformBuild/PlatformPackages.json`（`Tools/platform_packages_query.py`）：
-  - 当前 manifest 里没有「未隔离」的平台 SDK，且档位需要的平台包已落地并打好补丁 ⇒ **不切集合，直接出包**（省掉一次重解析 / `Library` 重建）。
-  - 否则退回老的「按 `packageSet` 切集合」兜底路径。`--force-switch` 强制切集合，`--skip-switch` 完全不切（两者互斥）。
+- **每次都按档位 `packageSet` 切 Package 集合**（与菜单 / `switch_platform.sh` 同口径）：`manifest.<set>.json` 覆盖 `Packages/manifest.json` 并删 `packages-lock.json`。平台包已按宏隔离（embedded + `defineConstraints`，见 `Assets/Editor/PlatformBuild/PlatformPackages.json`）时，切集合只换「包从哪来」，不会让工程编译失败，但为保证「出包前工程就是该档位状态」可复现，仍然切。`--skip-switch` 才跳过（仅当工程已停在该集合）。
+  - 构建前默认先跑一次**预切换**（`PlatformSwitcher.SwitchFromCommandLine`，与菜单「切换到」同一入口）：Runner 的构建前置门禁要求宏 / 活动目标**已经**就位（`ApplySettings` 写宏后 Unity 不会同步重编译，平台程序集还是旧的）。`--no-pre-switch` 可跳过（仅当工程已停在该档位）。
 - 因 `com.qq.weixin.minigame` 与 `com.taptap.minigame` 互斥，**每个档位起独立 Unity 进程**；需要切集合时脚本调 `Packages/minigame/switch_package_set.sh <set> [--clean]`，同集合时跳过。
   - 切换必须在 **Unity 关闭** 时进行；`--clean` 会删 `Library/`，首次重解析耗时较长。
   - 切换失败或构建失败时自动 `rollback_set()` 切回原集合（不带 `--clean`）；`--no-rollback` 可关闭。
   - 集合清单见 `Packages/minigame/README.md`；`manifest.taptap.json` 锁 `com.taptap.minigame #2.0.22`。
 - `UNITY_EDITOR_PATH` 可指定 Unity 可执行文件；未设时依次尝试 macOS Hub 路径与 Windows Hub 路径（`/c/Program Files/Unity/Hub/Editor/<ProjectVersion.txt 版本>/Editor/Unity.exe`）。Windows 档位需在 Windows 构建机的 Git Bash 下执行。
 - 构建日志写到 `<仓库上级目录>/<targetKey>-build.log`。
-- 构建副作用白名单自动还原（`ProjectSettings/ProjectSettings.asset`、`UnityConnectSettings.asset`、`MiniGameConfig.asset`、TMP `Assets/Main/Fonts/* SDF.asset`、Sirenix `*.dll.meta`、`Assets/XLuaGen/link.xml`）；白名单外新增脏文件会打印告警需人工核对。构建前已脏的路径一律不动。
+- 构建副作用白名单自动还原（`ProjectSettings/ProjectSettings.asset`、`UnityConnectSettings.asset`、`MiniGameConfig.asset`、`Assets/Resources/PlayerSettings.asset`、`Assets/Editor/VEngine/Data/{DefaultSettings,GameRes,DataTable}.asset`、`Assets/Editor/VEngine/Data/Groups/`、`Assets/StreamingAssets/AssetBundles/`、`Assets/Main/LuaTxt/`、`Assets/Main/DataTable/LuaTxt/`、TMP `Assets/Main/Fonts/* SDF.asset`、Sirenix `*.dll.meta`、`Assets/XLuaGen/link.xml`）；白名单外新增脏文件会打印告警需人工核对。构建前已脏的路径一律不动。
 - R1 wasm 符号体检（`Tools/wasm_symbol_check.py`）**只对 `buildTargetName == WebGL` 的档位执行**；Windows 等原生产物不含 wasm，脚本会自动跳过。
 
 ### 0.3 归档与产物对账
@@ -100,18 +105,18 @@ bash Tools/vendor_platform_package.sh taptap --from-cache   # 离线：从 Libra
 # 校验隔离完整性（不启 Unity 的轻量版 / 权威版）
 python3 Tools/platform_packages_query.py light-check taptap
 bash Tools/ci_bootstrap.sh --check-only                 # CI 门禁：未就绪则 exit 1
-# 权威校验在 Unity 内：菜单 Build/Platform Package/1. 校验全部平台包隔离
+# 权威校验在 Unity 内：菜单 Build/校验检查/3. 全部平台包隔离
 ```
 
 - **落地包不入库**（`.gitignore` 忽略 `/Packages/com.taptap.minigame/`，39MB + node_modules 25MB）。
   每人本地跑一次 `Tools/ci_bootstrap.sh`；**CI 在「检出代码」之后、「Unity 出包」之前加这一步**。
   `Packages/packages-lock.json` 保持 git 源，不要提交 embedded 记录（否则别人检出后 lock 指向不存在的目录）。
 - 脚本幂等：已落地且校验通过的包会跳过，不重复跑 Unity 批处理。
-- 包没落地时不会静默出错：`light-check` / `Verify` 如实报「未落地」，编排脚本自动退回老的「切 Package 集合」兜底路径。
+- 包没落地时不会静默出错：`light-check` / `Verify` 如实报「未落地」；集合仍按档位 `packageSet` 切（见下），只是平台包未经隔离，切到 `taptap` / `wechat` 集合时活动目标会被配对守卫拦住。
 
-- 注册表 `Assets/Editor/PlatformBuild/PlatformPackages.json` 是唯一事实源；接微信/抖音时**只加一条记录**，代码侧不用新增守卫。
+- 注册表 `Assets/Editor/PlatformBuild/PlatformPackages.json` 是唯一事实源；接新平台包**只加一条记录**，代码侧不用新增守卫。**微信已接入并实跑验证**（`wechat` / `com.qq.weixin.minigame` / `WECHAT_MINIGAME`，用 commit SHA 锁版本，见设计文档 §13.3）；抖音是 `.unitypackage` 不是 UPM 包，方案 A 不适用（§13.4）。
 - **构建前硬门禁**：`PlatformBuildRunner.ValidateConfig` 会跑 `PlatformPackageIsolation.VerifyForPackageSet(packageSet)`；SDK 升级后新增的 asmdef/dll 漏了约束会在构建前报错，而不是等到编译失败。
-- **包尚未落地时**（当前状态）：`light-check` / `Verify` 会如实报「未以 embedded 形式落地」，编排脚本自动走老的切集合路径——不会出现「以为隔离了其实没隔离」的静默错误。
+- **包尚未落地时**：`light-check` / `Verify` 会如实报「未以 embedded 形式落地」——不会出现「以为隔离了其实没隔离」的静默错误；此时切到含该包的集合只允许 WebGL 活动目标，构建前会直接拒绝并给出 `Tools/vendor_platform_package.sh <key>`。
 
 **未隔离时的过渡规则（集合 × 活动目标配对）**
 
@@ -132,30 +137,30 @@ bash Tools/ci_bootstrap.sh --check-only                 # CI 门禁：未就绪�
 # 只看将要执行什么，不改文件、不启动 Unity
 ./Tools/switch_platform.sh WindowsOfficial --dry-run
 
-# 强制走切集合路径（平台包已隔离时默认不切）
-./Tools/switch_platform.sh WindowsOfficial --force-switch
+# 保留工程当前 manifest（默认会切集合，与菜单同口径）
+./Tools/switch_platform.sh WindowsOfficial --skip-set
 ```
 
-- 脚本会跑 Unity 批处理 `PlatformSwitcher.SwitchFromCommandLine`，**与编辑器菜单/面板走同一个 `SwitchTo`**：切活动构建目标 + 持久应用该档位的宏 / bundleId / productName + 落地平台专属配置。所以**脚本切换与菜单切换效果一致**。
-- 平台包已隔离时**不切集合**；未隔离时才调 `Packages/minigame/switch_package_set.sh` 切集合（需关闭 Unity）。
+- 脚本会跑 Unity 批处理 `PlatformSwitcher.SwitchFromCommandLine`，**与编辑器菜单/面板走同一个 `SwitchTo`**：切活动构建目标 + 持久应用该档位的宏 / bundleId / productName / bundleVersion + 原生与桌面 PlayerSettings + 落地平台专属配置。所以**脚本切换与菜单切换效果一致**。
+- **Package 集合默认会切，与菜单完全同口径**：按档位 `packageSet` 切到 `manifest.<set>.json`（覆盖 `manifest.json` + 删 `packages-lock.json`）；真的切了集合时脚本会提示重启 Unity 让包重新解析，其余设置持久生效。`--skip-set` 才保留当前 manifest（`--switch-set` / `--force-switch` 是已废弃的兼容别名）。目标集合含未按宏隔离的平台 SDK 且档位不是 WebGL 时，脚本在**切集合前**就拒绝并给出 `Tools/vendor_platform_package.sh <key>` 命令。
 - **不要用 Unity Hub 直接打开工程**：Hub 不带 `-buildTarget`，工程会停在上一次的目标上。
 
 **编辑器内：动态菜单与档位面板**
 
 | 入口 | 说明 |
 |---|---|
-| `Build/Platform/切换到/<n>. <档位名>` | 按 `BuildTargets.asset` 动态生成（8 个档位全部有），切完工程就停在该档位状态 |
-| `Build/Platform/构建/<n>. <档位名>` | 同上；未就绪（`ready=false`）的档位自动置灰 |
-| `Build/Platform/8. 平台档位面板…` | 面板版：显示当前档位 / 活动目标 / 集合 / 平台包隔离状态，每行「切换」「构建」按钮 + blockers；动态菜单反射失败时的降级出口 |
-| `Build/Platform/9. 还原 ProjectSettings 基线` | 切回第一次切换前的宏 / bundleId / productName / TapTap 插件配置（活动构建目标不还原） |
+| `Build/切换平台/<n>. <档位名>` | 按 `BuildTargets.asset` 动态生成（8 个档位全部有），切完工程就停在该档位状态 |
+| `Build/构建出包/<n>. <档位名>` | 同上；未就绪（`ready=false`）的档位自动置灰 |
+| `Build/切换平台/9. 平台档位面板…` | 面板版：显示当前档位 / 活动目标 / 集合 / 平台包隔离状态，每行「切换」「构建」按钮 + blockers；动态菜单反射失败时的降级出口 |
+| `Build/环境配置/1. 还原 ProjectSettings 基线` | 切回第一次切换前的宏 / bundleId / productName / TapTap 插件配置（活动构建目标不还原） |
 
 - 档位增删改**不需要改代码**：菜单与面板都从 `BuildTargets.asset` 读。
 - 「切换」是**持久**的（切完工程停在该平台），「构建」是**临时**的（`ApplySettings` + `finally` 快照还原，不污染工程）；两者共用同一份 `ApplySettings`。
-- 切换会持久改 `ProjectSettings/ProjectSettings.asset`（宏 / bundleId / productName）→ **提交前用菜单 9 还原基线**，或确认这就是要入库的状态。
-- 旧的 `Build/Platform/6、7`（只切活动构建目标）保留，仍可用于「只想换目标、不动宏」的场景。
+- 切换会持久改 `ProjectSettings/ProjectSettings.asset`（宏 / bundleId / productName）→ **提交前用 `Build/环境配置/1. 还原 ProjectSettings 基线`**，或确认这就是要入库的状态。
+- 旧的 `Build/Platform/5、6、7`（5 = 重复的 Windows 构建入口；6/7 = 只切活动构建目标、不动宏）**已在 §13.1 删除**——「只想换目标、不动宏」这种半切换状态正是误导来源，要换目标就用 `Build/切换平台/<档位>`。
 - `WindowsBuildStep` 在构建结束（无论成败）会把活动目标**复位**成构建前的目标，避免外部脚本回滚集合后编辑器停在 Standalone。
 - **默认档位是 Windows**（`BuildTargetCatalog.DefaultKey = WindowsOfficial`）：工程默认停在无第三方平台 SDK 的 Windows 原生包。
-  菜单 `Build/Platform/0. 切回默认档位（Windows）`；`Tools/switch_platform.sh` 不传 targetKey 时切默认档位
+  菜单 `Build/切换平台/0. 切回默认档位（Windows）`；`Tools/switch_platform.sh` 不传 targetKey 时切默认档位
   （档位名由查询器 `default-key` 从 C# 读，脚本侧不硬编码）。
 
 **切完平台后自动执行该平台的脚本（钩子）**
@@ -208,11 +213,11 @@ Windows(Git Bash) / macOS / Linux 都能跑。CI 上请显式设 `UNITY_EDITOR_P
 
 #### 1.1.2 编辑器菜单流程（人工出包）
 
-1. `Build > Package Set > Validate Current Set` 确认集合为 `taptap`。
-2. `Build > TapTap/1. 校验（集合 + 宏 + 配置）` 校验插件与宏 `TAPTAP_MINIGAME;MINIGAME`。
-3. `Build > TapTap/2. 构建并导出（生成 game.zip）` 调插件 `TapTapConvertCore.DoExport`，自动写入 `MiniGameConfig.asset`（内存 Profile 由 `BuildTargetConfig.ToTapTapBuildInfo()` 映射）并执行产物校验。
-4. `Build > TapTap/3. 校验产物...` 可单独复检产物目录。
-5. 或使用配置驱动菜单 `Build/Platform/切换到/6. TapTap 小游戏` 后再 `Build/Platform/构建/6. TapTap 小游戏`（Default 档位现在是 Windows，菜单 3 构建的是 Windows）。
+1. `Build/校验检查/2. 当前 Package 集合` 确认集合为 `taptap`。
+2. `Build/渠道工具/TapTap/1. 校验（集合 + 宏 + 配置）` 校验插件与宏 `TAPTAP_MINIGAME;MINIGAME`。
+3. `Build/渠道工具/TapTap/2. 构建并导出（生成 game.zip）` 先由 `XAssetResourceBuild.Prepare(WebGL)` 自动构建 WebGL AB 并复制首包资源（§0.6），再调插件 `TapTapConvertCore.DoExport`，自动写入 `MiniGameConfig.asset`（内存 Profile 由 `BuildTargetConfig.ToTapTapBuildInfo()` 映射）并执行产物校验。
+4. `Build/渠道工具/TapTap/3. 校验产物...` 可单独复检产物目录。
+5. 或先用 `Build/切换平台/6. TapTap 小游戏` 切到该档位，再执行 `Build/构建出包/6. TapTap 小游戏`（Default 档位现在是 Windows，`Build/构建出包/0` 构建的是 Windows）；该入口经 `TapTapMiniGameStep` → `TapTapMiniGameBuilder.Build`，同样自动执行 §0.6 的 AB 资源构建。
 
 > 旧兼容入口 `TapTapMiniGameBuilder.BuildAll` 支持 `-tapTapDst/-tapTapAppId/-tapTapCdn` 内存覆盖（不落盘）；正式流水线以 `BuildTargets.asset` 为单一事实源。
 
@@ -227,7 +232,7 @@ cd /Users/bianxueming/Unity/unity-framework
 # 2) 干跑：打印将执行的切包与 Unity 命令
 ./Tools/build_platform.sh taptap_minigame --app-id 1224861 --version 0.1.0 --dry-run
 
-# 3) 真实出包（约 13~15 分钟；自动切到 taptap 集合、构建、归档上一版、R1 符号体检）
+# 3) 真实出包（约 13~15 分钟；自动切到 taptap 集合、构建 AB 并复制首包资源、构建、归档上一版、R1 符号体检）
 ./Tools/build_platform.sh taptap_minigame --app-id 1224861 --version 0.1.0
 
 # 4) 查看体检结论
@@ -242,7 +247,8 @@ cat ../TapTapBuild/symbol-report.json
 
 ```text
 TapTapBuild/
-├── webgl/                    # Unity WebGL 原始产物（webgl.wasm / webgl.data / Build/*）
+├── webgl/                    # Unity WebGL 原始产物（webgl.wasm / webgl.data / Build/* / StreamingAssets/AssetBundles/*）
+│                             #   AB 资源由 XAssetResourceBuild.Prepare 在 DoExport 前构建并复制（见 §0.6）
 ├── minigame/                 # 转换后小游戏工程（game.js / game.json / project.config.json / unity-sdk / wasmcode / data-package …）
 ├── game.zip                  # 16.14MB：minigame/ 内容平铺在 zip 根，剔除符号文件，用于上传
 ├── game_wasm_split.zip       # 19.03MB：全量，含 webgl.wasm.symbols.unityweb，game.json 内 isWasmSplitSupport=true
@@ -385,10 +391,11 @@ Runner 已落的守卫：
 
 1. 前置校验：`outputDir` 非空 → 目标可识别 → `BuildPipeline.IsBuildTargetSupported(Standalone, 目标)` → 对应架构的 XLua 原生插件存在（`Assets/Plugins/x86_64/xlua.dll` 或 `Assets/Plugins/x86/xlua.dll`）→ `EditorBuildSettings` 有启用场景。
 2. 切换活动构建目标到 `StandaloneWindows64`（批处理下活动目标可能停在 WebGL/Android）。
-3. `BuildPipeline.BuildPlayer` 输出 `<outputDir>/<productName>.exe`。
-4. 报告非 `Succeeded` → 直接失败并附 error/exception 摘要（**不生成空目录后继续归档**）。
-5. 产物校验：主 `.exe` 存在且非 0 字节、`UnityPlayer.dll` 存在、`<name>_Data` 目录存在且非空。
-6. manifest（`build-manifest.json`）记录：`buildTargetName` / `clientForm` + 产物条目（主 `.exe`、`UnityPlayer.dll` 的字节数与 sha256；`*_Data` 目录只记聚合字节数，sha256 记 `-`；目录内若另有 zip 一并记录）。
+3. **XAsset 资源构建（见 §0.6）**：`XAssetResourceBuild.Prepare(target)` → `XLuaMenu.LuaScripts2LuaTxt()` + `XLuaMenu.DataTable2LuaTxt()` 导出 Lua（Win64 走 luac 5.4 字节码；WebGL/Win32 自动改走 `CopyLuaScripts2LuaTxt` / `CopyDataTable2LuaTxt` 拷贝源码）→ `BuildScript.BuildBundles()` + `BuildScript.CopyToStreamingAssets()`，把当前平台 AB、Lua 资产与 `gameres`/`datatable` 清单打进 `Assets/StreamingAssets/AssetBundles`。
+4. `BuildPipeline.BuildPlayer` 输出 `<outputDir>/<productName>.exe`。
+5. 报告非 `Succeeded` → 直接失败并附 error/exception 摘要（**不生成空目录后继续归档**）。
+6. 产物校验：主 `.exe` 存在且非 0 字节、`UnityPlayer.dll` 存在、`<name>_Data` 目录存在且非空、**`*_Data/Plugins/<arch>/xlua.dll` 存在且非 0 字节**、**`*_Data/StreamingAssets/AssetBundles` 存在且非空**、**首包清单含 Lua 入口脚本（`Common/Main.bytes`、`GameMain.bytes`）**。
+7. manifest（`build-manifest.json`）记录：`buildTargetName` / `clientForm` + 产物条目（主 `.exe`、`UnityPlayer.dll` 的字节数与 sha256；`*_Data` 目录只记聚合字节数，sha256 记 `-`；目录内若另有 zip 一并记录）。
 
 ### 2.3 命令
 
@@ -399,11 +406,12 @@ Runner 已落的守卫：
 # 干跑
 ./Tools/build_platform.sh WindowsOfficial --dry-run
 
-# 真实出包（平台包已隔离时不切集合；未隔离则自动切到 base 集合 + 独立 Unity 进程；产物在 ../WindowsBuild）
+# 真实出包（每次按 packageSet 切集合；--skip-switch 才跳过；产物在 ../WindowsBuild）
 ./Tools/build_platform.sh WindowsOfficial --version 0.1.0
 ```
 
-编辑器入口：`Build/Platform/5. 构建 Windows 官方独立客户端（WindowsOfficial）`。
+编辑器入口：动态菜单 `Build/构建出包/8. Windows 官方独立客户端`（原硬编码的 `Build/Platform/5` 已在 §13.1 删除）。
+菜单与脚本都经 `WindowsBuildStep`，出包前自动执行 §0.6 的 AB 资源构建与 StreamingAssets 复制，无需先手工跑 XASSET 菜单。
 注意：平台包**未隔离**时，`packageSet=base` 意味着会**卸掉 `com.taptap.minigame`**（切集合需关闭 Unity），切回用 `bash Packages/minigame/switch_package_set.sh taptap`。
 平台包已按宏隔离（`bash Tools/vendor_platform_package.sh taptap`）之后，Windows 出包**不再需要切集合**——包常驻工程但整包不编译不进包。
 
@@ -421,9 +429,11 @@ Runner 已落的守卫：
 
 ### 2.5 待办
 
-- [ ] Windows 构建机实跑：`-validateOnly` 通过 → 真实出包 → 核对 exe/`*_Data`/manifest。
+- [x] 出包前自动构建并内置 XAsset AB 资源（`XAssetResourceBuild` + `WindowsBuildStep` / `TapTapMiniGameBuilder`，见 §0.6）。
+- [x] XLua 原生插件入包：`Assets/Plugins/x86_64/xlua.dll.meta` 的 `Standalone: Win64` 设为 `CPU: AnyCPU`，产物校验 `xlua.dll`。
+- [ ] Windows 构建机完整实跑：`-validateOnly` → 真实出包（含 AB 构建）→ 核对 exe/`*_Data/StreamingAssets/AssetBundles`/`xlua.dll`/manifest → 运行 `Player.log` 出现 `InitGame ok!`。
 - [ ] 按 Standalone 目标重生成 XLuaGen（`Assets/Main/Scripts/XLuaGen/` 被 gitignore）。
-- [ ] 桌面 PlayerSettings（分辨率/全屏/图标）如需按档位覆盖，需同步扩 `SettingsSnapshot`。
+- [x] 桌面 PlayerSettings（分辨率/全屏/窗口/后台运行/图标）按档位覆盖：`standaloneApplyPlayerSettings` 开关 + `SettingsSnapshot` / 切换基线同步扩展（见设计文档 §13.2）。
 - [ ] 渠道版（TapTap PC / Steam）另建档位 + 独立集合 + 桌面平台适配器。
 
 ---
@@ -437,3 +447,53 @@ Runner 已落的守卫：
 - `Docs/minigame_progress.md`：多平台进度台账（实时状态以此为准）
 - `Docs/taptap_implementation_plan.md` / `Docs/taptap_export_report.md`：TapTap 小游戏实现计划与导出实跑报告
 - `Packages/minigame/README.md`：Package 集合与切换方式
+
+### 0.3 档位配置项落地范围（2026-12-29 补齐）
+
+切换（持久）与构建（临时 + 快照还原）共用 `PlatformBuildRunner.ApplySettings`，落地范围：
+
+| 配置字段 | 落到哪里 | 备注 |
+|---|---|---|
+| `defineSymbols` + 注册表平台包符号 | 目标 `BuildTargetGroup` 宏 | 互斥宏（其它档位）会被剔除 |
+| `bundleId` / `productName` / `appVersion` | `PlayerSettings` identifier / productName / **bundleVersion** | `appVersion` 此前只进 manifest，现已写进 PlayerSettings |
+| `orientation` | `PlayerSettings.defaultInterfaceOrientation` | 仅 Android / iOS 档位（0=竖屏 / 1=横屏） |
+| `iosTeamId` | `PlayerSettings.iOS.appleDeveloperTeamID` | 留空 = 不改 |
+| `androidKeystoreName` / `androidKeyaliasName` | `PlayerSettings.Android.keystoreName` / `keyaliasName` + 打开 `useCustomKeystore` | 留空 = 不改；**密码不在配置资产里**，构建时从环境变量 `UNITY_ANDROID_KEYSTORE_PASS` / `UNITY_ANDROID_KEYALIAS_PASS` 读，切换路径不写密码 |
+| `standalone*`（分辨率 / 全屏 / 窗口 / 后台 / 图标） | 桌面 `PlayerSettings` | 由 `standaloneApplyPlayerSettings` 总开关控制 |
+
+- **构建前置门禁**：菜单「构建」与 `BuildFromCommandLine` 都要求宏 / 活动目标**已经**就位且编辑器不在编译中，
+  否则直接拒绝并提示先「切换到该档位」。原因：`ApplySettings` 写宏后 Unity 不会同步重编译，平台程序集还是旧的。
+- **可还原**：切换前状态记在 `Library/PlatformSwitch/baseline.json`（含桌面与原生字段，**不含密码**），菜单 `Build/环境配置/1. 还原 ProjectSettings 基线` 还原。
+
+### 0.6 AB 资源与程序包的一体化构建链路（Windows / TapTap 共用）
+
+**为什么必须接入**：本工程所有 prefab / UI / Lua / DataTable 都由 XAsset（VEngine）从 `gameres`、`datatable` 两张清单对应的 AssetBundle 加载，首包资源列表写在 `Assets/Resources/PlayerSettings.asset` 的 `assets` 字段。此前 Build 链路只执行 `BuildPipeline.BuildPlayer` / `TapTapConvertCore.DoExport`，XAsset 的 `PlayerBuildProcessor.OnPreprocessBuild` 中复制资源的代码被注释，且 `OnPostprocessBuild` 会在 Player 构建后删除 `Assets/StreamingAssets/AssetBundles`。结果是构建报告 `SUCCESS` 但包内无资源，运行时报 `#XAsset# FileNotFoundException Assets/Main/Prefabs/UnityGameFramework/GameFramework2D.prefab` → `GameEntry.InitUIContainer()` 空引用，**启动黑屏**。
+
+**统一桥接**：`Assets/Editor/PlatformBuild/XAssetResourceBuild.cs` 的 `Prepare(BuildTarget)` 在出包前执行以下步骤并校验产物：
+
+1. `XLuaMenu.LuaScripts2LuaTxt()` + `XLuaMenu.DataTable2LuaTxt()` —— 把 `Assets/Main/LuaScripts/**.lua`、`Assets/Main/DataTable/Lua/**.lua` 导出为 `Assets/Main/LuaTxt/**.bytes`、`Assets/Main/DataTable/LuaTxt/**.bytes`（接口名、调用顺序对齐参考项目 LastZ 的 `PublishTool.BuildAB`：GameRes 清单 → `LuaScripts2LuaTxt`，DataTable 清单 → `DataTable2LuaTxt`）。**XLua 运行时不读 `.lua` 源文件**：`XLuaManager.CustomLoader` 走 `GameEntry.Resource` 加载 `Assets/Main/LuaTxt/` 下的 `.bytes`，清单里没有这些条目时启动即 `module 'Common.Main' not found` 并退出（表现为蓝屏/黑屏，无任何 Lua 日志）。
+   - **平台字节码策略**：`Tools/LuaC/luac.exe` 是 Lua 5.4，只能给运行时 xlua 同为 5.4 的平台用 —— `StandaloneWindows64` / `Android` / `iOS` 编译字节码；`WebGL`（xlua 5.3.4）与 `StandaloneWindows`（32 位，xlua 5.3.5）运行时无法加载 5.4 字节码，`Prepare` 自动改走 `XLuaMenu.CopyLuaScripts2LuaTxt()` / `XLuaMenu.CopyDataTable2LuaTxt()` 原样拷贝源码文本为 `.bytes`（`xluaL_loadbuffer` 直接解析源码）。`CopyDataTable2LuaTxt` 即参考项目非 `FINAL_RELEASE` 时 DataTable 走的那条路。
+   - 导出后校验 `Assets/Main/LuaTxt/Common/Main.bytes`、`Assets/Main/LuaTxt/GameMain.bytes` 存在且非空；缺 `Tools/LuaC/luac.exe`（仅字节码平台需要）直接报错。
+2. `VEngine.Editor.BuildScript.BuildBundles()` —— 按 `Settings.GetDefaultSettings().manifests`（`GameRes`、`DataTable`）构建当前活动目标对应的 AB 到 `AssetBundles/<Platform>`，并生成版本文件；
+3. `VEngine.Editor.BuildScript.CopyToStreamingAssets()` —— 把 `AssetBundles/<Platform>` 的 bundle 与清单/版本文件复制到 `Assets/StreamingAssets/AssetBundles`，并写入 `Assets/Resources/PlayerSettings.asset` 首包清单；
+4. 校验 `AssetBundles/<Platform>` 非空、每个 manifest 名称与版本文件都在 `Assets/StreamingAssets/AssetBundles` 中；**并解析首包清单文本，确认 `Assets/Main/LuaTxt/Common/Main.bytes`、`Assets/Main/LuaTxt/GameMain.bytes` 确实登记在 `[Assets]` 中**（`XAssetResourceBuild.FindMissingLuaAssets`）；活动目标与出包目标不一致时直接拒绝（防止复制错平台的 bundle）。
+
+**Lua 分组登记（缺失则清单采不到任何 Lua）**：`Assets/Editor/VEngine/Data/Groups/GameRes/LuaScript.asset` 采用参考项目 LastZ `GameRes/LUAScript` 的方案 —— `bundleMode: 0`（`PackTogether`），`assets` 为 9 条带 `label` 的条目（`L_Base`: `Common`/`Framework`/`Util`；`L_Global`: `Global` 与 `GameMain.bytes`；`L_Data`: `DataCenter`；`L_Loading`: `Loading`；`L_Net`: `Net`；`L_UI`: `UI`，`label` 是分包单位，同 label 的多条资产由 `CreateBundles` 合并进同一个 bundle）。构建时按 label 打包为 `l_base_all_<md5>.bundle`、`l_global_all_<md5>.bundle`、`l_data_all_<md5>.bundle`、`l_loading_all_<md5>.bundle`、`l_net_all_<md5>.bundle`、`l_ui_all_<md5>.bundle`（`DataTable/Config.asset` 已登记 `Assets/Main/DataTable/LuaTxt`，`PackByEntry`，导出后自动收集为 `datatable_config_luatxt_<md5>.bundle`）。注意：`LuaScript.asset` 里的条目路径在磁盘上不存在时（`LuaTxt` 尚未导出），`CollectAssets` 会把它从分组里移除，所以**必须经 `Prepare`（先导出再构建）**，不要绕过 `Prepare` 直接跑 `XASSET/构建本地ABMode环境` 并保存设置。
+
+**调用点（菜单、渠道工具、脚本全覆盖，只构建一次）**：
+
+| 入口 | 路径 | 资源构建调用点 |
+|---|---|---|
+| 动态菜单 `Build/构建出包/8. Windows 官方独立客户端` | `PlatformBuildRunner.BuildByKey` → `WindowsBuildStep` | `WindowsBuildStep.ExecuteCore`（BuildPlayer 前，目标 `StandaloneWindows64`/`StandaloneWindows`） |
+| `./Tools/build_platform.sh WindowsOfficial` | `BuildFromCommandLine` → `WindowsBuildStep` | 同上 |
+| 动态菜单 `Build/构建出包/6. TapTap 小游戏` | `PlatformBuildRunner.BuildByKey` → `TapTapMiniGameStep` | `TapTapMiniGameBuilder.Build`（DoExport 前，目标 `WebGL`） |
+| `Build/渠道工具/TapTap/2. 构建并导出（生成 game.zip）` / `BuildAll` | `TapTapMiniGameBuilder.MenuBuild` / `BuildAll` | 同上 |
+| `./Tools/build_platform.sh taptap_minigame` | `BuildFromCommandLine` → `TapTapMiniGameStep` | 同上 |
+
+**目录映射**：`EditorUserBuildSettings.activeBuildTarget` → `VEngine.Editor.EditorUtility.PlatformBuildPath` = `AssetBundles/{Windows|WebGL|OSX|Android|iOS}` → `Assets/StreamingAssets/AssetBundles` → 产物 `*_Data/StreamingAssets/AssetBundles`（Windows）或 `webgl/StreamingAssets/AssetBundles`（TapTap WebGL）。
+
+**产物校验**：`WindowsBuildStep.ValidateArtifacts` 同时校验 `*_Data/Plugins/x86_64/xlua.dll`（非 0 字节，源 `Assets/Plugins/x86_64/xlua.dll.meta` 的 `Standalone: Win64` 必须为 `CPU: AnyCPU` 并 Reimport）、`*_Data/StreamingAssets/AssetBundles` 非空、**且该目录清单文本含 Lua 入口脚本**（`XAssetResourceBuild.FindMissingLuaAssets` 核对 `Assets/Main/LuaTxt/Common/Main.bytes`、`GameMain.bytes`）；任一缺失直接判定构建失败，不再出现「SUCCESS 但黑屏/蓝屏」。
+
+**副作用与手工备用**：`PlayerBuildProcessor.OnPostprocessBuild` 会在 Player 构建后清理工程内的 `Assets/StreamingAssets/AssetBundles` 副本（不影响已产出包），`build_platform.sh` 白名单自动还原 `PlayerSettings.asset` / `AssetBundles` / `VEngine/Data/Groups` / `LuaTxt` 相关脏文件；因此**每次重新打 Player 包都会自动重新生成资源，无需手工跑 XASSET 菜单**。若要手工执行，顺序为 `XASSET/构建本地LuaTxt`（必需；菜单 `XLuaMenu.Lua2Txt()` 走 `LuaScripts2LuaTxt` + `DataTable2LuaTxt`，依赖 `Tools/LuaC/luac.exe` 做 5.4 字节码；WebGL/Win32 不能手工走该菜单，需用 `XLuaMenu.CopyLuaScripts2LuaTxt` / `CopyDataTable2LuaTxt` 导出源码，脚本/菜单出包时由 `Prepare` 按目标平台自动分流）→ `XASSET/构建本地ABMode环境` → `XASSET/Build/Copy To StreamingAssets` → 出包。`Tools/LuaC/luac.exe` 被全局 gitignore（`*.exe`）排除，换机构建机需从已构建机拷贝或重新放置该文件。
+
+**验证口径**：运行 `Player.log` 应出现 `container not null.`、`InitGame ok!`、`GameMain start.......`，且无 `DllNotFoundException: xlua`、`#XAsset# FileNotFoundException`、`module 'Common.Main' not found`、`module 'GameMain' not found`。

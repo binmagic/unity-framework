@@ -12,11 +12,112 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ec07db917d18ec94aaa94cb22a82b2a8, type: 3}
   m_Name: LuaScript
   m_EditorClassIdentifier: 
-  comment: 
+  comment: "Lua \u5BFC\u51FA\u76EE\u5F55\uFF08XLuaMenu.LuaScripts2LuaTxt \u751F\u6210\u7684
+    .bytes\uFF09\uFF0C\u6309\u6A21\u5757 label \u5206\u5305\uFF08\u5BF9\u9F50\u53C2\u8003\u9879\u76EE
+    LastZ \u7684 GameRes/LUAScript\uFF09"
   bundleMode: 0
   manifest: {fileID: 11400000, guid: edcf2d90aa32b48938eeedd2f15cd600, type: 2}
-  assets: []
-  readOnly: 1
+  assets:
+  - comment: 
+    bundleMode: 0
+    label: L_Base
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/Common
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Base
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/Framework
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Base
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/Util
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Global
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/Global
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Global
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/GameMain.bytes
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Data
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/DataCenter
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Loading
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/Loading
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_Net
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/Net
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  - comment: 
+    bundleMode: 0
+    label: L_UI
+    dependencies: []
+    readOnly: 0
+    path: Assets/Main/LuaTxt/UI
+    excludePaths: []
+    rootPath: 
+    parentGroup: {fileID: 11400000}
+    bundle: 
+    index: -1
+  readOnly: 0
   autoStrip: 0
   resMode: 0
   allBundleNames: []

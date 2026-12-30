@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 TapTapBuildInfo / TapTapArtifactValidator / PackageSetValidator，以及（经反射）com.taptap.minigame 的 TapTapUtil / TapTapBuildWindowHelper / TapTapConvertCore / minihost.editor.UnityUtil
- * [OUTPUT]: 对外提供 TapTapMiniGameBuilder：菜单 Build/TapTap/*（校验 / 构建并导出 / 校验产物）与 Validate() / BuildAll() / ValidateArtifact() 静态入口供 -executeMethod 调用
+ * [OUTPUT]: 对外提供 TapTapMiniGameBuilder：菜单 Build/渠道工具/TapTap/*（校验 / 构建并导出 / 校验产物）与 Validate() / BuildAll() / ValidateArtifact() 静态入口供 -executeMethod 调用
  * [POS]: Editor 侧 TapTap 小游戏构建器（T2.2）：把 Profile 写进 Assets/TapTapMiniGame/Editor/MiniGameConfig.asset，调插件导出 webgl/+minigame/+两个 zip，再做产物校验
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -21,7 +21,7 @@ public static class TapTapMiniGameBuilder
 
     // ===== 菜单 =====
 
-    [MenuItem("Build/TapTap/1. 校验（集合 + 宏 + 配置）")]
+    [MenuItem("Build/渠道工具/TapTap/1. 校验（集合 + 宏 + 配置）", false, 2100)]
     public static void MenuValidate()
     {
         TapTapBuildInfo info = TapTapBuildInfo.LoadOrDefault();
@@ -29,7 +29,7 @@ public static class TapTapMiniGameBuilder
         if (problems.Count == 0)
         {
             Debug.Log("[TapTapMiniGameBuilder] 校验通过");
-            EditorUtility.DisplayDialog("校验通过", "Package 集合 / 宏 / Profile / 插件均就绪，可以执行「Build/TapTap/2. 构建并导出」。", "确定");
+            EditorUtility.DisplayDialog("校验通过", "Package 集合 / 宏 / Profile / 插件均就绪，可以执行「Build/渠道工具/TapTap/2. 构建并导出（生成 game.zip）」。", "确定");
         }
         else
         {
@@ -38,7 +38,7 @@ public static class TapTapMiniGameBuilder
         }
     }
 
-    [MenuItem("Build/TapTap/2. 构建并导出（生成 game.zip）")]
+    [MenuItem("Build/渠道工具/TapTap/2. 构建并导出（生成 game.zip）", false, 2110)]
     public static void MenuBuild()
     {
         TapTapBuildInfo info = TapTapBuildInfo.LoadOrDefault();
@@ -64,7 +64,7 @@ public static class TapTapMiniGameBuilder
             "TapTap 导出完成: " + dst + "\n\n" + string.Join("\n", buildProblems.ToArray()), "确定");
     }
 
-    [MenuItem("Build/TapTap/3. 校验产物...")]
+    [MenuItem("Build/渠道工具/TapTap/3. 校验产物...", false, 2120)]
     public static void MenuValidateArtifact()
     {
         string dir = EditorUtility.OpenFolderPanel("选择 TapTap 导出目录（含 game.zip / game.json）", DefaultOutputRoot, "");
@@ -99,7 +99,7 @@ public static class TapTapMiniGameBuilder
 
         string defines = PlayerSettings.GetScriptingDefineSymbolsForGroup(BuildTargetGroup.WebGL) ?? "";
         if (!HasDefine(defines, TapTapBuildInfo.TapTapDefine))
-            problems.Add("WebGL 脚本宏缺少 " + TapTapBuildInfo.TapTapDefine + "（先跑 Build/TapTap/0 或 TapTapBuildInfo.ApplyDefineSymbols()）");
+            problems.Add("WebGL 脚本宏缺少 " + TapTapBuildInfo.TapTapDefine + "（先跑 Build/渠道工具/TapTap/1 或 TapTapBuildInfo.ApplyDefineSymbols()）");
 
         if (info == null)
         {
@@ -246,6 +246,15 @@ public static class TapTapMiniGameBuilder
         messages = new List<string>();
         try
         {
+            // 0. 构建 WebGL 对应的 AB 资源并复制到 StreamingAssets，
+            //    插件 DoExport 会把 Assets/StreamingAssets 一并带进 webgl/ 与小游戏包
+            List<string> resourceProblems = XAssetResourceBuild.Prepare(BuildTarget.WebGL);
+            if (resourceProblems.Count > 0)
+            {
+                messages.AddRange(resourceProblems);
+                return false;
+            }
+
             string err;
             object conf = GetEditorConf(out err);
             if (conf == null) { messages.Add(err); return false; }

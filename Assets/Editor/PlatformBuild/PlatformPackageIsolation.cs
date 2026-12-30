@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 Assets/Editor/PlatformBuild/PlatformPackages.json（平台包注册表）、UnityEditor 的 AssetDatabase / PluginImporter /
  *          PlayerSettings；不 using 任何平台包类型，任意 Package 集合下都可编译
  * [OUTPUT]: 对外提供 PlatformPackageIsolation：LoadRegistry() / Find(key) / Apply(key) / Verify(key) / VerifyAll()
- *          + 菜单 Build/Platform Package/* 与批处理入口 ApplyFromCommandLine / VerifyFromCommandLine
+ *          + 菜单 Build/校验检查/3、Build/环境配置/3 与批处理入口 ApplyFromCommandLine / VerifyFromCommandLine
  * [POS]: 「平台包只在做该平台时生效」的唯一实现。平台包以 embedded 形式常驻 Packages/<upmName>（优先于 manifest 同名依赖），
  *        包内每个 asmdef 与托管 dll 都写 defineConstraints=<symbol>；符号不满足时 Unity 既不编译也不引用该程序集/插件，
  *        于是编辑器停在任意活动构建目标都不会报 CS0103（TapTouchInputOverride.cs 找不到 Tap 之类）。
@@ -349,7 +349,7 @@ public static class PlatformPackageIsolation
 
     // ===== 菜单与批处理 =====
 
-    [MenuItem("Build/Platform Package/1. 校验全部平台包隔离")]
+    [MenuItem("Build/校验检查/3. 全部平台包隔离", false, 3120)]
     public static void MenuVerifyAll()
     {
         List<string> problems = VerifyAll();
@@ -363,17 +363,42 @@ public static class PlatformPackageIsolation
         EditorUtility.DisplayDialog("平台包隔离不完整", text, "确定");
     }
 
-    [MenuItem("Build/Platform Package/2. 给平台包打隔离补丁（taptap）")]
-    public static void MenuApplyTapTap()
+    [MenuItem("Build/环境配置/3. 给全部平台包打隔离补丁（按注册表）", false, 4120)]
+    public static void MenuApplyAll()
     {
-        List<string> problems = Apply("taptap");
-        if (problems.Count > 0)
+        List<PackageEntry> entries = LoadRegistry();
+        if (entries.Count == 0)
         {
-            Debug.LogError("[PlatformPackageIsolation] Apply 失败:\n- " + string.Join("\n- ", problems.ToArray()));
-            EditorUtility.DisplayDialog("打补丁失败", string.Join("\n", problems.ToArray()), "确定");
+            EditorUtility.DisplayDialog("平台包隔离", "注册表 " + RegistryAssetPath + " 里没有任何平台包。", "确定");
             return;
         }
-        EditorUtility.DisplayDialog("平台包隔离", "已给 com.taptap.minigame 打上 defineConstraints 补丁。", "确定");
+
+        List<string> problems = new List<string>();
+        List<string> applied = new List<string>();
+        foreach (PackageEntry e in entries)
+        {
+            List<string> p = Apply(e.key);
+            if (p.Count > 0)
+            {
+                foreach (string s in p) problems.Add("[" + e.key + "] " + s);
+            }
+            else
+            {
+                applied.Add(e.key + "（" + e.upmName + " / " + e.symbol + "）");
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            string text = string.Join("\n", problems.ToArray());
+            Debug.LogError("[PlatformPackageIsolation] Apply 失败:\n- " + string.Join("\n- ", problems.ToArray()));
+            EditorUtility.DisplayDialog("打补丁失败", text, "确定");
+            return;
+        }
+
+        string ok = "已按注册表给以下平台包打上 defineConstraints 补丁：\n- " + string.Join("\n- ", applied.ToArray());
+        Debug.Log("[PlatformPackageIsolation] " + ok.Replace("\n", " | "));
+        EditorUtility.DisplayDialog("平台包隔离", ok, "确定");
     }
 
     /// <summary>批处理入口：-executeMethod PlatformPackageIsolation.ApplyFromCommandLine -platformPackageKey &lt;key&gt;</summary>
