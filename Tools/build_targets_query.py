@@ -146,8 +146,17 @@ def load_targets(asset_path, enum_names):
     return targets
 
 
+# 与 PlatformBuildRunner.ParseKey 的简写保持一致（只对用户输入的 key 生效，不改配置源里的枚举名）
+KEY_ALIASES = {
+    "h5": "webglh5",
+    "web": "webglh5",
+    "webgl": "webglh5",
+}
+
+
 def resolve(targets, key):
     want = norm_key(key)
+    want = KEY_ALIASES.get(want, want)
     for t in targets:
         if norm_key(t["_name"]) == want:
             return t

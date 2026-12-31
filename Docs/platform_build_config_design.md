@@ -1,6 +1,7 @@
-# 配置驱动的多平台打包设计（8 档位）
+# 配置驱动的多平台打包设计（9 档位）
 
 > 状态：🟢 设计定稿（2026-12-28），第一档 `taptap_minigame` 同步落地实现；2026-12-29 新增第 8 档 `windows_official`（见 §9）；
+> 2026-12-31 新增第 9 档 `webgl_h5`（自有服务器纯 H5 网页，见 `BuildPakcage.md` §4）；
 > 2026-12-30 补齐第 1 档 `android_official` 的切平台 + 打包链路（见 §16）；2026-12-30 按「操作分类」重构 Build 菜单（见 §15，**§15 为当前菜单的唯一权威说明**，§11/§13/§14 中的旧菜单路径为历史记录）；2026-12-30 新增 `Build/打包配置/*`（打包配置编辑器，见 §15.4）
 > 父级：[minigame_plan.md](./minigame_plan.md) §1.1 / §1.2 · [minigame_technical_design.md](./minigame_technical_design.md) §3.2 / §3.3
 > 相关：[taptap_implementation_plan.md](./taptap_implementation_plan.md) · [taptap_export_report.md](./taptap_export_report.md) · [minigame_progress.md](./minigame_progress.md)
@@ -12,7 +13,7 @@
 
 **一句话**：把散落在 4 个构建器 / 3 份 Profile / `ProjectSettings.asset` 手写宏里的平台差异，收敛成**一份配置源 + 一个统一入口 + N 份档位配置**，做到「选一个 `targetKey` → 校验 → 出包 → 校验产物」，其余档位按配置增量接入，不再复制构建器。档位数量不写死：新增平台 = 配置资产加一条 + `ResolveStep` 注册一个 `IBuildStep`。
 
-**当前覆盖的 8 个目标**（用户口径）：
+**当前覆盖的 9 个目标**（用户口径）：
 
 | # | targetKey | 含义 | 构建族 |
 |---|---|---|---|
@@ -24,11 +25,16 @@
 | 6 | `taptap_minigame` | TapTap 小游戏（WebGL/WASM） | B WebGL 小游戏 |
 | 7 | `minigame_4399` | 4399 小游戏 | B WebGL 小游戏 |
 | 8 | `windows_official` | Windows 原生独立客户端（`.exe` + `*_Data`，无第三方平台 SDK） | C 桌面原生 |
+| 9 | `webgl_h5` | 自有服务器纯 H5 网页（`index.html` + `Build/` + `StreamingAssets/`，无小游戏 SDK） | D 纯 Web 静态站点 |
+
+> 第 4~7 档（四类 WebGL 小游戏）与第 9 档 `webgl_h5` 同属 **WebGL 平台族、平级互斥**：
+> 切平台（`ApplySettings`）与打包（`EnsureBuildableNow`）共用 `BuildTargetConfig.WebGLPlatformDefines` /
+> `PlatformBuildRunner.ExclusivePlatformDefines`，任一档位切换都会剔除其余四档的平台宏，打包前也拒绝互斥宏残留。
 
 **必须分开的概念**（继承 `minigame_plan.md` §1.1）：
 
-- `RuntimeKind`：Editor / Android / iOS / WeChatMiniGame / DouyinMiniGame / TapTapMiniGame / MiniGame4399 / StandaloneWindows —— 运行时形态，决定 `SDKManager.Initialize` 的 `#if` 分支。
-- `ClientForm`：MiniGame / APK / IPA / Executable —— 产物形态，决定构建族与后处理链。
+- `RuntimeKind`：Editor / Android / iOS / WeChatMiniGame / DouyinMiniGame / TapTapMiniGame / MiniGame4399 / StandaloneWindows / WebGLH5 —— 运行时形态，决定 `SDKManager.Initialize` 的 `#if` 分支。
+- `ClientForm`：MiniGame / APK / IPA / Executable / WebPage —— 产物形态，决定构建族与后处理链。
 - `DistributionChannel`：Official / WeChat / Douyin / TapTap / 4399 —— 分发渠道，决定上传脚本与服务端账号口径。
 - **`taptap_minigame` 与 `taptap_app` 共享 `DistributionChannel=TapTap` 和 `platform=taptap` 身份，但 `RuntimeKind`、`ClientForm`、SDK 包与宏完全不同**，不能合并成一个档位，也不能把账号体系拆成两套。
 - **Windows 相关的三种目标不能混用**（详见 §9.1）：①Windows 原生独立客户端（本档位）；②TapTap PC 等渠道版（需另建档位 + 独立 Package 集合 + 桌面平台适配器）；③TapTap 小游戏跑在 PC 浏览器/客户端（仍是 WebGL 小游戏目标）。
@@ -118,6 +124,7 @@
 | `taptap_minigame` | WebGL | `taptap` | `TAPTAP_MINIGAME;MINIGAME` | `1224861` / dev `583342` | **true** | 无（R1 运行结果待真机验证） |
 | `minigame_4399` | WebGL | `4399` | `MINIGAME_4399;MINIGAME` | 待定 | false | 按口径只做架构，不拿 SDK 文件；P0 |
 | `windows_official` | StandaloneWindows64 | `base` | （首期留空，沿用 Standalone 组现有宏） | 无（官方直发） | **true** | 需 Windows 构建机实跑验证（见 §9） |
+| `webgl_h5` | WebGL | `base` | `WEBGL_H5` | 无（自有服务器） | **true** | 纯静态网页，与小游戏宏互斥隔离；待实跑（见 `BuildPakcage.md` §4） |
 
 **第一档 `taptap_minigame` 的具体值**：`appVersion=0.1.0`、`orientation=0`（竖屏）、`assetLoadType=1`（包内）、`memorySize=496`、`outputDir=../TapTapBuild`、`uploadScript=Tools/taptap_upload.sh`、`bundleId=`（小游戏无）、`taptapDevelopBuild=false`、`taptapScriptDebugging=false`。占位 AppID `taptap_minigame_test` 不再使用。
 

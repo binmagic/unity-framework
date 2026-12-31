@@ -5,6 +5,8 @@
  *          + ToTapTapBuildInfo() / ToMiniGame4399BuildInfo()
  * [POS]: 配置驱动打包的单一档位数据模型，由 BuildTargetCatalog 持有，供 PlatformBuildRunner 与各 IBuildStep 读取；不含任何密钥
  *        档位数不写死：新增档位只追加枚举值 + 配置条目，禁止改动已有枚举数值（资产按数值序列化）
+ *        webgl_h5 = 无第三方平台 SDK 的自有服务器纯 H5 网页（index.html + Build/ + StreamingAssets/），
+ *        与各类 WebGL 小游戏档位并存：靠 WEBGL_H5 宏与互斥宏剔除隔离，互不污染
  *        桌面（Standalone）PlayerSettings 也在这里：standaloneApplyPlayerSettings 为 false 时完全不碰工程现状，
  *        为 true 时切换（持久）与构建（临时 + 快照还原）都按档位覆盖分辨率 / 全屏 / 窗口 / 后台运行 / 图标
  *        移动端同理：orientation / appVersion / iosTeamId / androidKeystoreName / androidKeyaliasName 都会落到 PlayerSettings，
@@ -29,8 +31,10 @@ public enum BuildTargetKey
     TapTapMiniGame = 6,
     MiniGame4399 = 7,
     // 第 8 档：无第三方平台 SDK 的 Windows 原生独立客户端（.exe + *_Data）。
+    // 第 9 档：无第三方平台 SDK 的自有服务器纯 H5 网页（index.html + Build/ + StreamingAssets/）。
     // 只允许追加新值：BuildTargets.asset 按数值序列化，改已有值会让配置资产错位。
     WindowsOfficial = 8,
+    WebGLH5 = 9,
 }
 
 public enum RuntimeKind
@@ -43,6 +47,8 @@ public enum RuntimeKind
     TapTapMiniGame = 12,
     MiniGame4399 = 13,
     StandaloneWindows = 20,
+    /// <summary>纯浏览器 WebGL（自有服务器 H5，非任何小游戏容器）</summary>
+    WebGLH5 = 21,
 }
 
 public enum ClientForm
@@ -52,6 +58,8 @@ public enum ClientForm
     IPA = 2,
     /// <summary>桌面可执行文件（Windows .exe + *_Data 目录）</summary>
     Executable = 3,
+    /// <summary>纯网页目录（index.html + Build/ + StreamingAssets/，可直接部署静态服务器）</summary>
+    WebPage = 4,
 }
 
 public enum DistributionChannel
@@ -67,6 +75,30 @@ public enum DistributionChannel
 [Serializable]
 public sealed class BuildTargetConfig
 {
+    /// <summary>
+    /// WebGL 平台族（TapTap / 微信 / 抖音 / 4399 四类小游戏 + 自有服务器纯 H5）平级互斥的专属宏。
+    /// 切平台（PlatformBuildRunner.ApplySettings）与打包（EnsureBuildableNow）共用这一份事实源：
+    /// 任一 WebGL 档位只允许带自己的专属宏（小游戏另带通用 MINIGAME），其它平台宏一律剔除。
+    /// </summary>
+    public static readonly string[] WebGLPlatformDefines =
+    {
+        "TAPTAP_MINIGAME", "WECHAT_MINIGAME", "DOUYIN_MINIGAME", "MINIGAME_4399", "WEBGL_H5",
+    };
+
+    /// <summary>WebGL 平台族档位 → 专属宏（四类小游戏与 webgl_h5 一一对应、平级）</summary>
+    public static string WebGLPlatformDefineFor(BuildTargetKey key)
+    {
+        switch (key)
+        {
+            case BuildTargetKey.TapTapMiniGame: return "TAPTAP_MINIGAME";
+            case BuildTargetKey.WeChatMiniGame: return "WECHAT_MINIGAME";
+            case BuildTargetKey.DouyinMiniGame: return "DOUYIN_MINIGAME";
+            case BuildTargetKey.MiniGame4399: return "MINIGAME_4399";
+            case BuildTargetKey.WebGLH5: return "WEBGL_H5";
+            default: return null;
+        }
+    }
+
     [Header("身份")]
     public BuildTargetKey targetKey = BuildTargetKey.None;
     public RuntimeKind runtimeKind = RuntimeKind.Editor;
@@ -207,6 +239,44 @@ public sealed class BuildTargetConfig
         if (androidNativeSdk && !isAndroidTarget)
             errors.Add("androidNativeSdk 只适用于 Android / Android+iOS 档位（当前 " + buildTargetName + "）");
 
+        // WebGL 平台族平级互斥通则：四类小游戏与 webgl_h5 同层，不允许双平台宏共存。
+        // 切平台时 ApplySettings 按同一份宏集合做剔除；配置层先拦住错误配置，打包时 EnsureBuildableNow 再拦住残留宏。
+        HashSet<string> defined = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(defineSymbols))
+        {
+            foreach (string raw in defineSymbols.Split(';'))
+            {
+                string s = raw.Trim();
+                if (s.Length > 0) defined.Add(s);
+            }
+        }
+        string ownDefine = WebGLPlatformDefineFor(targetKey);
+        if (ownDefine != null)
+        {
+            if (!defined.Contains(ownDefine))
+                errors.Add("档位 " + targetKey + ".defineSymbols 必须包含平台专属宏 " + ownDefine);
+            foreach (string s in WebGLPlatformDefines)
+            {
+                if (s != ownDefine && defined.Contains(s))
+                    errors.Add("档位 " + targetKey + ".defineSymbols 不得包含其它 WebGL 平台宏 " + s +
+                               "（四类小游戏与 webgl_h5 平级互斥）");
+            }
+            if (targetKey != BuildTargetKey.WebGLH5 && !defined.Contains("MINIGAME"))
+                errors.Add("小游戏档位 " + targetKey + ".defineSymbols 必须包含 MINIGAME");
+            if (targetKey == BuildTargetKey.WebGLH5 && defined.Contains("MINIGAME"))
+                errors.Add("webgl_h5.defineSymbols 不得包含小游戏通用宏 MINIGAME");
+        }
+        else
+        {
+            foreach (string s in WebGLPlatformDefines)
+            {
+                if (defined.Contains(s))
+                    errors.Add("非 WebGL 档位 " + targetKey + ".defineSymbols 不得包含 WebGL 平台宏 " + s);
+            }
+            if (defined.Contains("MINIGAME"))
+                errors.Add("非小游戏档位 " + targetKey + ".defineSymbols 不得包含 MINIGAME");
+        }
+
         if (targetKey == BuildTargetKey.TapTapMiniGame)
         {
             if (string.IsNullOrEmpty(appId)) errors.Add("taptap_minigame.appId 为空（TapTap 小游戏 AppID）");
@@ -258,6 +328,26 @@ public sealed class BuildTargetConfig
                 errors.Add("windows_official.packageSet 必须是 base（当前 " + packageSet + "；带平台 SDK 的 PC 渠道版请另建档位与集合）");
             // outputDir 为空会让归档守卫拒绝、相对路径回落工程根，必须显式配置
             if (string.IsNullOrEmpty(outputDir)) errors.Add("windows_official.outputDir 为空（产物目录必须显式配置）");
+        }
+
+        if (targetKey == BuildTargetKey.WebGLH5)
+        {
+            // 口径：无第三方平台 SDK 的自有服务器纯 H5 网页（index.html + Build/ + StreamingAssets/）。
+            // 与各类 WebGL 小游戏档位并存，靠 WEBGL_H5 宏与互斥宏剔除彻底隔离：
+            // 小游戏 jslib / 平台实现一旦混入纯浏览器包，运行时调用 wx./tap./gamebox 会直接报错。
+            if (buildTargetName != "WebGL")
+                errors.Add("webgl_h5.buildTargetName 必须是 WebGL（当前 " + buildTargetName + "）");
+            if (runtimeKind != RuntimeKind.WebGLH5)
+                errors.Add("webgl_h5.runtimeKind 必须是 WebGLH5");
+            if (clientForm != ClientForm.WebPage)
+                errors.Add("webgl_h5.clientForm 必须是 WebPage");
+            if (distributionChannel != DistributionChannel.Official)
+                errors.Add("webgl_h5.distributionChannel 必须是 Official");
+            if (packageSet != "base")
+                errors.Add("webgl_h5.packageSet 必须是 base（当前 " + packageSet +
+                           "；小游戏 SDK 请走对应小游戏档位，不要混入纯 H5 包）");
+            if (string.IsNullOrEmpty(outputDir)) errors.Add("webgl_h5.outputDir 为空（产物目录必须显式配置）");
+            // defineSymbols 的 WEBGL_H5 必备 / 小游戏宏禁止由上方 WebGL 平台族通则统一校验
         }
 
         if (targetKey == BuildTargetKey.AndroidOfficial)

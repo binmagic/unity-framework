@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep / MiniGame4399Step / AndroidBuildStep / WindowsBuildStep
+ * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep / MiniGame4399Step / AndroidBuildStep / WindowsBuildStep / WebGLH5BuildStep
  * [OUTPUT]: 对外提供 PlatformBuildRunner：菜单 Build/校验检查/*、Build/环境配置/*、Build/构建出包/*、Build/产物归档/*
  *          与批处理入口 BuildFromCommandLine(-buildTargetKey ...)
  *          + BuildByKey(key)（动态菜单「构建出包/*」与档位面板的入口，与批处理共用 Build()）
@@ -608,6 +608,7 @@ public static class PlatformBuildRunner
             case BuildTargetKey.TapTapMiniGame: return new TapTapMiniGameStep();
             case BuildTargetKey.MiniGame4399: return new MiniGame4399Step();
             case BuildTargetKey.WindowsOfficial: return new WindowsBuildStep();
+            case BuildTargetKey.WebGLH5: return new WebGLH5BuildStep();
             default: return null;
         }
     }
@@ -915,11 +916,22 @@ public static class PlatformBuildRunner
         return false;
     }
 
-    /// <summary>互斥的平台宏：应用某档位时必须先剔除其它档位的宏，否则会出现双平台宏共存</summary>
-    private static readonly string[] ExclusivePlatformDefines =
+    /// <summary>
+    /// 互斥的平台宏 = WebGL 平台族专属宏（TapTap / 微信 / 抖音 / 4399 四类小游戏 + webgl_h5，平级）
+    /// + 小游戏通用宏 MINIGAME + TapTap 原生档位宏 TAPTAP_APP。
+    /// MINIGAME 由四类小游戏档位显式携带（configured 优先保留），webgl_h5 / 原生档位切过去时被剔除；
+    /// WEBGL_H5 与小游戏平台宏同级互斥：切到任一档位都剔除其余平台宏，杜绝双平台实现共存。
+    /// 切平台（ApplySettings）与打包（EnsureBuildableNow / WebGLH5BuildStep）共用这一份事实源。
+    /// </summary>
+    private static readonly string[] ExclusivePlatformDefines = BuildExclusivePlatformDefines();
+
+    private static string[] BuildExclusivePlatformDefines()
     {
-        "TAPTAP_MINIGAME", "WECHAT_MINIGAME", "DOUYIN_MINIGAME", "MINIGAME_4399", "TAPTAP_APP",
-    };
+        List<string> list = new List<string>(BuildTargetConfig.WebGLPlatformDefines);
+        list.Add("MINIGAME");
+        list.Add("TAPTAP_APP");
+        return list.ToArray();
+    }
 
     /// <summary>
     /// 互斥宏集合 = 硬编码清单 + 注册表里所有平台包的隔离符号。
@@ -1126,7 +1138,8 @@ public static class PlatformBuildRunner
                          "（本次构建才补写的话，平台程序集不会同步重编译）。" + fix);
         }
 
-        // 其它档位的互斥宏残留：ApplySettings 会剔除它们，同样需要一次重编译才能生效
+        // 其它档位的互斥宏残留（四类小游戏与 webgl_h5 平级互斥）：切平台与打包共用同一集合，
+        // ApplySettings 会剔除它们，但剔除后需要一次重编译才能生效，因此打包前直接拒绝
         HashSet<string> exclusive = BuildExclusiveDefines();
         List<string> stale = new List<string>();
         foreach (string s in present)
@@ -1316,6 +1329,22 @@ public static class PlatformBuildRunner
         List<string> artifacts = new List<string>();
         if (!Directory.Exists(outputDir)) return artifacts.ToArray();
 
+        if (config.clientForm == ClientForm.WebPage)
+        {
+            // 自有服务器纯 H5 静态站点：index.html + Build/ + StreamingAssets/（+ 外部可能补打的 zip）。
+            // 目录只记聚合字节数，sha256 记 "-"，与 Windows *_Data 同口径。
+            string indexHtml = Path.Combine(outputDir, "index.html");
+            if (File.Exists(indexHtml)) artifacts.Add(ArtifactEntry("index.html", indexHtml));
+            foreach (string dirName in new[] { "Build", "StreamingAssets" })
+            {
+                string dir = Path.Combine(outputDir, dirName);
+                if (Directory.Exists(dir)) artifacts.Add(dirName + "/|" + DirectorySize(dir) + "|-");
+            }
+            foreach (string zip in Directory.GetFiles(outputDir, "*.zip", SearchOption.TopDirectoryOnly))
+                artifacts.Add(ArtifactEntry(Path.GetFileName(zip), zip));
+            return artifacts.ToArray();
+        }
+
         if (config.clientForm == ClientForm.Executable)
         {
             // Windows 原生产物：主 .exe + UnityPlayer.dll + <name>_Data 目录（+ 外部步骤可能补打的 zip）
@@ -1464,6 +1493,10 @@ public static class PlatformBuildRunner
             case "wechat": return BuildTargetKey.WeChatMiniGame;
             case "douyin": return BuildTargetKey.DouyinMiniGame;
             case "4399": return BuildTargetKey.MiniGame4399;
+            // 自有服务器纯 H5 网页的简写；小游戏包请走对应小游戏档位
+            case "h5":
+            case "web":
+            case "webgl": return BuildTargetKey.WebGLH5;
             // Windows 官方独立客户端的简写；PC 渠道版（TapTap PC 等）请另建档位，不要复用本档位
             case "windows":
             case "win":

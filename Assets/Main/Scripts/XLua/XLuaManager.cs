@@ -439,13 +439,45 @@ public partial class XLuaManager
     // 这里简单处理一下
     private static StringBuilder loaderBuf = new StringBuilder(256);
     private static StringBuilder loaderFinalBuf = new StringBuilder(512);
-    
+
+#if UNITY_WEBGL
+    // WebGL 没有 luasocket 原生库（socket.core），Global.lua 里 require "socket" 会抛错并中断全局初始化。
+    // 这里只提供 UITimeManager 需要的 gettime()（启动时 os.time() + Unity 实时时钟增量，保持毫秒精度），
+    // 不提供 tcp/udp 等网络能力；网络层由 C# 的 WebSocket 适配负责。
+    private const string WebGLSocketShim =
+        "local socket = {}\n" +
+        "local baseTime, startRealtime\n" +
+        "local function now()\n" +
+        "    if not baseTime then\n" +
+        "        baseTime = os.time()\n" +
+        "        startRealtime = CS.UnityEngine.Time.realtimeSinceStartup\n" +
+        "    end\n" +
+        "    return baseTime + (CS.UnityEngine.Time.realtimeSinceStartup - startRealtime)\n" +
+        "end\n" +
+        "function socket.gettime()\n" +
+        "    return now()\n" +
+        "end\n" +
+        "function socket.sleep(sec)\n" +
+        "-- WebGL 单线程不可阻塞，忽略\n" +
+        "end\n" +
+        "return socket\n";
+    private static readonly byte[] WebGLSocketShimBytes = Encoding.UTF8.GetBytes(WebGLSocketShim);
+#endif
+
     public static LuaEnv.LuaFileInfo CustomLoader(ref string filepath)
     {
         var luaFileInfo = new LuaEnv.LuaFileInfo
         {
             optionalBuf = null
         };
+
+#if UNITY_WEBGL
+        if (filepath == "socket")
+        {
+            luaFileInfo.optionalBuf = WebGLSocketShimBytes;
+            return luaFileInfo;
+        }
+#endif
 
         // 首先从zipDataTable中读取
         ZipDataTable zipDataTable = ApplicationLaunch.Instance.GetZipDataTable();

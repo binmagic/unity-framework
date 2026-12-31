@@ -46,12 +46,21 @@ namespace VEngine
                 return;
             }
 
-            // WebGL 不支持真正的同步加载，只能等待异步完成
-            // 但 UnityWebRequestAssetBundle 在首包资源中通常很快
+#if UNITY_WEBGL
+            // WebGL 是单线程：忙等待会锁死主线程（黑屏、浏览器无响应）。
+            // 首包由 ResourceManager.PreloadPlayerBundlesForWebGL 异步预热进 Bundle.Cache；
+            // 未就绪时明确报失败而不是死锁，便于定位未预热的同步加载调用。
+            if (_request == null || !_request.isDone)
+            {
+                Finish("WebBundle.LoadImmediate, not ready (WebGL single-thread, preload required)");
+                return;
+            }
+#else
             while (_request != null && !_request.isDone)
             {
-                // 忙等待 — WebGL 上不推荐但 LoadImmediate 场景有限
+                // 原生多线程平台允许有限忙等待
             }
+#endif
 
             if (_webRequest == null || _webRequest.result != UnityWebRequest.Result.Success)
             {

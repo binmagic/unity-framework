@@ -11,6 +11,11 @@ namespace VEngine
     public class BuiltinManifestFile : ManifestFile
     {
         private UnityWebRequest request;
+#if UNITY_WEBGL
+        // WebGL 无本地文件系统：UnityWebRequest 下载的 manifest 文本必须驻留内存，
+        // 供 Override() 交给 Manifest.LoadFromText 解析（不能用临时文件路径）。
+        private string manifestText;
+#endif
 
         private void DownloadAsync(string url, string savePath)
         {
@@ -46,10 +51,18 @@ namespace VEngine
             Versions.Override(target);
 
 #if UNITY_WEBGL
-            // WebGL: 直接从 StreamingAssets 加载 manifest，不做本地缓存检查
-            var path = GetTemporaryPath(name);
-            target.Load(path);
-            Log.Debug($"[WebGL] Load manifest {path} {target.version}");
+            // WebGL: 直接从内存中的 manifest 文本解析，绝不走 File.Exists / 临时文件路径
+            if (!string.IsNullOrEmpty(manifestText))
+            {
+                target.LoadFromText(manifestText);
+                Log.Debug($"[WebGL] Load manifest from text {name} {target.version}");
+            }
+            else
+            {
+                var path = GetTemporaryPath(name);
+                target.Load(path);
+                Log.Debug($"[WebGL] Load manifest {path} {target.version}");
+            }
 #else
             var path = Versions.GetDownloadDataPath(Manifest.GetVersionFile(target.name));
             var file = ManifestVersionFile.Load(path);
@@ -127,6 +140,9 @@ namespace VEngine
                 return;
             }
 
+#if UNITY_WEBGL
+            manifestText = request.downloadHandler.text;
+#endif
             request.Dispose();
             request = null;
 

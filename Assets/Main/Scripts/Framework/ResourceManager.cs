@@ -106,6 +106,27 @@ public class ResourceManager
     {
         swapPrefabPathCache.Clear();
         var operation = VEngine.Versions.InitializeAsync();
+#if UNITY_WEBGL
+        // WebGL 单线程下 AB 只能走 UnityWebRequestAssetBundle 异步加载；
+        // 同步 Asset.Load -> WebBundle.LoadImmediate 的忙等待会永久锁死主线程（黑屏、浏览器无响应）。
+        // 这里先把 StreamingAssets 首包 bundle 全部异步预热进 Bundle.Cache，再放行 onComplete，
+        // 使后续启动期的同步 LoadAsset 直接命中缓存，不触发忙等待。
+        operation.completed += delegate
+        {
+            if (operation.status == VEngine.OperationStatus.Failed)
+            {
+                CommonUtils.LogErrorWithPost($"#ResourceManager# operation.error:{operation.error}");
+                onComplete?.Invoke(false);
+                return;
+            }
+            if (ApplicationLaunch.Instance == null)
+            {
+                onComplete?.Invoke(false);
+                return;
+            }
+            ApplicationLaunch.Instance.StartCoroutine(PreloadPlayerBundlesForWebGL(onComplete));
+        };
+#else
         operation.completed += delegate
         {
             if (operation.status == VEngine.OperationStatus.Failed)
@@ -115,6 +136,7 @@ public class ResourceManager
 
             onComplete?.Invoke(operation.status == VEngine.OperationStatus.Success);
         };
+#endif
         
         manifests = operation.manifests.ToArray();
         bkgroundManifest = operation.bkgroundManifest;
@@ -130,6 +152,55 @@ public class ResourceManager
         SpriteAtlasManager.atlasRegistered += OnAtlasRegistered;
         SpriteAtlasManager.atlasRequested += OnAtlasRequested;
     }
+
+#if UNITY_WEBGL
+    /// <summary>
+    /// WebGL 首包 AB 异步预热：把 StreamingAssets 下的 bundle 全部加载进 Bundle.Cache。
+    /// 由 VEngine.Updater（[RuntimeInitializeOnLoadMethod] 自动创建）逐帧驱动加载。
+    /// </summary>
+    private System.Collections.IEnumerator PreloadPlayerBundlesForWebGL(Action<bool> onComplete)
+    {
+        var pending = new List<VEngine.Bundle>();
+        foreach (var manifest in VEngine.Versions.Manifests)
+        {
+            foreach (var info in manifest.bundles)
+            {
+                string path = VEngine.Versions.GetBundlePathOrURL(info);
+                if (string.IsNullOrEmpty(path) ||
+                    path.IndexOf("StreamingAssets", StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                var bundle = VEngine.Bundle.LoadInternal(info, false);
+                if (bundle != null) pending.Add(bundle);
+            }
+        }
+
+        Log.Info("[WebGL] 首包 AB 异步预加载开始，共 {0} 个", pending.Count);
+        int frames = 0;
+        const int maxFrames = 60 * 180;
+        while (frames++ < maxFrames)
+        {
+            bool allDone = true;
+            for (int i = 0; i < pending.Count; i++)
+            {
+                if (!pending[i].isDone) { allDone = false; break; }
+            }
+            if (allDone) break;
+            yield return null;
+        }
+
+        int failed = 0;
+        foreach (var b in pending)
+        {
+            if (!b.isDone || !string.IsNullOrEmpty(b.error))
+            {
+                failed++;
+                Log.Error("[WebGL] 首包 AB 加载失败: {0} ({1})", b.GetInfo().name, b.error);
+            }
+        }
+        Log.Info("[WebGL] 首包 AB 预加载完成：{0}/{1}", pending.Count - failed, pending.Count);
+        onComplete?.Invoke(failed == 0);
+    }
+#endif
 
     private string GetDownloadURL(string filename)
     {

@@ -3,6 +3,7 @@
  * [OUTPUT]: 对外提供 SDKManager，统一登录/支付/打点/推送/剪贴板/设备信息等原生能力入口与原生回调事件的分发处理(HandleEvent)
  * [POS]: Framework SDK 子系统的门面(实现 IGameController)，按编译宏择一注入平台实现——屏蔽平台差异对上提供统一 SDK 接口，由 GameEntry.Sdk 持有
  *        Android 真机缺原生 SDK（com.sdkmanager.SdkListener）时装配 PlatformAndroidStub 受控降级，IsShowLogoOk 等启动门禁放行，绝不卡死主线程
+ *        WebGL 下按 WEBGL_H5 / MINIGAME_4399 / TAPTAP_MINIGAME 三宏择一，纯 H5 自有服务器装配 PlatformWebGLH5 受控降级
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System;
@@ -46,6 +47,8 @@ public class SDKManager : IGameController
         }
 #elif UNITY_IOS
         Platform = new PlatformIOS();
+#elif UNITY_WEBGL && WEBGL_H5
+        Platform = new PlatformWebGLH5();
 #elif UNITY_WEBGL && MINIGAME_4399
         Platform = new PlatformMiniGame4399();
 #elif UNITY_WEBGL && TAPTAP_MINIGAME

@@ -10,7 +10,7 @@
 #   Tools/build_platform.sh <targetKey> --archive-only [--output-dir <dir>] [--keep-archives <n>]
 #
 # 说明：
-# - targetKey 见 BuildTargets.asset（当前 8 档位，含 AndroidOfficial / WindowsOfficial）；可传枚举名（TapTapMiniGame）或下划线写法
+# - targetKey 见 BuildTargets.asset（当前 9 档位，含 AndroidOfficial / WindowsOfficial / WebGLH5）；可传枚举名（TapTapMiniGame）或下划线写法
 #   （taptap_minigame），未知档位会列出配置里现有的全部档位
 # - Package 集合**每次都按档位的 packageSet 切**（与编辑器菜单 / switch_platform.sh 同口径）：
 #   用 Packages/minigame/manifest.<set>.json 覆盖 Packages/manifest.json 并删 packages-lock.json。
@@ -436,8 +436,10 @@ run_one() {
             else
                 local sym_rc=$?
                 echo "[build_platform] R1 符号体检未通过 rc=${sym_rc}（详见 ${out_dir}/symbol-report.json）" >&2
-                echo "[build_platform] 提示：包能打出但运行时调用缺失扩展即崩；补齐源码前不要上传" >&2
-                echo "[build_platform] 提示：Tools/taptap_upload.sh 会重扫并拒绝上传该包（除非显式 --skip-symbol-check）" >&2
+                echo "[build_platform] 提示：包能打出但运行时调用缺失扩展即崩；补齐源码前不要部署/上传" >&2
+                if [[ "$key" == "taptap_minigame" ]]; then
+                    echo "[build_platform] 提示：Tools/taptap_upload.sh 会重扫并拒绝上传该包（除非显式 --skip-symbol-check）" >&2
+                fi
                 [[ "$SYMBOL_CHECK_STRICT" -eq 1 ]] && return "$sym_rc"
             fi
         fi

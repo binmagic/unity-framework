@@ -353,3 +353,54 @@ MonoBehaviour:
     standaloneRunInBackground: 0
     standaloneAllowFullscreenSwitch: 1
     standaloneIcons: []
+  - targetKey: 9
+    runtimeKind: 21
+    clientForm: 4
+    distributionChannel: 0
+    displayName: "H5 \u7F51\u9875\u7248\uFF08\u81EA\u6709\u670D\u52A1\u5668\uFF09"
+    ready: 1
+    blockers:
+    buildTargetName: WebGL
+    packageSet: base
+    defineSymbols: WEBGL_H5
+    appId:
+    developerId:
+    appVersion: 0.1.0
+    bundleId:
+    productName:
+    orientation: 0
+    outputDir: ../H5Build
+    uploadScript:
+    postSwitchScript:
+    taptapAssetLoadType: 1
+    taptapCdn:
+    taptapMemorySize: 496
+    taptapCompressDataPackage: 0
+    taptapBuildDescription:
+    taptapDevelopBuild: 0
+    taptapScriptDebugging: 0
+    androidKeystoreName:
+    androidKeyaliasName:
+    androidNativeSdk: 0
+    iosTeamId:
+    m4399SdkVersion: 2.0.1
+    m4399SdkFile: {fileID: 0}
+    m4399GameAppId:
+    m4399AppId:
+    m4399PackageName:
+    m4399Channel: 3556
+    m4399MainChannel: 101446
+    m4399SecondChannel: 101447
+    m4399HeartbeatEnable: 1
+    m4399ReqLogin:
+    m4399ReqPay:
+    m4399ReqLog:
+    m4399ReqErrorLog:
+    standaloneApplyPlayerSettings: 0
+    standaloneScreenWidth: 0
+    standaloneScreenHeight: 0
+    standaloneFullScreenMode: 1
+    standaloneResizableWindow: 0
+    standaloneRunInBackground: 0
+    standaloneAllowFullscreenSwitch: 1
+    standaloneIcons: []

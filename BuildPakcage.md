@@ -1,7 +1,7 @@
 # 全平台打包流程
 
 > 记录本工程所有平台的出包、校验、归档与上传流程。
-> 更新口径：2026-12-30，依据 `BuildTargets.asset`、`PlatformBuildRunner.cs`、`AndroidBuildStep.cs`、`WindowsBuildStep.cs`、`TapTapMiniGameBuilder.cs`、`XAssetResourceBuild.cs`、`Tools/build_platform.sh`、`Tools/taptap_upload.sh` 与 `Docs/minigame_progress.md` 实跑记录。
+> 更新口径：2026-12-31，依据 `BuildTargets.asset`、`PlatformBuildRunner.cs`、`AndroidBuildStep.cs`、`WindowsBuildStep.cs`、`WebGLH5BuildStep.cs`、`PlatformWebGLH5.cs`、`TapTapMiniGameBuilder.cs`、`XAssetResourceBuild.cs`、`Tools/build_platform.sh`、`Tools/taptap_upload.sh` 与 `Docs/minigame_progress.md` 实跑记录。
 > 工程：Unity `2022.3.62f3c1` / URP 14.0.12 / C# + Lua（XLua），工作区根目录记为 `<ROOT>`。
 
 ## 平台总览
@@ -16,6 +16,7 @@
 | Android 官包 | `android_official` | 原生 APK | `base` | ✅ true | **§3 已实跑出包（IL2CPP + ARM64，`com.readygo.lm`）** |
 | iOS 官包 | `ios_official` | 原生 IPA | `base` | ❌ false | 待补 |
 | Windows 官方独立客户端 | `windows_official` | 原生 `.exe` + `*_Data` | `base` | ✅ true | **§2 已接入构建链路，待 Windows 构建机实跑** |
+| H5 网页版（自有服务器） | `webgl_h5` | 纯 WebGL 静态网页 `index.html` + `Build/` + `StreamingAssets/` | `base` | ✅ true | **§4 已接入配置驱动链路，与小游戏档位并存，待实跑** |
 
 ---
 
@@ -23,7 +24,7 @@
 
 ### 0.1 单一配置源与流水线
 
-- 唯一配置源：`Assets/Editor/PlatformBuild/BuildTargets.asset`（当前 8 档位），由 `BuildTargetCatalog.cs` 生成/读取；`BuildTargetConfig.cs` 定义枚举与字段校验。新增平台 = 配置资产加一条 + `ResolveStep` 注册一个 `IBuildStep`，档位数量不写死。
+- 唯一配置源：`Assets/Editor/PlatformBuild/BuildTargets.asset`（当前 9 档位），由 `BuildTargetCatalog.cs` 生成/读取；`BuildTargetConfig.cs` 定义枚举与字段校验。新增平台 = 配置资产加一条 + `ResolveStep` 注册一个 `IBuildStep`，档位数量不写死。
 - 统一入口：`PlatformBuildRunner.BuildFromCommandLine()`，六步流水线：
   1. 读配置 → 校验字段、`ready`/`blockers`、Package 集合、**`buildTargetName` 必须可识别**（未知目标直接报错，不静默回落 WebGL）；
   2. 快照 `PlayerSettings`（WebGL/Android/iOS/**Standalone** 宏、productName、bundleVersion、bundleId、`MiniGameConfig.asset` 文本）；
@@ -153,7 +154,7 @@ bash Tools/ci_bootstrap.sh --check-only                 # CI 门禁：未就绪�
 
 | 入口 | 说明 |
 |---|---|
-| `Build/切换平台/<n>. <档位名>` | 按 `BuildTargets.asset` 动态生成（8 个档位全部有），切完工程就停在该档位状态 |
+| `Build/切换平台/<n>. <档位名>` | 按 `BuildTargets.asset` 动态生成（9 个档位全部有），切完工程就停在该档位状态 |
 | `Build/构建出包/<n>. <档位名>` | 同上；未就绪（`ready=false`）的档位自动置灰 |
 | `Build/切换平台/9. 平台档位面板…` | 面板版：显示当前档位 / 活动目标 / 集合 / 平台包隔离状态，每行「切换」「构建」「编辑配置」按钮 + blockers；动态菜单反射失败时的降级出口 |
 | `Build/打包配置/0. 打包配置编辑器（BuildTargets.asset）…` | 打开 `BuildTargetConfigWindow`：左侧档位列表，右侧按 `BuildTargetConfig` 分组编辑全部字段（下拉：`buildTargetName` / `packageSet` / `orientation` / `taptapAssetLoadType`），底部实时字段校验；Android 档位另有签名状态（keystore 是否存在 / 密码环境变量是否设置）与「调试签名」开关；`保存` 后自动刷新动态菜单。只写 `BuildTargets.asset`，不切平台、不构建 |
@@ -528,12 +529,79 @@ UNITY_ANDROID_KEYSTORE_PASS=123456 UNITY_ANDROID_KEYALIAS_PASS=123456 \
 
 ---
 
+## 4. 自有服务器纯 H5 网页（`webgl_h5`）
+
+> 2026-12-31 接入。目标形态是可直接部署到自有静态服务器 / CDN 的**纯网页工程**（`index.html` + `Build/` + `StreamingAssets/AssetBundles`），
+> 不含 `game.js` / `game.json`，不依赖 TapTap / 微信 / 抖音 / 4399 任何小游戏容器与 SDK。
+> 与 TapTap / 微信 / 抖音 / 4399 四类 WebGL 小游戏档位**平级并存**：同属 WebGL 平台族，切平台与打包均互斥，
+> 共享 `BuildTargetConfig.WebGLPlatformDefines` 与 `PlatformBuildRunner.ExclusivePlatformDefines` 同一份宏集合。
+
+### 4.1 建档值（`BuildTargets.asset` / `BuildTargetCatalog`）
+
+| 字段 | 值 |
+|---|---|
+| `targetKey` / `runtimeKind` | `WebGLH5` (9) / `WebGLH5` (21) |
+| `clientForm` / `distributionChannel` | `WebPage` (4) / `Official` (0) |
+| `buildTargetName` / `packageSet` | `WebGL` / `base` |
+| `defineSymbols` | `WEBGL_H5` |
+| `ready` / `outputDir` | `true` / `../H5Build` |
+
+`Tools/platform_hooks/WebGLH5.py` 在切档位后只读复核 WebGL 组宏与产物目录（告警不回滚）。
+
+### 4.2 构建步骤（`WebGLH5BuildStep`）
+
+1. 输出目录守卫（拒绝空路径、工程根、`Assets` / `Packages` / `ProjectSettings` / `Library` / `Temp` / `Logs`）。
+2. 活动目标必须是 `WebGL`，且本机安装 `WebGLSupport`（`PlaybackEngines/WebGLSupport`）。
+3. 宏守卫：WebGL 组必须含 `WEBGL_H5`，且不含 `TAPTAP_MINIGAME` / `WECHAT_MINIGAME` / `DOUYIN_MINIGAME` / `MINIGAME_4399` / `MINIGAME` / `TAPTAP_APP`。
+4. 平台包守卫：`PackageSetValidator.HasUnisolatedPlatformSdk()` 为真时拒绝（未隔离小游戏 SDK 无 `defineConstraints`，会被编进纯 H5 包）；校验 `Assets/Plugins/WebGL/xlua_webgl.cpp` 存在。
+5. `XAssetResourceBuild.Prepare(BuildTarget.WebGL)`：导出 Lua 源码文本（`CopyLuaScripts2LuaTxt` / `CopyDataTable2LuaTxt`，与 WebGL 5.3.4 源码编译匹配）→ 构建 WebGL AB → 复制首包清单到 `StreamingAssets`。
+6. `BuildPipeline.BuildPlayer` 输出到 `outputDir`（Unity 生成 `index.html` / `Build/` / `StreamingAssets/`）。
+7. 产物校验：`index.html` 非空、`Build/` 含 `.wasm(.gz/.br)` + `.data(.gz/.br)` + `.js(.gz/.br)`、无 `game.js` / `game.json`、`StreamingAssets/AssetBundles` 首包清单含 `Main.bytes` / `GameMain.bytes`；随后按 `ClientForm.WebPage` 写 `build-manifest.json`。
+8. 自动生成本机测试与部署辅助文件（按实际 `Build/` 压缩格式动态匹配 `gzip` / `br` / `none`）：`serve_h5.py`（自包含静态服务器，自动设置 `Content-Encoding`、`application/wasm` MIME、CORS 与 `must-revalidate`）、`start-local-server.bat`（Windows 双击即起服务并打开浏览器）、`start-local-server.sh`（macOS/Linux）、`nginx.conf.snippet` 与 `DEPLOY.md`（含 Nginx / Apache / IIS 配置片段）。
+
+### 4.3 命令
+
+```bash
+# 切换并持久生效（含宏剔除与包集合切换）
+bash Tools/switch_platform.sh webgl_h5 --open
+
+# 仅预检（不真出包）
+bash Tools/build_platform.sh webgl_h5 --validate-only
+
+# 真实出 H5 网页包（输出到 ../H5Build，构建后自动跑 R1 wasm 符号体检）
+bash Tools/build_platform.sh webgl_h5 --strict-symbol-check
+```
+
+简写 `h5` / `web` / `webgl` 由 `PlatformBuildRunner.ParseKey` 归一到 `WebGLH5`。
+
+### 4.4 运行时能力与部署要求
+
+- `SDKManager.Initialize` 在 `#elif UNITY_WEBGL && WEBGL_H5` 装配 `PlatformWebGLH5`（受控降级，口径与 `PlatformStandalone` / `PlatformAndroidStub` 一致）：无平台登录 / 支付 / 原生数据通道，不支持能力一律显式回失败回调（`WEBGL_H5_UNSUPPORTED_*` / `onSignOutCallback code=-2`），不静默成功；`GetDataFromNative("WEBGL_H5_CAPS")` 可读能力矩阵。
+- `PlatformWebGL`（微信小游戏半成品，走 `wx_*`）守卫收窄为 `#if UNITY_WEBGL && !MINIGAME_4399 && !TAPTAP_MINIGAME && !WEBGL_H5`，纯 H5 绝不会落到它。
+- `MiniGameServices` 在无小游戏宏时不装配广告适配器，`MG_AD_*` 回 `UNSUPPORTED`。
+- 资源层：`VEngine.WebBundle`（`#if UNITY_WEBGL`）已用 `UnityWebRequestAssetBundle` 从 `StreamingAssets` HTTP URL / CDN 加载 AB，纯 H5 直接复用。
+- **为什么不能双击 `index.html`**：Unity WebGL 运行时用 `fetch()` 下载 `Build/` 下的 data / wasm 与 AB，浏览器禁止 `file://` 页面读本地文件；预压缩产物还依赖 HTTP `Content-Encoding` 响应头。这是浏览器与 Unity WebGL 的通用硬限制，不是打包失败，必须经 HTTP(S) 静态服务器访问。
+- **本机测试**：出包后双击产物目录里的 `start-local-server.bat`（或 `bash start-local-server.sh` / `python3 serve_h5.py`），自动打开 `http://127.0.0.1:8080/`；自包含 `serve_h5.py` 会从 `Build/` 后缀自动识别 `gzip` / `br` 并配齐响应头。
+- **服务器部署**：`index.html` + `Build/` + `StreamingAssets/` + `TemplateData/` 整体上传到静态服务器 / CDN，客户端普通浏览器即可直接运行；按实际压缩格式配 `Content-Encoding: gzip` 或 `br`、`.wasm(.gz/.br)` 配 `application/wasm` MIME、允许 `StreamingAssets/AssetBundles` 跨域并返回 `Last-Modified`/`ETag`；可直接套用随包 `nginx.conf.snippet` 或 `DEPLOY.md` 中的 Apache / IIS 片段；网络层 WebSocket 需用 `wss://`。若目标服务器无法配 `Content-Encoding`，可在 PlayerSettings 将 WebGL Compression Format 设为 None 后重出包（体积变大但零配置）。
+
+### 4.5 与小游戏并存边界 / 待办
+
+- **平级互斥（切平台 + 打包）**：第 4~7 档（四类 WebGL 小游戏）与第 9 档 `webgl_h5` 是同一层级的 WebGL 平台族，不存在「H5 从属于小游戏」或「小游戏是 H5 特例」的关系。三道守卫共用 `BuildTargetConfig.WebGLPlatformDefines`：
+  1. 配置层 `BuildTargetConfig.Validate()`：每档只允许自己的平台专属宏（小游戏另带 `MINIGAME`），混入其它 WebGL 平台宏直接判错；
+  2. 切平台 `PlatformSwitcher.SwitchTo` → `ApplySettings`：按 `ExclusivePlatformDefines` 剔除其余平台宏并写入本档位宏与包集合；
+  3. 打包 `PlatformBuildRunner.EnsureBuildableNow` + `WebGLH5BuildStep`：拒绝目标组残留任何其它平台宏，且必须重编译生效后才允许出包（同时通过 `ValidateConfig` 校验包集合与平台包宏隔离）。
+- 2026-12-31 实跑出包成功：`[PlatformBuildRunner] 成功 key=WebGLH5 packageSet=base`，产物 `../H5Build`（`result=SUCCESS`，耗时 151.8s），自动附带 `serve_h5.py` / `start-local-server.bat(.sh)` / `nginx.conf.snippet` / `DEPLOY.md`。本机 HTTP 预览响应头已核验；客户端实机启动、AB 加载与 WebSocket 连接仍需在目标服务器/CDN 上做冒烟。
+- 环境提示：若从带 `NODE_OPTIONS` 注入的终端启动 Unity 批处理，Unity WebGL 内置的旧版 Node 会因 `--require` 注入的新语法 shim 报 `SyntaxError: Unexpected token '.'`；执行前用 `NODE_OPTIONS= bash Tools/build_platform.sh webgl_h5 ...` 清空即可。
+- [ ] 若要在自有 H5 上提供账号/支付/广告，应另建独立平台实现与档位，不要把小游戏能力混入 `PlatformWebGLH5`。
+
+---
+
 ## 后续补充
 
 按平台逐节追加：微信小游戏（`wechat_minigame`）→ 抖音小游戏（`douyin_minigame`）→ 4399 小游戏（`minigame_4399`）→ iOS 官包（`ios_official`）。
 
 相关文档：
-- `Docs/platform_build_config_design.md`：配置驱动打包设计与风险回退（8 档位；Windows 见 §9，Android 见 §16）
+- `Docs/platform_build_config_design.md`：配置驱动打包设计与风险回退（9 档位；Windows 见 §9，Android 见 §16）
 - `Docs/minigame_progress.md`：多平台进度台账（实时状态以此为准）
 - `Docs/taptap_implementation_plan.md` / `Docs/taptap_export_report.md`：TapTap 小游戏实现计划与导出实跑报告
 - `Packages/minigame/README.md`：Package 集合与切换方式

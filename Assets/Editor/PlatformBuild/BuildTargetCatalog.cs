@@ -139,6 +139,17 @@ public sealed class BuildTargetCatalog : ScriptableObject
         windows.standaloneAllowFullscreenSwitch = true;
         catalog.targets.Add(windows);
 
+        // 9. 自有服务器纯 H5 网页（无第三方平台 SDK 的 WebGL 独立网页包）
+        // 与 4~7 的小游戏档位并存：defineSymbols 只写 WEBGL_H5，切到本档位时
+        // ApplySettings 会剔除所有小游戏互斥宏（含 MINIGAME），运行时装配 PlatformWebGLH5 受控降级。
+        // 产物是 index.html + Build/ + StreamingAssets/AssetBundles，可直接部署静态服务器 / CDN。
+        BuildTargetConfig h5 = NewConfig(
+            BuildTargetKey.WebGLH5, RuntimeKind.WebGLH5, ClientForm.WebPage, DistributionChannel.Official,
+            "H5 网页版（自有服务器）", "WebGL", "base", "WEBGL_H5", true, "");
+        h5.appVersion = "0.1.0";
+        h5.outputDir = "../H5Build";
+        catalog.targets.Add(h5);
+
         return catalog;
     }
 

@@ -1109,7 +1109,14 @@ namespace VEngine.Editor
                         }
                     }
 
-                    BuildScript.BundleEncode(assetBundle);
+                    // WebGL 的 WebBundle 通过 UnityWebRequestAssetBundle 从 HTTP 加载，
+                    // 无法指定 AssetBundle 的 offset；Loadable.BundleEncodeOffset 在
+                    // UNITY_WEBGL 下也是 0，因此 WebGL 目标不能写入 "UnityRaw" 8 字节前缀，
+                    // 否则运行时必然报 "Failed to decompress data for the AssetBundle"。
+                    if (UnityEditor.EditorUserBuildSettings.activeBuildTarget != UnityEditor.BuildTarget.WebGL)
+                    {
+                        BuildScript.BundleEncode(assetBundle);
+                    }
                     //Logger.I("CreateVersions Bundle : {0}", assetBundle);
                     sb.AppendFormat("[{0}]\n", assetBundle);
                     var deps = assetBundleManifest.GetAllDependencies(assetBundle);
