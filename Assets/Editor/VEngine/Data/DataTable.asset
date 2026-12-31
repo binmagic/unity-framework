@@ -15,6 +15,6 @@ MonoBehaviour:
   groups:
   - {fileID: 11400000, guid: 47cfb8b792a154dfe9ec9b866d43832b, type: 2}
   - {fileID: 11400000, guid: 6c8af16a99dac41f5b19569c3625d640, type: 2}
-  size: 274293
+  size: 274389
   settings: {fileID: 11400000, guid: 99494e57557954eb1b11f8a5ad17bbfd, type: 2}
   buildAssetBundleOptions: 256
