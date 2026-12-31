@@ -6,6 +6,7 @@
 --   AddLayer         新建：按牌板规则在最高层之上再加一层
 --   RefreshTopLayer  刷新：重新生成最高层所有牌的图案（改牌对象，不是只换 UI 贴图）
 --   DarkenTopLayer   暗牌：把最高层的牌全部设为暗牌（牌背朝上）
+--   WildTopLayer     任意牌：把最高层的牌全部设为任意牌（可与任何牌消除）
 --   RevealAll        翻明：把所有暗牌翻回明牌
 --   ReplaceRandomTopTile 替换：随机把最高层一张牌替换成下拉选中的特殊牌
 --]]
@@ -44,6 +45,13 @@ function MahjongDebugCtrl:DarkenTopLayer()
     local g = Game()
     if not g then return 0 end
     return g:DebugDarkenTopLayer() or 0
+end
+
+--- 任意牌：把最高层的牌全部设为任意牌；返回被改动的张数
+function MahjongDebugCtrl:WildTopLayer()
+    local g = Game()
+    if not g then return 0 end
+    return g:DebugWildTopLayer() or 0
 end
 
 --- 翻明：把所有暗牌翻回明牌；返回被改动的张数

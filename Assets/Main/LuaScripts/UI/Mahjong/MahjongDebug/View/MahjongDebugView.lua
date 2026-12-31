@@ -1,10 +1,11 @@
 --[[
 -- 麻将 Debug 面板 - 视图
--- 左上角开关按钮 + 模态面板。面板内当前提供五个调试按钮 + 一个「替换」组合：
+-- 左上角开关按钮 + 模态面板。面板内当前提供六个调试按钮 + 一个「替换」组合：
 --   清理  清除棋盘最高层的所有牌
 --   新建  按牌板规则在最高层之上再加一层
 --   刷新  重新生成最高层所有牌的图案（改牌对象，不只是换贴图）
 --   暗牌  把最高层的牌全部设为暗牌（牌背朝上）
+--   任意牌 把最高层的牌全部设为任意牌（可与任何牌消除）
 --   翻明  把所有暗牌翻回明牌
 --   替换  下拉选一种特殊牌 + 按钮：随机把最高层一张牌替换成该特殊牌
 -- 结果通过 StatusText 回显（同时打日志），方便在 Editor 里确认生效。
@@ -59,6 +60,7 @@ function MahjongDebugView:ComponentDefine()
     self.newBtn = self:AddComponent(UIButton, "Panel/Content/NewBtn")
     self.refreshBtn = self:AddComponent(UIButton, "Panel/Content/RefreshBtn")
     self.darkBtn = self:AddComponent(UIButton, "Panel/Content/DarkBtn")
+    self.wildBtn = self:AddComponent(UIButton, "Panel/Content/WildBtn")
     self.revealBtn = self:AddComponent(UIButton, "Panel/Content/RevealBtn")
     self.statusText = self:AddComponent(UITextMeshProUGUIEx, "Panel/Content/StatusText")
 
@@ -90,6 +92,9 @@ function MahjongDebugView:ComponentDefine()
     end
     if self.darkBtn then
         self.darkBtn:SetOnClick(BindCallback(self, self.OnDarkClick))
+    end
+    if self.wildBtn then
+        self.wildBtn:SetOnClick(BindCallback(self, self.OnWildClick))
     end
     if self.revealBtn then
         self.revealBtn:SetOnClick(BindCallback(self, self.OnRevealClick))
@@ -154,6 +159,16 @@ function MahjongDebugView:OnDarkClick()
     if not ctrl then return end
     local n = ctrl:DarkenTopLayer()
     local msg = n > 0 and string.format("已把最上层 %d 张牌设为暗牌", n) or "最上层没有可设的牌"
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
+end
+
+--- 任意牌：把最高层的牌全部设为任意牌（可与任何牌消除）
+function MahjongDebugView:OnWildClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local n = ctrl:WildTopLayer()
+    local msg = n > 0 and string.format("已把最上层 %d 张牌设为任意牌", n) or "最上层没有可设的牌"
     Logger.Log("[MahjongDebug] " .. msg)
     self:SetStatus(msg)
 end

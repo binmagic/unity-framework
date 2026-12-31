@@ -81,6 +81,19 @@ function MahjongAssets.LoadStarSprite(uiImage)
     return true
 end
 
+--- 任意牌牌面路径（无配表行时回退内置任意牌图）
+function MahjongAssets.GetWildSpritePath()
+    return Config.GetWildSpritePath()
+end
+
+--- 给 UI Image 加载任意牌牌面
+function MahjongAssets.LoadWildSprite(uiImage)
+    local path = Config.GetWildSpritePath()
+    if not path or path == "" then return false end
+    if uiImage then uiImage:LoadSprite(path) end
+    return true
+end
+
 function MahjongAssets.GetAvatarCount() return Config.GetAvatarCount() end
 function MahjongAssets.GetAvatarPath(idx) return Config.GetAvatarPath(idx) end
 

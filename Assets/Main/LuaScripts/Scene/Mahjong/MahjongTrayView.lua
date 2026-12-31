@@ -140,13 +140,16 @@ function MahjongTrayView:ApplyTray(tray)
         local rec = tray[i]
         local hidden = rec ~= nil and self.flying[rec.id] ~= nil
         if rec and not hidden then
-            -- key 含主题索引与星牌标记：切主题 / 撤销恢复后同一张牌也要重新加载牌面
+            -- key 含主题索引与特殊牌标记：切主题 / 撤销恢复后同一张牌也要重新加载牌面
             local key = tostring(rec.id) .. ":" .. tostring(rec.spriteId) .. ":" ..
-                        tostring(Assets.GetThemeIndex()) .. ":" .. tostring(rec.star == true)
+                        tostring(Assets.GetThemeIndex()) .. ":" .. tostring(rec.star == true) ..
+                        ":" .. tostring(rec.wild == true)
             if s.key ~= key then
                 s.key = key
-                -- 星牌在牌槽里同样整张显示星牌图（与暗牌飞行后才翻开同理）；缺图回退普通图案
-                if not (rec.star and Assets.LoadStarSprite(s.tile)) then
+                -- 任意牌 / 星牌在牌槽里同样整张显示特殊牌面；星牌缺图回退普通图案
+                if rec.wild then
+                    Assets.LoadWildSprite(s.tile)
+                elseif not (rec.star and Assets.LoadStarSprite(s.tile)) then
                     Assets.LoadTileSprite(s.tile, rec.spriteId)
                 end
                 s.tileGo:SetActive(true)
@@ -171,7 +174,8 @@ end
 ---@param onDone fun()|nil 落位回调
 ---@param faceDown boolean|nil 暗牌：飞行途中显示牌背，落位后由 ApplyTray 换成正面（翻开）
 ---@param star boolean|nil 星牌：飞行途中即整张显示星牌图，与棋盘观感一致
-function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotIndex, onDone, faceDown, star)
+---@param wild boolean|nil 任意牌：飞行途中即整张显示任意牌图，与棋盘观感一致
+function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotIndex, onDone, faceDown, star, wild)
     if not self.panel or not self.panelRT or worldPos == nil then
         if onDone then onDone() end
         return
@@ -194,9 +198,11 @@ function MahjongTrayView:FlyFrom(worldPos, lossyScale, spriteId, tileId, slotInd
     raw.raycastTarget = false
     local img = self.uiContainer:AddComponent(UIImage, go)
     -- 暗牌飞行途中保持牌背，落位后槽内才换成正面，形成「翻开」的观感；
-    -- 星牌飞行途中整张显示星牌图，避免「起飞是图案、落槽才变星牌」的跳变
+    -- 任意牌 / 星牌飞行途中整张显示特殊牌面，避免「起飞是图案、落槽才变特殊牌」的跳变
     if faceDown then
         Assets.LoadBackSprite(img)
+    elseif wild then
+        Assets.LoadWildSprite(img)
     elseif not (star and Assets.LoadStarSprite(img)) then
         Assets.LoadTileSprite(img, spriteId)
     end

@@ -169,6 +169,7 @@ local function ensureSprites()
         cell = nil,
         back = nil,         -- 暗牌牌背（kind=back），缺表时回退到 Empty 占位图
         star = nil,         -- 星牌牌面（kind=star，整张替换牌面），缺表时返回 nil，渲染层回退普通图案
+        wild = nil,         -- 任意牌牌面（kind=wild，整张替换牌面），缺表时走内置回退图
     }
     local lc = LC()
     local ok = pcall(function()
@@ -196,6 +197,8 @@ local function ensureSprites()
                 spriteCache.back = path
             elseif kind == "star" then
                 spriteCache.star = path
+            elseif kind == "wild" then
+                spriteCache.wild = path
             end
         end)
     end)
@@ -282,6 +285,18 @@ function MahjongConfig.GetStarSpritePath()
     local c = ensureSprites()
     if c.star and c.star ~= "" then return c.star end
     return nil
+end
+
+--[[ ============ 任意牌牌面 ============ ]]
+-- 任意牌图：优先读 mahjong_sprite 中 kind=wild 的记录；
+-- 缺表 / 缺行时回退到工程内已有的 WildBadge.png（美术换图时只需在表里加一行 kind=wild）。
+local WILD_FALLBACK = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/Special/WildBadge.png"
+
+--- 任意牌资源路径；永远返回非空路径（缺表时回退内置图）
+function MahjongConfig.GetWildSpritePath()
+    local c = ensureSprites()
+    if c.wild and c.wild ~= "" then return c.wild end
+    return WILD_FALLBACK
 end
 
 --[[ ============ 成就定义表（mahjong_achievement） ============ ]]

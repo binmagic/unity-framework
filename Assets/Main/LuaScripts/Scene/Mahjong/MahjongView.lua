@@ -132,12 +132,14 @@ local function SortedTileIds(b)
     return order
 end
 
---- 按牌状态加载牌面：暗牌 → 牌背；星牌 → 整张星牌图（与暗牌同理）；普通牌 → 图案
+--- 按牌状态加载牌面：暗牌 → 牌背；任意牌 → 整张任意牌图；星牌 → 整张星牌图；普通牌 → 图案
 -- 配表缺星牌图（kind=star）时回退普通图案，保证仍能看出牌面
 function MahjongView:ApplyTileFace(img, tile)
     if not img or not tile then return end
     if tile.faceDown then
         Assets.LoadBackSprite(img)
+    elseif tile.wild then
+        Assets.LoadWildSprite(img)
     elseif not (tile.star and Assets.LoadStarSprite(img)) then
         Assets.LoadTileSprite(img, tile.spriteId)
     end
@@ -153,7 +155,7 @@ function MahjongView:CreateTileView(tile)
 
     local face = self.uiContainer:AddComponent(UIImage, go)
     local btn = self.uiContainer:AddComponent(UIButton, go)
-    -- 暗牌显示牌背（落槽后才翻开），星牌整张显示星牌图
+    -- 暗牌显示牌背（落槽后才翻开），任意牌 / 星牌整张显示对应特殊牌面
     self:ApplyTileFace(face, tile)
     local onTileClick = self.opts.onTileClick
     if onTileClick then
@@ -164,9 +166,9 @@ function MahjongView:CreateTileView(tile)
     self.tileObjects[tile.id] = go
     self.tileImage[tile.id] = face
     tile.view = go
-    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s star=%s sibling=%d",
+    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s star=%s wild=%s sibling=%d",
         tile.id, tile.row, tile.col, tile.layer, tile.spriteId or 0,
-        tostring(tile.faceDown == true), tostring(tile.star == true),
+        tostring(tile.faceDown == true), tostring(tile.star == true), tostring(tile.wild == true),
         go.transform:GetSiblingIndex())
     return go
 end
@@ -195,7 +197,7 @@ function MahjongView:RefreshSprites()
             self:CreateTileView(tile)
             created = created + 1
         elseif self.tileImage[id] then
-            -- 牌面可能变化（暗牌翻面 / 星牌替换 / 撤销恢复），一律按当前牌状态重载
+            -- 牌面可能变化（暗牌翻面 / 星牌或任意牌替换 / 撤销恢复），一律按当前牌状态重载
             self:ApplyTileFace(self.tileImage[id], tile)
             updated = updated + 1
         end
