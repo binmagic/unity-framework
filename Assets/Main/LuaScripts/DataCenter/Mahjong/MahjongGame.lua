@@ -8,7 +8,9 @@
 --   3. 消除后右侧牌左移；若因此产生新的相邻同图案对，继续连锁消除
 --   4. 牌槽 4 格已满且没有可消除的相邻对 → 失败
 --   5. 棋盘清空且牌槽为空 → 胜利
---   6. 撤销可回退到上一次点牌之前（含牌槽、棋盘、分数、连击）；洗牌重排剩余牌面
+--   6. 撤销可回退到上一次点牌之前（含牌槽、分数、连击）；洗牌重排剩余牌面
+--   7. 星牌（特殊奖励牌）：自成一类，整张显示星牌图，**只和星牌配对**；
+--      两张星牌配对消除时，额外从棋盘上再消一对（不连锁）
 -- 对外：MahjongGame.GetInstance()；LoadLevel(level, gridContainer, renderOpts)
 --]]
 local MahjongGame = {}
@@ -151,8 +153,9 @@ function MahjongGame:HasSafeMove()
     if #self.tray <= self:GetTrayCapacity() - 2 then return true end
     local last = self.tray[#self.tray]
     if not last then return true end
+    local lastKey = Board.MatchKey(last)
     for _, t in ipairs(self.board:GetFreeTiles()) do
-        if t.spriteId == last.spriteId then return true end
+        if Board.MatchKey(t) == lastKey then return true end
     end
     return false
 end
@@ -163,14 +166,18 @@ function MahjongGame:GetPossibleMatches()
     if not self.board then return 0 end
     local counts = {}
     for _, t in ipairs(self.board:GetRevealedFreeTiles()) do
-        counts[t.spriteId] = (counts[t.spriteId] or 0) + 1
+        local key = Board.MatchKey(t)
+        counts[key] = (counts[key] or 0) + 1
     end
     local total = 0
-    -- 牌槽末尾那张：只要有一张同图案可选牌，点进去就相邻可消（该牌被消耗掉）
+    -- 牌槽末尾那张：只要有一张可配对的当前可选牌，点进去就相邻可消（该牌被消耗掉）
     local last = self.tray[#self.tray]
-    if last and (counts[last.spriteId] or 0) > 0 then
-        counts[last.spriteId] = counts[last.spriteId] - 1
-        total = total + 1
+    if last then
+        local lastKey = Board.MatchKey(last)
+        if (counts[lastKey] or 0) > 0 then
+            counts[lastKey] = counts[lastKey] - 1
+            total = total + 1
+        end
     end
     for _, c in pairs(counts) do
         total = total + math.floor(c / 2)
@@ -183,7 +190,7 @@ function MahjongGame:PushSnapshot()
     local snap = self.board:Snapshot(self.data:GetScore(), self.data:GetCombo())
     snap.tray = {}
     for i, r in ipairs(self.tray) do
-        snap.tray[i] = {id = r.id, spriteId = r.spriteId}
+        snap.tray[i] = {id = r.id, spriteId = r.spriteId, star = r.star == true}
     end
     snap.matchCount = self.matchCount
     self.undoStack[#self.undoStack + 1] = snap
@@ -219,11 +226,12 @@ function MahjongGame:OnTileClicked(tileId)
     --    先摘下棋盘节点拿到世界坐标，再交给牌槽视图做飞行动画
     --    暗牌：飞行途中仍是牌背，落位后才翻面（牌槽视图按 faceDown 处理）
     local wasFaceDown = tile.faceDown == true
+    local wasStar = tile.star == true
     local worldPos, lossy = nil, nil
     if self.view then worldPos, lossy = self.view:DetachTile(tileId) end
     self.board:RemoveTile(tileId)
     self.board:RecalcAfterRemoval()
-    self.tray[#self.tray + 1] = {id = tileId, spriteId = tile.spriteId}
+    self.tray[#self.tray + 1] = {id = tileId, spriteId = tile.spriteId, star = tile.star == true}
     local flyIndex = #self.tray
     SoundUtil.PlayEffect(SoundAssets.Mahjong_SelectTile)
 
@@ -237,22 +245,27 @@ function MahjongGame:OnTileClicked(tileId)
             self.trayView:FlyFrom(worldPos, lossy, tile.spriteId, tileId, flyIndex, function()
                 -- 落位后按当前牌槽状态刷新一次（期间可能已被消除 / 撤销）
                 if self.trayView then self.trayView:SetTray(self.tray) end
-            end, wasFaceDown)
+            end, wasFaceDown, wasStar)
         end
     end
 
     -- 2) 牌槽内**相邻**两张图案相同 → 消除（消除后右侧左移，可能连锁）
     local cleared = self:ResolveTrayPairs()
     if #cleared > 0 then
-        for _, matchedSprite in ipairs(cleared) do
-            DLog("Pair cleared sprite=%d trayLeft=%d scoreBefore=%d combo=%d",
-                matchedSprite, #self.tray, self.data:GetScore(), self.data:GetCombo())
+        local starTriggers = 0
+        for _, rec in ipairs(cleared) do
+            local matchedSprite = rec.spriteId
+            DLog("Pair cleared sprite=%d trayLeft=%d scoreBefore=%d combo=%d star=%d",
+                matchedSprite, #self.tray, self.data:GetScore(), self.data:GetCombo(), rec.starCount or 0)
             SoundUtil.PlayEffect(SoundAssets.Mahjong_JoinTiles)
             self.matchCount = self.matchCount + 1
             Achievements.GetInstance():OnEvent("match", matchedSprite)
             self.data:AddScore(self.data:GetMatchScore())
             self.data:OnMatch()
+            starTriggers = starTriggers + (rec.starCount or 0)
         end
+        -- 星牌奖励：每张被消除的星牌额外再消一对（一对里两张都是星牌则触发两次）
+        if starTriggers > 0 then self:TriggerStarBonus(starTriggers) end
     elseif #self.tray >= self:GetTrayCapacity() then
         -- 3) 牌槽满且没有相邻可消对 → 失败
         DLog("Tray full lose tray=%d", #self.tray)
@@ -304,18 +317,21 @@ function MahjongGame:OnTileClicked(tileId)
     self:BroadcastHud()
 end
 
---- 消除牌槽内所有「相邻且图案相同」的对，返回被消除的 spriteId 列表（按消除顺序）
+--- 消除牌槽内所有「相邻且图案相同」的对，返回被消除的记录列表（按消除顺序）
 -- 规则：牌槽内的牌保持放入顺序，只有紧邻的两张图案相同才能消除；
 --       中间隔着别的牌（即使图案相同）不能消除。
 --       消除后右侧的牌左移，若因此形成新的相邻同图案对，则继续连锁消除。
+-- 每条记录：{spriteId = 被消掉的图案, starCount = 这一对里星牌的张数（0/1/2）}
 function MahjongGame:ResolveTrayPairs()
     local cleared = {}
     local changed = true
     while changed do
         changed = false
         for i = 1, #self.tray - 1 do
-            if self.tray[i].spriteId == self.tray[i + 1].spriteId then
-                cleared[#cleared + 1] = self.tray[i].spriteId
+            -- MatchKey：星牌只和星牌配对，普通牌按图案配对
+            if Board.MatchKey(self.tray[i]) == Board.MatchKey(self.tray[i + 1]) then
+                local stars = (self.tray[i].star and 1 or 0) + (self.tray[i + 1].star and 1 or 0)
+                cleared[#cleared + 1] = {spriteId = stars > 0 and 0 or self.tray[i].spriteId, starCount = stars}
                 table.remove(self.tray, i + 1)
                 table.remove(self.tray, i)
                 changed = true
@@ -324,6 +340,47 @@ function MahjongGame:ResolveTrayPairs()
         end
     end
     return cleared
+end
+
+--- 星牌奖励：直接从棋盘上额外消除 times 对牌（不经过牌槽）
+-- 这是「节奏加速 + 爽感反馈」的来源：玩家不需要再找这一对。
+-- 每消除一对按正常配对计分并累计连击；找不到可消的对时静默结束（不报错、不判负）。
+-- 注意：奖励消除**不连锁**——被奖励消掉的那对里即使还有星牌也不再触发，
+--       保证「一次星牌 = 一次加速」可预期。
+-- 返回实际消除的对数
+function MahjongGame:TriggerStarBonus(times)
+    times = tonumber(times) or 1
+    if times < 1 or not self.board then return 0 end
+    local done = 0
+    for _ = 1, times do
+        local pair = self.board:FindBonusPair()
+        if not pair then
+            DLog("StarBonus: 棋盘上已无可消的对，本次奖励落空")
+            break
+        end
+        -- 先让渲染层摘节点（播放奖励动画），再从算法层移除
+        if self.view then self.view:PlayStarBonus(pair.a, pair.b) end
+        self.board:RemoveTile(pair.a)
+        self.board:RemoveTile(pair.b)
+        self.board:RecalcAfterRemoval()
+        self.matchCount = self.matchCount + 1
+        Achievements.GetInstance():OnEvent("match", pair.spriteId)
+        self.data:AddScore(self.data:GetMatchScore())
+        self.data:OnMatch()
+        done = done + 1
+        DLog("StarBonus cleared a=%d b=%d sprite=%d tilesLeft=%d",
+            pair.a, pair.b, pair.spriteId, self.board:GetTileCount())
+    end
+    if done > 0 then
+        SoundUtil.PlayEffect(SoundAssets.Mahjong_GetStar)
+        if self.view then
+            self.view:ClearHint()
+            self.view:RefreshSprites()
+        end
+        if self.trayView then self.trayView:ClearHint() end
+        EventManager:GetInstance():Broadcast(EventId.MahjongStarBonus, done)
+    end
+    return done
 end
 
 function MahjongGame:OnFailedMatch()
@@ -345,22 +402,23 @@ end
 function MahjongGame:FindHintTiles()
     if not self.board then return {}, nil end
     local free = self.board:GetRevealedFreeTiles()
-    local bySprite = {}
+    local byKey = {}
     for _, t in ipairs(free) do
-        local list = bySprite[t.spriteId]
-        if not list then list = {}; bySprite[t.spriteId] = list end
+        local key = Board.MatchKey(t)
+        local list = byKey[key]
+        if not list then list = {}; byKey[key] = list end
         list[#list + 1] = t
     end
-    -- 牌槽末尾那张：找一张可选的同图案牌（点进去即相邻可消）
+    -- 牌槽末尾那张：找一张可配对的当前可选牌（点进去即相邻可消）
     local tail = self:GetTrayTail()
     if tail then
-        local list = bySprite[tail.spriteId]
+        local list = byKey[Board.MatchKey(tail)]
         if list and #list > 0 then
             return {list[1]}, #self.tray
         end
     end
-    -- 否则找两张可选同图案牌（依次点入即相邻）
-    for _, list in pairs(bySprite) do
+    -- 否则找两张可配对的当前可选牌（依次点入即相邻）
+    for _, list in pairs(byKey) do
         if #list >= 2 then return {list[1], list[2]}, nil end
     end
     return {}, nil
@@ -448,7 +506,7 @@ function MahjongGame:Undo()
     self.tray = {}
     if snap.tray then
         for i, r in ipairs(snap.tray) do
-            self.tray[i] = {id = r.id, spriteId = r.spriteId}
+            self.tray[i] = {id = r.id, spriteId = r.spriteId, star = r.star == true}
         end
     end
     if self.view then
@@ -613,9 +671,11 @@ function MahjongGame:DebugRefreshTopLayer()
         return 0
     end
     local spriteCount = self.opts.themeSpriteCount or Assets.GetSpriteCount()
-    -- 牌槽中的牌已不在棋盘上，但它们的图案仍参与全局配对，必须一并计入
+    -- 牌槽中的普通牌已不在棋盘上，但它们的图案仍参与全局配对，必须一并计入（星牌不消耗图案）
     local traySprites = {}
-    for i, rec in ipairs(self.tray) do traySprites[i] = rec.spriteId end
+    for _, rec in ipairs(self.tray) do
+        if not rec.star then traySprites[#traySprites + 1] = rec.spriteId end
+    end
     local changed = self.board:RefreshTopLayerSprites(spriteCount, traySprites)
     if changed <= 0 then
         DLog("DebugRefreshTopLayer: top layer empty")
@@ -715,7 +775,8 @@ function MahjongGame:DebugReplaceRandomTopTile(kind)
         self.view:RefreshSprites()
     end
     if self.trayView then self.trayView:ClearHint() end
-    DLog("DebugReplaceRandomTopTile kind=%s id=%d faceDown=%d", tostring(kind), id, self.board:GetFaceDownCount())
+    DLog("DebugReplaceRandomTopTile kind=%s id=%d faceDown=%d star=%d",
+        tostring(kind), id, self.board:GetFaceDownCount(), self.board:GetStarCount())
     self:BroadcastPossible()
     self:BroadcastHud()
     return id

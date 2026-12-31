@@ -2930,6 +2930,7 @@ local EventId = {
 	MahjongNoMatches = 250113, -- 麻将玩法-全Lua
 	MahjongWin = 250114, -- 麻将玩法-全Lua
 	MahjongHudRefresh = 250115, -- 麻将玩法-全Lua HUD 刷新
+	MahjongStarBonus = 250116, -- 麻将玩法-全Lua 星牌奖励触发（参数：额外消除的对数）
 
 }
 

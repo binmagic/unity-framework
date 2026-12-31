@@ -68,6 +68,19 @@ function MahjongAssets.LoadBackSprite(uiImage)
     return true
 end
 
+--- 星牌牌面路径（无资源时返回 nil，渲染层回退普通牌图案）
+function MahjongAssets.GetStarSpritePath()
+    return Config.GetStarSpritePath()
+end
+
+--- 给 UI Image 加载星牌牌面；无资源时返回 false（调用方据此回退普通牌图案）
+function MahjongAssets.LoadStarSprite(uiImage)
+    local path = Config.GetStarSpritePath()
+    if not path or path == "" then return false end
+    if uiImage then uiImage:LoadSprite(path) end
+    return true
+end
+
 function MahjongAssets.GetAvatarCount() return Config.GetAvatarCount() end
 function MahjongAssets.GetAvatarPath(idx) return Config.GetAvatarPath(idx) end
 

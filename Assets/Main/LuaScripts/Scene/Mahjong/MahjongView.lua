@@ -35,6 +35,11 @@ local SHAKE_TIME = 0.28
 local SHAKE_AMP = 14        -- 像素
 local SHAKE_CYCLES = 3      -- 抖动来回次数
 
+-- 星牌：整张显示星牌图（与暗牌整张显示牌背同理），由 MahjongAssets.LoadStarSprite 加载
+-- 星牌奖励消除动画：放大 + 淡出后销毁
+local STAR_BONUS_TIME = 0.32
+local STAR_BONUS_SCALE = 1.35
+
 -- 1 世界单位 ≈ 屏幕 70 像素（原正交相机 9.6 → 19.2 单位高，750×1334 参考下约 69.5）
 local CELL = 70
 -- 牌图 179×222 px，spritePixelsToUnits=100 → 世界 1.79×2.22 单位
@@ -127,6 +132,17 @@ local function SortedTileIds(b)
     return order
 end
 
+--- 按牌状态加载牌面：暗牌 → 牌背；星牌 → 整张星牌图（与暗牌同理）；普通牌 → 图案
+-- 配表缺星牌图（kind=star）时回退普通图案，保证仍能看出牌面
+function MahjongView:ApplyTileFace(img, tile)
+    if not img or not tile then return end
+    if tile.faceDown then
+        Assets.LoadBackSprite(img)
+    elseif not (tile.star and Assets.LoadStarSprite(img)) then
+        Assets.LoadTileSprite(img, tile.spriteId)
+    end
+end
+
 --- 创建单张牌的 UI 节点
 function MahjongView:CreateTileView(tile)
     local x, y = self:Anchor(tile.row, tile.col)
@@ -137,12 +153,8 @@ function MahjongView:CreateTileView(tile)
 
     local face = self.uiContainer:AddComponent(UIImage, go)
     local btn = self.uiContainer:AddComponent(UIButton, go)
-    -- 暗牌在棋盘上只显示牌背，牌面要到点入牌槽后才翻开
-    if tile.faceDown then
-        Assets.LoadBackSprite(face)
-    else
-        Assets.LoadTileSprite(face, tile.spriteId)
-    end
+    -- 暗牌显示牌背（落槽后才翻开），星牌整张显示星牌图
+    self:ApplyTileFace(face, tile)
     local onTileClick = self.opts.onTileClick
     if onTileClick then
         local tileId = tile.id                 -- 闭包捕获当前 id
@@ -152,9 +164,10 @@ function MahjongView:CreateTileView(tile)
     self.tileObjects[tile.id] = go
     self.tileImage[tile.id] = face
     tile.view = go
-    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s sibling=%d",
+    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s star=%s sibling=%d",
         tile.id, tile.row, tile.col, tile.layer, tile.spriteId or 0,
-        tostring(tile.faceDown == true), go.transform:GetSiblingIndex())
+        tostring(tile.faceDown == true), tostring(tile.star == true),
+        go.transform:GetSiblingIndex())
     return go
 end
 
@@ -182,12 +195,8 @@ function MahjongView:RefreshSprites()
             self:CreateTileView(tile)
             created = created + 1
         elseif self.tileImage[id] then
-            -- 暗牌始终显示牌背；撤销恢复后可能变回暗牌，必须重新判定
-            if tile.faceDown then
-                Assets.LoadBackSprite(self.tileImage[id])
-            else
-                Assets.LoadTileSprite(self.tileImage[id], tile.spriteId)
-            end
+            -- 牌面可能变化（暗牌翻面 / 星牌替换 / 撤销恢复），一律按当前牌状态重载
+            self:ApplyTileFace(self.tileImage[id], tile)
             updated = updated + 1
         end
     end
@@ -229,7 +238,8 @@ function MahjongView:ApplyTileTint()
     for _, id in ipairs(b.tileOrder) do
         local img = self.tileImage[id]
         if img and not hinted[id] then
-            if highlight and b:IsFreeToMatch(b.tiles[id]) then
+            local tile = b.tiles[id]
+            if highlight and tile and b:IsFreeToMatch(tile) then
                 img:SetColorRGBA(1, 0.92, 0.72, 1)
             else
                 img:SetColorRGBA(1, 1, 1, 1)
@@ -298,6 +308,39 @@ function MahjongView:PlayCollect(idA, idB, onDone)
     self.tileImage[idA] = nil
     self.tileImage[idB] = nil
     if onDone then onDone() end
+end
+
+--- 星牌奖励消除动画：两张牌放大 + 淡出后销毁（不经过牌槽）
+-- 先把节点从索引里摘掉，后续 RefreshSprites 不会再处理它们；
+-- 动画期间若撤销重建了同 id 的牌（tileObjects[id] 已换成新节点），立即放弃动画并清理旧节点。
+function MahjongView:PlayStarBonus(idA, idB)
+    local items = {}
+    for _, id in ipairs({idA, idB}) do
+        local go = self.tileObjects[id]
+        local img = self.tileImage[id]
+        self.tileObjects[id] = nil
+        self.tileImage[id] = nil
+        self.shaking[id] = nil
+        if go and not IsNull(go) then
+            go.transform:SetAsLastSibling()
+            items[#items + 1] = {id = id, go = go, img = img}
+        end
+    end
+    if #items == 0 then return end
+    DLog("PlayStarBonus idA=%d idB=%d animated=%d", idA, idB, #items)
+    Tween.Run(STAR_BONUS_TIME, function(eased, raw)
+        for _, it in ipairs(items) do
+            if not IsNull(it.go) then
+                local s = 1 + (STAR_BONUS_SCALE - 1) * eased
+                it.go.transform.localScale = Vector3(s, s, 1)
+                if it.img then it.img:SetColorRGBA(1, 1, 1, 1 - raw) end
+            end
+        end
+    end, function()
+        for _, it in ipairs(items) do
+            if not IsNull(it.go) then Object.Destroy(it.go) end
+        end
+    end, Tween.EaseOutCubic)
 end
 
 -- 提示高亮（对标 HighlightHint）

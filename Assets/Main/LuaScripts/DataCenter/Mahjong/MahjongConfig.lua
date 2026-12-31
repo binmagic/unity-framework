@@ -168,6 +168,7 @@ local function ensureSprites()
         avatarCount = 0,
         cell = nil,
         back = nil,         -- 暗牌牌背（kind=back），缺表时回退到 Empty 占位图
+        star = nil,         -- 星牌牌面（kind=star，整张替换牌面），缺表时返回 nil，渲染层回退普通图案
     }
     local lc = LC()
     local ok = pcall(function()
@@ -193,6 +194,8 @@ local function ensureSprites()
                 spriteCache.cell = path
             elseif kind == "back" then
                 spriteCache.back = path
+            elseif kind == "star" then
+                spriteCache.star = path
             end
         end)
     end)
@@ -270,6 +273,15 @@ function MahjongConfig.GetBackSpritePath(themeIdx)
     local t = themeAt(themeIdx)
     local name = t and t.name or nil
     return BACK_FALLBACK[name] or BACK_FALLBACK_DEFAULT
+end
+
+--[[ ============ 星牌牌面 ============ ]]
+-- 星牌图：读 mahjong_sprite 中 kind=star 的记录（整张星牌面，与暗牌牌背同理）。
+-- 缺表 / 缺行时返回 nil —— 渲染层回退到普通牌图案，不会报错。
+function MahjongConfig.GetStarSpritePath()
+    local c = ensureSprites()
+    if c.star and c.star ~= "" then return c.star end
+    return nil
 end
 
 --[[ ============ 成就定义表（mahjong_achievement） ============ ]]

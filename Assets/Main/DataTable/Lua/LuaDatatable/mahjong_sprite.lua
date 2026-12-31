@@ -87,6 +87,7 @@ local data_table =
 	[30007]={30007,"avatar","common",7,"Avatar Sage","Assets/_Art_Mahjong/Sprites/Pop Ups/PNG/Avatar Sage.png"},
 	[30008]={30008,"avatar","common",8,"Avatar Turtle","Assets/_Art_Mahjong/Sprites/Pop Ups/PNG/Avatar Turtle.png"},
 	[40001]={40001,"cell","common",1,"Cell-2","Assets/_Art_Mahjong/Sprites/Game Screen/PNG/GridCell/Cell-2.png"},
+	[50001]={50001,"star","common",1,"Star Badge","Assets/_Art_Mahjong/Sprites/Game Screen/PNG/Special/StarBadge.png"},
 },
 
 }
