@@ -284,6 +284,8 @@ ai, androidjni, animation, assetbundle, audio, cloth, director, imageconversion,
 
 **WebGL 原生 Lua 源码**：工程根 `WebGLPlugins/` 提供 XLua WebGL 构建所需的完整源码 —— Lua 5.3.4 核心 + i64/perf/xlua + 生产 ABI 兼容层（cutils/md5/base64/AES/split/native/pbnode/async）+ SFS2X 序列化 + lua-protobuf + lpeg + lua-mpack + rapidjson + zlib 1.3.1。由 `Assets/Plugins/WebGL/xlua_webgl*.cpp` 分 8 个翻译单元 include（核心 / pb+mpack / lpeg / zlib 4 个 / C++ 模块）；原因与约束见 `WebGLPlugins/README.md`。验收：`Tools/wasm_symbol_check.py` 返回 `exit=0`。
 
+**XLua 原生库版本统一为 Lua 5.3.4**：`Assets/Plugins/` 下 Win64/Win32（`x86_64/xlua.dll`、`x86/xlua.dll`）、Android 三 ABI（`Android/libs/*/libxlua.so`）、WSA x86/x64 已全部替换为 Lua 5.3.4 构建（`xlua_get_lib_version()`=105，Win 端 276 导出契约与旧 5.4.6 版逐条一致）。**字节码编译器按目标切换**：`Tools/LuaC/luac534.exe`（Lua 5.3.4，Android/Win64/WSA）与 `Tools/LuaC/luac.exe`（Lua 5.4.6，iOS/macOS/Linux 等未替换平台），`XLuaMenu.RuntimeLuaVersionForTarget(activeBuildTarget)` 自动选择；WebGL/Win32 仍拷贝源码。母工程 `C:/Users/a/Documents/LastZ/xlua_build_work/compat/build_xlua_with_libs-git/build` 的 `CMakeLists.txt` 在 `XLUA_PRODUCTION_COMPAT=ON` 下强制 `LUA_VERSION=5.3.4`，并用 `lua-compat/compat_lua54.c` 为 5.4 专属导出补 5.3 shim。一键脚本 `build_all_platforms_lua534.sh`；iOS/macOS/Linux/UWP-ARM 需在对应机器上跑该脚本的对应分支（详见 `xlua_build_work/compat/UNIFY_LUA534_REPORT.md`）。
+
 ---
 
 ## 国际化
