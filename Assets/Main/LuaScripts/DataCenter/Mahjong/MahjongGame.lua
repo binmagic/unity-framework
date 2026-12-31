@@ -13,6 +13,9 @@
 --      两张星牌配对消除时，额外从棋盘上再消一对（不连锁）
 --   8. 任意牌（万能牌）：整张显示任意牌图，**可与任何牌配对**（普通牌 / 星牌 / 任意牌 / 翻面暗牌）；
 --      含任意牌的配对不归属图案成就；与星牌配对时星牌奖励照常触发
+--   9. 分类万能牌（带分类的万能牌）：普通牌须「同分类 + 同图案」才消除；
+--      分类万能牌整张显示所属分类专属图，**只与同分类的牌配对**（同分类普通牌 / 同分类分类万能牌）；
+--      全万能牌仍可与任何牌配对；含特殊牌的配对不归属图案成就
 -- 对外：MahjongGame.GetInstance()；LoadLevel(level, gridContainer, renderOpts)
 --]]
 local MahjongGame = {}
@@ -108,6 +111,10 @@ function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
     -- levelCfg 是本层新建的业务表，可安全写入
     levelCfg.cells = cells
     self.board = Board.New(levelCfg)
+    -- 从配表注入 spriteId → category，供「同分类 + 同图案」配对与重排同步
+    if Config.GetCategoryMap then
+        self.board:SetCategoryMap(Config.GetCategoryMap(self.data:GetThemeIndex()))
+    end
     self.board:FillSprites(self.opts.themeSpriteCount or Assets.GetSpriteCount())
     self.data:SetScore(0)
     self.data:OnFailedMatch()
@@ -163,13 +170,18 @@ end
 
 --- 当前可成对数量：可选牌两两可配对 + 能与牌槽**末尾**相邻凑对的牌
 -- 只统计**已翻面**的牌：暗牌图案在棋盘上不可见，计入会直接泄露
--- 任意牌没有固定配对键，单独计数：先与落单普通牌配，多余再两两互配
+-- 万能牌单独计数：分类万能牌先同分类成对，全万能牌补剩余落单，尽量保留救手资源
 function MahjongGame:GetPossibleMatches()
     if not self.board then return 0 end
-    local byKey, wilds = {}, {}
+    local byKey, wilds, cwByCat = {}, {}, {}
     for _, t in ipairs(self.board:GetRevealedFreeTiles()) do
         if t.wild then
             wilds[#wilds + 1] = t
+        elseif t.categoryWild then
+            local cat = t.category or ""
+            local list = cwByCat[cat]
+            if not list then list = {}; cwByCat[cat] = list end
+            list[#list + 1] = t
         else
             local key = Board.MatchKey(t)
             local list = byKey[key]
@@ -179,21 +191,43 @@ function MahjongGame:GetPossibleMatches()
     end
     local total = 0
     -- 牌槽末尾那张：只要有一张能配对的可选牌，点进去就相邻可消（该牌被消耗掉）
-    -- 策略与 FindHintTiles 一致：优先消耗同图案普通牌，其次消耗任意牌，尽量保留任意牌
+    -- 策略与 FindHintTiles 一致：优先消耗同图案普通牌，其次分类万能牌，最后全万能牌
     local last = self.tray[#self.tray]
     if last then
         local consumedWild = false
         local consumedKey = nil
-        if last.wild and #wilds > 0 then
-            consumedWild = true
-        elseif last.wild then
-            for key, list in pairs(byKey) do
-                if #list > 0 then consumedKey = key; break end
+        local consumedCwCat = nil
+        if last.wild then
+            if #wilds > 0 then
+                consumedWild = true
+            else
+                for key, list in pairs(byKey) do
+                    if #list > 0 then consumedKey = key; break end
+                end
+                if not consumedKey then
+                    for cat, list in pairs(cwByCat) do
+                        if #list > 0 then consumedCwCat = cat; break end
+                    end
+                end
             end
+        elseif last.categoryWild then
+            local cat = last.category or ""
+            local found = false
+            for key, list in pairs(byKey) do
+                if key:sub(1, #cat + 1) == cat .. ":" and #list > 0 then
+                    consumedKey = key; found = true; break
+                end
+            end
+            if not found and cwByCat[cat] and #cwByCat[cat] > 0 then
+                consumedCwCat = cat; found = true
+            end
+            if not found and #wilds > 0 then consumedWild = true end
         else
             local key = Board.MatchKey(last)
             if byKey[key] and #byKey[key] > 0 then
                 consumedKey = key
+            elseif last.category and cwByCat[last.category] and #cwByCat[last.category] > 0 then
+                consumedCwCat = last.category
             elseif #wilds > 0 then
                 consumedWild = true
             end
@@ -204,14 +238,35 @@ function MahjongGame:GetPossibleMatches()
         elseif consumedKey then
             table.remove(byKey[consumedKey])
             total = total + 1
+        elseif consumedCwCat then
+            table.remove(cwByCat[consumedCwCat])
+            total = total + 1
         end
     end
-    local odd = 0
-    for _, list in pairs(byKey) do
+    local oddByCat = {}
+    for key, list in pairs(byKey) do
         total = total + math.floor(#list / 2)
-        if #list % 2 ~= 0 then odd = odd + 1 end
+        if #list % 2 ~= 0 then
+            local cat = key:match("^(.-):")
+            if cat then oddByCat[cat] = (oddByCat[cat] or 0) + 1 end
+        end
     end
-    -- 每张落单普通牌可由一张任意牌补对；剩余任意牌两两互配
+    -- 分类万能牌：每个分类内自身成对；多出的 1 张可补同分类落单普通牌，否则留给全万能牌
+    local leftoverCw = 0
+    for cat, list in pairs(cwByCat) do
+        total = total + math.floor(#list / 2)
+        if #list % 2 ~= 0 then
+            if (oddByCat[cat] or 0) > 0 then
+                oddByCat[cat] = oddByCat[cat] - 1
+                total = total + 1
+            else
+                leftoverCw = leftoverCw + 1
+            end
+        end
+    end
+    -- 每张剩余落单普通牌 / 分类万能牌可由一张全万能牌补对；剩余全万能牌两两互配
+    local odd = leftoverCw
+    for _, n in pairs(oddByCat) do odd = odd + n end
     local w = #wilds
     local usedWithNormal = math.min(w, odd)
     total = total + usedWithNormal + math.floor((w - usedWithNormal) / 2)
@@ -223,7 +278,9 @@ function MahjongGame:PushSnapshot()
     local snap = self.board:Snapshot(self.data:GetScore(), self.data:GetCombo())
     snap.tray = {}
     for i, r in ipairs(self.tray) do
-        snap.tray[i] = {id = r.id, spriteId = r.spriteId, star = r.star == true, wild = r.wild == true}
+        snap.tray[i] = {id = r.id, spriteId = r.spriteId, star = r.star == true,
+                        wild = r.wild == true, categoryWild = r.categoryWild == true,
+                        category = r.category}
     end
     snap.matchCount = self.matchCount
     self.undoStack[#self.undoStack + 1] = snap
@@ -251,9 +308,10 @@ function MahjongGame:OnTileClicked(tileId)
         return
     end
 
-    DLog("OnTileClicked pick tileId=%d sprite=%d layer=%d faceDown=%s wild=%s trayBefore=%d",
+    DLog("OnTileClicked pick tileId=%d sprite=%d layer=%d faceDown=%s wild=%s categoryWild=%s category=%s trayBefore=%d",
         tileId, tile.spriteId or 0, tile.layer or 0, tostring(tile.faceDown == true),
-        tostring(tile.wild == true), #self.tray)
+        tostring(tile.wild == true), tostring(tile.categoryWild == true),
+        tostring(tile.category), #self.tray)
     self:PushSnapshot()
 
     -- 1) 从棋盘移入牌槽**末尾**（牌槽内保持放入顺序，不排序）
@@ -262,11 +320,14 @@ function MahjongGame:OnTileClicked(tileId)
     local wasFaceDown = tile.faceDown == true
     local wasStar = tile.star == true
     local wasWild = tile.wild == true
+    local wasCategoryWild = tile.categoryWild == true
+    local wasCategory = tile.category
     local worldPos, lossy = nil, nil
     if self.view then worldPos, lossy = self.view:DetachTile(tileId) end
     self.board:RemoveTile(tileId)
     self.board:RecalcAfterRemoval()
-    self.tray[#self.tray + 1] = {id = tileId, spriteId = tile.spriteId, star = wasStar, wild = wasWild}
+    self.tray[#self.tray + 1] = {id = tileId, spriteId = tile.spriteId, star = wasStar,
+                                 wild = wasWild, categoryWild = wasCategoryWild, category = wasCategory}
     local flyIndex = #self.tray
     SoundUtil.PlayEffect(SoundAssets.Mahjong_SelectTile)
 
@@ -280,11 +341,11 @@ function MahjongGame:OnTileClicked(tileId)
             self.trayView:FlyFrom(worldPos, lossy, tile.spriteId, tileId, flyIndex, function()
                 -- 落位后按当前牌槽状态刷新一次（期间可能已被消除 / 撤销）
                 if self.trayView then self.trayView:SetTray(self.tray) end
-            end, wasFaceDown, wasStar, wasWild)
+            end, wasFaceDown, wasStar, wasWild, wasCategoryWild, wasCategory)
         end
     end
 
-    -- 2) 牌槽内**相邻**两张图案相同 → 消除（消除后右侧左移，可能连锁）
+    -- 2) 牌槽内**相邻**两张可配对 → 消除（消除后右侧左移，可能连锁）
     local cleared = self:ResolveTrayPairs()
     if #cleared > 0 then
         local starTriggers = 0
@@ -356,22 +417,24 @@ end
 -- 规则：牌槽内的牌保持放入顺序，只有紧邻的两张能配对（CanMatch）才能消除；
 --       中间隔着别的牌（即使图案相同）不能消除。
 --       消除后右侧的牌左移，若因此形成新的相邻可配对，则继续连锁消除。
--- 每条记录：{spriteId = 被消掉的图案（含星牌/任意牌为 0）, starCount, wildCount}
+-- 每条记录：{spriteId = 被消掉的图案（含特殊牌为 0）, starCount, wildCount, categoryWildCount}
 function MahjongGame:ResolveTrayPairs()
     local cleared = {}
     local changed = true
     while changed do
         changed = false
         for i = 1, #self.tray - 1 do
-            -- CanMatch：任意牌百搭；星牌只和星牌/任意牌配；普通牌按图案
+            -- CanMatch：全万能牌百搭；分类万能牌只配同分类；星牌只配星牌/全万能牌；普通牌同分类同图案
             local a, b = self.tray[i], self.tray[i + 1]
             if Board:CanMatch(a, b) then
                 local stars = (a.star and 1 or 0) + (b.star and 1 or 0)
                 local wilds = (a.wild and 1 or 0) + (b.wild and 1 or 0)
+                local cws = (a.categoryWild and 1 or 0) + (b.categoryWild and 1 or 0)
                 cleared[#cleared + 1] = {
-                    spriteId = (stars > 0 or wilds > 0) and 0 or a.spriteId,
+                    spriteId = (stars > 0 or wilds > 0 or cws > 0) and 0 or a.spriteId,
                     starCount = stars,
                     wildCount = wilds,
+                    categoryWildCount = cws,
                 }
                 table.remove(self.tray, i + 1)
                 table.remove(self.tray, i)
@@ -438,16 +501,21 @@ end
 
 --- 计算提示：优先提示能与牌槽**末尾**那张相邻凑对的牌，其次提示可选牌中的一对
 --- 只在**已翻面**的牌里找：提示暗牌等于直接泄露它的图案
---- 任意牌单独存放：优先消耗同图案普通牌，把任意牌留作救手
+--- 优先级：普通同图案对 → 分类万能牌 → 全万能牌，尽量保留救手资源
 ---@return table 提示的牌数组
 ---@return number|nil 需要同步高亮的牌槽格（1..4），仅「与牌槽末尾凑对」时返回
 function MahjongGame:FindHintTiles()
     if not self.board then return {}, nil end
     local free = self.board:GetRevealedFreeTiles()
-    local byKey, wilds = {}, {}
+    local byKey, wilds, cwByCat = {}, {}, {}
     for _, t in ipairs(free) do
         if t.wild then
             wilds[#wilds + 1] = t
+        elseif t.categoryWild then
+            local cat = t.category or ""
+            local list = cwByCat[cat]
+            if not list then list = {}; cwByCat[cat] = list end
+            list[#list + 1] = t
         else
             local key = Board.MatchKey(t)
             local list = byKey[key]
@@ -463,19 +531,50 @@ function MahjongGame:FindHintTiles()
             for _, list in pairs(byKey) do
                 if #list > 0 then return {list[1]}, #self.tray end
             end
+            for _, list in pairs(cwByCat) do
+                if #list > 0 then return {list[1]}, #self.tray end
+            end
+        elseif tail.categoryWild then
+            local cat = tail.category or ""
+            local prefix = cat .. ":"
+            for key, list in pairs(byKey) do
+                if key:sub(1, #prefix) == prefix and #list > 0 then
+                    return {list[1]}, #self.tray
+                end
+            end
+            if cwByCat[cat] and #cwByCat[cat] > 0 then
+                return {cwByCat[cat][1]}, #self.tray
+            end
+            if #wilds > 0 then return {wilds[1]}, #self.tray end
         else
             local list = byKey[Board.MatchKey(tail)]
             if list and #list > 0 then return {list[1]}, #self.tray end
+            if tail.category and cwByCat[tail.category] and #cwByCat[tail.category] > 0 then
+                return {cwByCat[tail.category][1]}, #self.tray
+            end
             if #wilds > 0 then return {wilds[1]}, #self.tray end
         end
     end
-    -- 否则找两张能配对的当前可选牌（依次点入即相邻）：普通同图案对 → 任意牌对 → 任意牌 + 普通牌
+    -- 否则找两张能配对的当前可选牌（依次点入即相邻）：
+    -- 普通同图案对 → 同分类分类万能牌对 → 分类万能牌 + 同分类普通牌 → 全万能牌对 → 全万能牌补对
     for _, list in pairs(byKey) do
         if #list >= 2 then return {list[1], list[2]}, nil end
+    end
+    for _, list in pairs(cwByCat) do
+        if #list >= 2 then return {list[1], list[2]}, nil end
+    end
+    for key, list in pairs(byKey) do
+        local cat = key:match("^(.-):")
+        if cat and cwByCat[cat] and #cwByCat[cat] > 0 and #list > 0 then
+            return {list[1], cwByCat[cat][1]}, nil
+        end
     end
     if #wilds >= 2 then return {wilds[1], wilds[2]}, nil end
     if #wilds == 1 then
         for _, list in pairs(byKey) do
+            if #list >= 1 then return {wilds[1], list[1]}, nil end
+        end
+        for _, list in pairs(cwByCat) do
             if #list >= 1 then return {wilds[1], list[1]}, nil end
         end
     end
@@ -564,7 +663,9 @@ function MahjongGame:Undo()
     self.tray = {}
     if snap.tray then
         for i, r in ipairs(snap.tray) do
-            self.tray[i] = {id = r.id, spriteId = r.spriteId, star = r.star == true, wild = r.wild == true}
+            self.tray[i] = {id = r.id, spriteId = r.spriteId, star = r.star == true,
+                            wild = r.wild == true, categoryWild = r.categoryWild == true,
+                            category = r.category}
         end
     end
     if self.view then
@@ -729,10 +830,12 @@ function MahjongGame:DebugRefreshTopLayer()
         return 0
     end
     local spriteCount = self.opts.themeSpriteCount or Assets.GetSpriteCount()
-    -- 牌槽中的普通牌已不在棋盘上，但它们的图案仍参与全局配对，必须一并计入（星牌/任意牌不消耗图案）
+    -- 牌槽中的普通牌已不在棋盘上，但它们的图案仍参与全局配对，必须一并计入（特殊牌不消耗图案）
     local traySprites = {}
     for _, rec in ipairs(self.tray) do
-        if not rec.star and not rec.wild then traySprites[#traySprites + 1] = rec.spriteId end
+        if not rec.star and not rec.wild and not rec.categoryWild then
+            traySprites[#traySprites + 1] = rec.spriteId
+        end
     end
     local changed = self.board:RefreshTopLayerSprites(spriteCount, traySprites)
     if changed <= 0 then
@@ -813,6 +916,37 @@ function MahjongGame:DebugWildTopLayer()
     return changed
 end
 
+--- Debug：把最高层的牌全部设为指定分类的分类万能牌；返回被改动的张数
+-- 与 DebugWildTopLayer 同规格：只改最高层、刷新牌面与可配对统计
+function MahjongGame:DebugCategoryWildTopLayer(category)
+    if not self.board then
+        DLog("DebugCategoryWildTopLayer ignored: board is nil")
+        return 0
+    end
+    local top = self.board:GetTopLayer()
+    if top == nil then
+        DLog("DebugCategoryWildTopLayer: board is empty")
+        return 0
+    end
+    local cat = category or Board.DEFAULT_CATEGORY
+    local changed = self.board:SetLayerCategoryWild(top, true, cat)
+    if changed <= 0 then
+        DLog("DebugCategoryWildTopLayer: top layer already category_wild cat=%s", tostring(cat))
+        return 0
+    end
+    self.board:RecalcAfterRemoval()
+    if self.view then
+        self.view:ClearHint()
+        self.view:RefreshSprites()
+    end
+    if self.trayView then self.trayView:ClearHint() end
+    DLog("DebugCategoryWildTopLayer changed=%d categoryWild=%d cat=%s",
+        changed, self.board:GetCategoryWildCount(), tostring(cat))
+    self:BroadcastPossible()
+    self:BroadcastHud()
+    return changed
+end
+
 --- Debug：把所有暗牌翻回明牌；返回被改动的张数
 function MahjongGame:DebugRevealAll()
     if not self.board then
@@ -846,14 +980,16 @@ end
 
 --- Debug：随机把最高层的一张牌替换成指定种类的特殊牌；返回被替换的牌 id（nil 表示无候选）
 -- kind 取自 Board:GetSpecialKinds() 的 key
-function MahjongGame:DebugReplaceRandomTopTile(kind)
+-- category：仅 kind == "category_wild" 时指定分类万能牌所属分类
+function MahjongGame:DebugReplaceRandomTopTile(kind, category)
     if not self.board then
         DLog("DebugReplaceRandomTopTile ignored: board is nil")
         return nil
     end
-    local id = self.board:ReplaceRandomTopTile(kind)
+    local id = self.board:ReplaceRandomTopTile(kind, category)
     if not id then
-        DLog("DebugReplaceRandomTopTile: no candidate kind=%s", tostring(kind))
+        DLog("DebugReplaceRandomTopTile: no candidate kind=%s category=%s",
+            tostring(kind), tostring(category))
         return nil
     end
     -- 暗牌不参与可配对统计与提示，替换后必须重算，否则 HUD 与提示停在旧结果
@@ -862,9 +998,9 @@ function MahjongGame:DebugReplaceRandomTopTile(kind)
         self.view:RefreshSprites()
     end
     if self.trayView then self.trayView:ClearHint() end
-    DLog("DebugReplaceRandomTopTile kind=%s id=%d faceDown=%d star=%d wild=%d",
+    DLog("DebugReplaceRandomTopTile kind=%s id=%d faceDown=%d star=%d wild=%d categoryWild=%d category=%s",
         tostring(kind), id, self.board:GetFaceDownCount(), self.board:GetStarCount(),
-        self.board:GetWildCount())
+        self.board:GetWildCount(), self.board:GetCategoryWildCount(), tostring(category))
     self:BroadcastPossible()
     self:BroadcastHud()
     return id

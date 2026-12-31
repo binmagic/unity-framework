@@ -158,6 +158,15 @@ function MahjongConfig.HasLevelCells(levelId)
 end
 
 --[[ ============ 美术资源表（mahjong_sprite） ============ ]]
+-- 分类显示名（麻将默认四类；换「动物」主题时可在配表填家禽/鸟/鱼，未登记分类原样显示）
+local CATEGORY_NAMES = {
+    bamboo = "条",
+    dots = "筒",
+    symbol = "万",
+    honor = "字",
+}
+local CATEGORY_ORDER = { "bamboo", "dots", "symbol", "honor" }
+
 local spriteCache = nil
 local function ensureSprites()
     if spriteCache then return spriteCache end
@@ -170,6 +179,8 @@ local function ensureSprites()
         back = nil,         -- 暗牌牌背（kind=back），缺表时回退到 Empty 占位图
         star = nil,         -- 星牌牌面（kind=star，整张替换牌面），缺表时返回 nil，渲染层回退普通图案
         wild = nil,         -- 任意牌牌面（kind=wild，整张替换牌面），缺表时走内置回退图
+        categoryWild = {},  -- [category] = 分类万能牌牌面路径（kind=category_wild）
+        categorySet = {},   -- [category] = true
     }
     local lc = LC()
     local ok = pcall(function()
@@ -178,15 +189,18 @@ local function ensureSprites()
             local theme = line:getStrValue("theme")
             local sid = line:getIntValue("sprite_id")
             local path = line:getStrValue("path")
+            local category = line:getStrValue("category")
             if kind == "tile" then
                 local e = spriteCache.themeByName[theme]
                 if not e then
-                    e = { name = theme, minId = id, sprites = {}, count = 0 }
+                    e = { name = theme, minId = id, sprites = {}, categories = {}, count = 0 }
                     spriteCache.themeByName[theme] = e
                     spriteCache.themes[#spriteCache.themes + 1] = e
                 end
                 if id < e.minId then e.minId = id end
                 e.sprites[sid] = path
+                e.categories[sid] = category
+                if category and category ~= "" then spriteCache.categorySet[category] = true end
                 e.count = e.count + 1
             elseif kind == "avatar" then
                 spriteCache.avatars[sid] = path
@@ -199,6 +213,9 @@ local function ensureSprites()
                 spriteCache.star = path
             elseif kind == "wild" then
                 spriteCache.wild = path
+            elseif kind == "category_wild" and category and category ~= "" then
+                spriteCache.categoryWild[category] = path
+                spriteCache.categorySet[category] = true
             end
         end)
     end)
@@ -245,6 +262,48 @@ function MahjongConfig.GetSpritePath(themeIdx, spriteId)
     local t = themeAt(themeIdx)
     if not t then return nil end
     return t.sprites[spriteId]
+end
+
+--[[ ============ 牌面分类（配表 category 列） ============ ]]
+
+--- 当前主题的 [spriteId] = category 映射，供 MahjongBoard:SetCategoryMap 注入
+function MahjongConfig.GetCategoryMap(themeIdx)
+    local t = themeAt(themeIdx)
+    if not t then return {} end
+    return t.categories or {}
+end
+
+--- 当前主题某图案的分类；无配表时返回 nil
+function MahjongConfig.GetTileCategory(themeIdx, spriteId)
+    local t = themeAt(themeIdx)
+    if not t then return nil end
+    return t.categories and t.categories[spriteId] or nil
+end
+
+--- 全部分类列表：{ {key="bamboo", name="条"}, ... }，顺序稳定
+function MahjongConfig.GetCategories()
+    local c = ensureSprites()
+    local out, seen = {}, {}
+    for _, key in ipairs(CATEGORY_ORDER) do
+        if c.categorySet[key] then
+            out[#out + 1] = { key = key, name = MahjongConfig.GetCategoryName(key) }
+            seen[key] = true
+        end
+    end
+    local extra = {}
+    for key in pairs(c.categorySet) do
+        if not seen[key] then extra[#extra + 1] = key end
+    end
+    table.sort(extra)
+    for _, key in ipairs(extra) do
+        out[#out + 1] = { key = key, name = MahjongConfig.GetCategoryName(key) }
+    end
+    return out
+end
+
+--- 分类的中文显示名；未登记分类原样返回
+function MahjongConfig.GetCategoryName(key)
+    return CATEGORY_NAMES[key] or tostring(key)
 end
 
 function MahjongConfig.GetAvatarCount()
@@ -297,6 +356,26 @@ function MahjongConfig.GetWildSpritePath()
     local c = ensureSprites()
     if c.wild and c.wild ~= "" then return c.wild end
     return WILD_FALLBACK
+end
+
+--[[ ============ 分类万能牌牌面 ============ ]]
+-- 按分类读 mahjong_sprite 中 kind=category_wild 且 category 匹配的行；
+-- 缺表时回退到工程内已有的四类专属牌面，再兜底到通用任意牌图。
+local CATEGORY_WILD_FALLBACK = {
+    bamboo = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/Special/CategoryWildBamboo.png",
+    dots   = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/Special/CategoryWildDots.png",
+    symbol = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/Special/CategoryWildSymbol.png",
+    honor  = "Assets/_Art_Mahjong/Sprites/Game Screen/PNG/Special/CategoryWildHonor.png",
+}
+
+--- 分类万能牌资源路径；永远返回非空路径
+function MahjongConfig.GetCategoryWildSpritePath(category)
+    local c = ensureSprites()
+    local path = category and c.categoryWild[category] or nil
+    if path and path ~= "" then return path end
+    local fb = category and CATEGORY_WILD_FALLBACK[category] or nil
+    if fb and fb ~= "" then return fb end
+    return MahjongConfig.GetWildSpritePath()
 end
 
 --[[ ============ 成就定义表（mahjong_achievement） ============ ]]

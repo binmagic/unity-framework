@@ -1,13 +1,13 @@
 --[[
 -- 麻将 Debug 面板 - 视图
--- 左上角开关按钮 + 模态面板。面板内当前提供六个调试按钮 + 一个「替换」组合：
+-- 左上角开关按钮 + 模态面板。面板内当前提供七个调试按钮 + 一个「替换」组合：
 --   清理  清除棋盘最高层的所有牌
 --   新建  按牌板规则在最高层之上再加一层
 --   刷新  重新生成最高层所有牌的图案（改牌对象，不只是换贴图）
 --   暗牌  把最高层的牌全部设为暗牌（牌背朝上）
 --   任意牌 把最高层的牌全部设为任意牌（可与任何牌消除）
 --   翻明  把所有暗牌翻回明牌
---   替换  下拉选一种特殊牌 + 按钮：随机把最高层一张牌替换成该特殊牌
+--   替换  下拉选一种特殊牌（暗牌/星牌/任意牌/万能牌-条/筒/万/字）+ 按钮：随机替换最高层一张牌
 -- 结果通过 StatusText 回显（同时打日志），方便在 Editor 里确认生效。
 --
 -- 关于下拉：SpecialDropdown 是 prefab 里的完整 TMP_Dropdown 节点树
@@ -18,7 +18,7 @@
 local MahjongDebugView = BaseClass("MahjongDebugView", UIBaseView)
 local base = UIBaseView
 
---- 用 ctrl 提供的特殊牌种类填充下拉，并记录 key 顺序
+--- 用 ctrl 提供的特殊牌种类填充「替换」下拉，并记录 key 顺序
 function MahjongDebugView:FillDropdown()
     if not self.dropdown then return end
     local dd = self.dropdown.unity_dropdown

@@ -94,6 +94,28 @@ function MahjongAssets.LoadWildSprite(uiImage)
     return true
 end
 
+--- 分类列表（供 Debug 下拉等使用）：{ {key, name}, ... }
+function MahjongAssets.GetCategories()
+    return Config.GetCategories()
+end
+
+function MahjongAssets.GetCategoryName(key)
+    return Config.GetCategoryName(key)
+end
+
+--- 分类万能牌牌面路径（按分类取专属图，缺图回退通用任意牌图）
+function MahjongAssets.GetCategoryWildSpritePath(category)
+    return Config.GetCategoryWildSpritePath(category)
+end
+
+--- 给 UI Image 加载分类万能牌牌面
+function MahjongAssets.LoadCategoryWildSprite(uiImage, category)
+    local path = Config.GetCategoryWildSpritePath(category)
+    if not path or path == "" then return false end
+    if uiImage then uiImage:LoadSprite(path) end
+    return true
+end
+
 function MahjongAssets.GetAvatarCount() return Config.GetAvatarCount() end
 function MahjongAssets.GetAvatarPath(idx) return Config.GetAvatarPath(idx) end
 

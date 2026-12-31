@@ -67,10 +67,11 @@ function MahjongDebugCtrl:GetSpecialKinds()
 end
 
 --- 替换：随机把最高层一张牌替换成指定种类的特殊牌；返回被替换的牌 id（nil 表示无候选）
-function MahjongDebugCtrl:ReplaceRandomTopTile(kind)
+-- kind 可为 "category_wild:<分类>" 复合形式（如 "category_wild:bamboo"），无需额外分类参数
+function MahjongDebugCtrl:ReplaceRandomTopTile(kind, category)
     local g = Game()
     if not g then return nil end
-    return g:DebugReplaceRandomTopTile(kind)
+    return g:DebugReplaceRandomTopTile(kind, category)
 end
 
 return MahjongDebugCtrl

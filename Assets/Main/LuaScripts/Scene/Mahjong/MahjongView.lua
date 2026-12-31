@@ -132,7 +132,8 @@ local function SortedTileIds(b)
     return order
 end
 
---- 按牌状态加载牌面：暗牌 → 牌背；任意牌 → 整张任意牌图；星牌 → 整张星牌图；普通牌 → 图案
+--- 按牌状态加载牌面：暗牌 → 牌背；任意牌 → 整张任意牌图；
+--- 分类万能牌 → 整张该分类专属图；星牌 → 整张星牌图；普通牌 → 图案
 -- 配表缺星牌图（kind=star）时回退普通图案，保证仍能看出牌面
 function MahjongView:ApplyTileFace(img, tile)
     if not img or not tile then return end
@@ -140,6 +141,8 @@ function MahjongView:ApplyTileFace(img, tile)
         Assets.LoadBackSprite(img)
     elseif tile.wild then
         Assets.LoadWildSprite(img)
+    elseif tile.categoryWild then
+        Assets.LoadCategoryWildSprite(img, tile.category)
     elseif not (tile.star and Assets.LoadStarSprite(img)) then
         Assets.LoadTileSprite(img, tile.spriteId)
     end
@@ -166,9 +169,10 @@ function MahjongView:CreateTileView(tile)
     self.tileObjects[tile.id] = go
     self.tileImage[tile.id] = face
     tile.view = go
-    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s star=%s wild=%s sibling=%d",
+    DLog("CreateTileView id=%d row=%d col=%d layer=%d sprite=%d faceDown=%s star=%s wild=%s categoryWild=%s category=%s sibling=%d",
         tile.id, tile.row, tile.col, tile.layer, tile.spriteId or 0,
         tostring(tile.faceDown == true), tostring(tile.star == true), tostring(tile.wild == true),
+        tostring(tile.categoryWild == true), tostring(tile.category),
         go.transform:GetSiblingIndex())
     return go
 end

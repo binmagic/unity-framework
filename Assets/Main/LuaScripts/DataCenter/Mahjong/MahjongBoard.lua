@@ -4,7 +4,9 @@
 -- 核心规则（忠实还原 C#）：
 --   1. 一张牌占 2x2 格（左上为 parentCell），可多层叠放
 --   2. 可选牌(free to match)：上方 4 格的 layer+1 无牌；且左 2 格或右 2 格同层无牌
---   3. 可配对：两张 free 牌图案相同（或同组）；任意牌（wild）可与任何牌配对
+--   3. 可配对：两张 free 牌「同分类 + 同图案（或同组）」；
+--      分类万能牌（categoryWild）只与同分类的牌配对；
+--      任意牌（wild）可与任何牌配对；星牌只和星牌配对
 --   4. 填充需保证有解；洗牌需保证重排后有解
 -- 数据结构：tiles = { [id]=tile }；每格 cell.objects[layer]/proxies[layer] 指向 tile
 --]]
@@ -32,6 +34,7 @@ function MahjongBoard.New(levelConfig)
     self.possibleMatches = nil
     self.pairCursor = 0
     self.hintPair = nil
+    self.spriteCategory = {}  -- [spriteId] = category（由玩法层从配表注入；空表时退化为旧规则）
 
     for r = 1, self.vertSize do
         self.cells[r] = {}
@@ -84,6 +87,9 @@ end
 --           因此不进入「可配对 / 提示」统计（避免泄露图案）；入槽后翻面才参与配对。
 -- star：星牌（特殊奖励牌）。只和星牌配对，被消除时额外触发一次「再消一对」。
 -- wild：任意牌（万能牌）。可与任何牌配对（含星牌、另一张任意牌、翻面后的暗牌）；与星牌互斥。
+-- categoryWild：分类万能牌。带 category 属性，只与同分类的牌配对（普通牌 / 同分类分类万能牌）；
+--              与 star / wild 互斥；暗牌可叠加覆盖。
+-- category：普通牌的分类由 spriteId 从配表同步；分类万能牌的 category 是自身所属分类。
 function MahjongBoard:CreateTile(r, c, layer, id)
     local tileId = id or self.nextId
     local tile = {
@@ -92,6 +98,8 @@ function MahjongBoard:CreateTile(r, c, layer, id)
         faceDown = false,
         star = false,
         wild = false,
+        categoryWild = false,
+        category = nil,
         occupied = {}, rawOver = {}, rawLeft = {}, rawRight = {},
         view = nil,
     }
@@ -120,6 +128,32 @@ function MahjongBoard:CreateTile(r, c, layer, id)
 end
 
 function MahjongBoard:GetTile(id) return self.tiles[id] end
+
+--[[ ============ 牌面分类映射 ============ ]]
+-- 玩法层从 mahjong_sprite 配表注入 [spriteId] = category（如 1..9=bamboo）。
+-- 普通牌每次改写 spriteId 后调用 SyncCategory 保持 category 与图案一致，
+-- 保证 FillSprites / 洗牌 / 重排不会破坏「同分类 + 同图案」的可解性。
+function MahjongBoard:SetCategoryMap(map)
+    self.spriteCategory = {}
+    if type(map) == "table" then
+        for sid, cat in pairs(map) do self.spriteCategory[sid] = cat end
+    end
+    for _, id in ipairs(self.tileOrder) do self:SyncCategory(self.tiles[id]) end
+end
+
+function MahjongBoard:GetCategoryForSprite(sid)
+    return self.spriteCategory and self.spriteCategory[sid] or nil
+end
+
+function MahjongBoard:SyncCategory(t)
+    if not t or t.categoryWild then return end
+    t.category = self:GetCategoryForSprite(t.spriteId)
+end
+
+--- 是否「不消耗图案」的特殊牌（星牌 / 任意牌 / 分类万能牌）
+function MahjongBoard.IsSpecialTile(t)
+    return t ~= nil and (t.star == true or t.wild == true or t.categoryWild == true)
+end
 
 function MahjongBoard:RemoveTile(id)
     local tile = self.tiles[id]
@@ -194,11 +228,29 @@ end
 --   1. 在 SPECIAL_KINDS 里加一条
 --   2. 在 ApplySpecialKind 里加对应分支（改牌对象，不是只换贴图）
 --   3. 若该牌有外观差异，在 MahjongView:CreateTileView / RefreshSprites 里按牌字段判断
+-- 分类万能牌按分类展开成独立选项，直接出现在「替换」下拉里（无需额外分类下拉）
 MahjongBoard.SPECIAL_KINDS = {
     { key = "dark", name = "暗牌" },
     { key = "star", name = "星牌" },
     { key = "wild", name = "任意牌" },
+    { key = "category_wild:bamboo", name = "万能牌-条", category = "bamboo" },
+    { key = "category_wild:dots",   name = "万能牌-筒", category = "dots" },
+    { key = "category_wild:symbol", name = "万能牌-万", category = "symbol" },
+    { key = "category_wild:honor",  name = "万能牌-字", category = "honor" },
 }
+--- 分类万能牌未显式指定分类时的兜底分类
+MahjongBoard.DEFAULT_CATEGORY = "bamboo"
+
+--- 解析特殊牌 key：支持 "category_wild:<分类>" 复合形式，
+-- 同时兼容旧调用方式（kind = "category_wild" + 单独 category 参数）
+--@return string 基础 kind
+--@return string|nil 从 key 中解析出的分类
+function MahjongBoard.ParseSpecialKind(kind)
+    if type(kind) ~= "string" then return kind, nil end
+    local base, cat = string.match(kind, "^(category_wild):(.+)$")
+    if base then return base, cat end
+    return kind, nil
+end
 
 --- 特殊牌种类列表（按声明顺序），供 Debug 面板填充下拉
 function MahjongBoard:GetSpecialKinds()
@@ -209,18 +261,26 @@ end
 -- 未知 kind 一律返回 false：候选全放行，最终由 ApplySpecialKind 决定是否真的改动
 function MahjongBoard:HasSpecialKind(t, kind)
     if not t then return false end
-    if kind == "dark" then return t.faceDown == true end
-    if kind == "star" then return t.star == true end
-    if kind == "wild" then return t.wild == true end
+    local base, cat = MahjongBoard.ParseSpecialKind(kind)
+    if base == "dark" then return t.faceDown == true end
+    if base == "star" then return t.star == true end
+    if base == "wild" then return t.wild == true end
+    if base == "category_wild" then
+        return t.categoryWild == true and (cat == nil or t.category == cat)
+    end
     return false
 end
 
 --- 把指定牌替换成某种特殊牌；返回是否真的发生了改动
 -- 已具备该特殊属性的牌不算改动（避免「点了没反应」却提示成功）
--- 星牌与任意牌互斥：替换为其中一种时清掉另一种，保证牌面与规则唯一
-function MahjongBoard:ApplySpecialKind(id, kind)
+-- 星牌、任意牌、分类万能牌三者互斥：替换为其中一种时清掉另两种，保证牌面与规则唯一
+-- kind 支持 "category_wild:<分类>" 复合形式；category 参数可覆盖/补充分类
+function MahjongBoard:ApplySpecialKind(id, kind, category)
     local t = self.tiles[id]
     if not t then return false end
+    local base, keyCat = MahjongBoard.ParseSpecialKind(kind)
+    kind = base
+    category = category or keyCat
     if kind == "dark" then
         if t.faceDown then return false end
         t.faceDown = true
@@ -230,12 +290,25 @@ function MahjongBoard:ApplySpecialKind(id, kind)
         if t.star then return false end
         t.star = true
         t.wild = false
+        t.categoryWild = false
+        self:SyncCategory(t)
         return true
     end
     if kind == "wild" then
         if t.wild then return false end
         t.wild = true
         t.star = false
+        t.categoryWild = false
+        self:SyncCategory(t)
+        return true
+    end
+    if kind == "category_wild" then
+        local cat = category or t.category or MahjongBoard.DEFAULT_CATEGORY
+        if t.categoryWild and t.category == cat then return false end
+        t.categoryWild = true
+        t.category = cat
+        t.star = false
+        t.wild = false
         return true
     end
     return false
@@ -261,6 +334,11 @@ function MahjongBoard:SetStar(id, flag)
     local t = self.tiles[id]
     if not t then return false end
     t.star = flag == true
+    if t.star then
+        t.wild = false
+        t.categoryWild = false
+        self:SyncCategory(t)
+    end
     return true
 end
 
@@ -280,6 +358,11 @@ function MahjongBoard:SetLayerStar(layer, flag)
         local t = self.tiles[id]
         if t.layer == layer and t.star ~= (flag == true) then
             t.star = flag == true
+            if t.star then
+                t.wild = false
+                t.categoryWild = false
+                self:SyncCategory(t)
+            end
             n = n + 1
         end
     end
@@ -291,12 +374,12 @@ end
 --   1. 两张都仍在棋盘上（未移出 excluded）
 --   2. 两张都物理可选（IsFreeToMatch：上方无遮挡且左右至少一侧畅通）
 --   3. 两张都已翻面（暗牌必须先翻开才能参与配对，奖励同样不例外，也不帮玩家翻牌）
---   4. 两张能配对，但**不替玩家消耗任意牌**：只取「自身成对」的对
---      （同图案普通牌 / 星牌 + 星牌 / 任意牌 + 任意牌），避免自动奖励拿走救手资源
---      或制造落单普通牌，破坏「可消类成对」的不变量
+--   4. 两张能配对，但**不替玩家消耗万能牌**：只取「自身成对」的对
+--      （同分类同图案普通牌 / 星牌 + 星牌 / 任意牌 + 任意牌 / 同分类分类万能牌对），
+--      避免自动奖励拿走救手资源或制造落单普通牌，破坏「可消类成对」的不变量
 -- 同一池内随机取一对，避免每次都消同一对。
 -- 找不到合法对时返回 nil —— 奖励落空，静默结束；**不会**降级成「无视遮挡硬消」。
--- 返回 {a = idA, b = idB, spriteId = 普通牌图案，含星牌/任意牌为 0}；找不到返回 nil
+-- 返回 {a = idA, b = idB, spriteId = 普通牌图案，含特殊牌为 0}；找不到返回 nil
 function MahjongBoard:FindBonusPair()
     local free = {}
     for _, id in ipairs(self.tileOrder) do
@@ -310,9 +393,12 @@ function MahjongBoard:FindBonusPair()
         for j = i + 1, #free do
             local a, b = free[i], free[j]
             local pairable = (a.wild and b.wild) or
-                             (not a.wild and not b.wild and self:CanMatch(a, b))
+                             (a.categoryWild and b.categoryWild and a.category == b.category) or
+                             (not a.wild and not b.wild and not a.categoryWild and not b.categoryWild
+                              and self:CanMatch(a, b))
             if pairable then
-                local spriteId = (a.star or b.star or a.wild or b.wild) and 0 or a.spriteId
+                local spriteId = (MahjongBoard.IsSpecialTile(a) or MahjongBoard.IsSpecialTile(b))
+                                 and 0 or a.spriteId
                 cands[#cands + 1] = {a = a.id, b = b.id, spriteId = spriteId}
             end
         end
@@ -395,7 +481,11 @@ function MahjongBoard:SetWild(id, flag)
     local t = self.tiles[id]
     if not t then return false end
     t.wild = flag == true
-    if t.wild then t.star = false end
+    if t.wild then
+        t.star = false
+        t.categoryWild = false
+        self:SyncCategory(t)
+    end
     return true
 end
 
@@ -415,29 +505,106 @@ function MahjongBoard:SetLayerWild(layer, flag)
         local t = self.tiles[id]
         if t.layer == layer and t.wild ~= (flag == true) then
             t.wild = flag == true
-            if t.wild then t.star = false end
+            if t.wild then
+                t.star = false
+                t.categoryWild = false
+                self:SyncCategory(t)
+            end
             n = n + 1
         end
     end
     return n
 end
 
---- 配对键：任意牌 / 星牌各自成一类（仅供分组与显示用）；真正的配对判定必须用 CanMatch
-function MahjongBoard.MatchKey(t)
-    if t and t.wild then return "wild" end
-    if t and t.star then return "star" end
-    return t and t.spriteId or 0
+--[[ ============ 分类万能牌（只与同分类消除） ============ ]]
+-- 分类万能牌规则：
+--   1. 自带 category（如 bamboo 条 / dots 筒 / symbol 万 / honor 字），整张显示该分类专属牌面
+--   2. 不关心具体图案，只与**同分类**的牌配对：同分类普通牌、同分类的另一张分类万能牌；
+--      不同分类的分类万能牌 / 普通牌不能消；星牌无分类，也不与分类万能牌消
+--   3. 全万能牌（wild）可与任何牌消除，包括分类万能牌（见 CanMatch）
+--   4. 与 star / wild 互斥；暗牌可叠加覆盖
+--   5. 不消耗图案：与星牌 / 任意牌共用「特殊牌不参与图案重排」的口径
+
+--- 是否分类万能牌
+function MahjongBoard:IsCategoryWild(t)
+    return t ~= nil and t.categoryWild == true
 end
 
---- 能否配对：任意牌可与任何牌配对（含星牌和另一张任意牌）；
---- 否则星牌只和星牌配对，普通牌按 spriteId 或 groupId 配对
+--- 设置单张牌的分类万能牌状态；category 指定所属分类
+function MahjongBoard:SetCategoryWild(id, flag, category)
+    local t = self.tiles[id]
+    if not t then return false end
+    if flag == true then
+        t.categoryWild = true
+        t.category = category or t.category or MahjongBoard.DEFAULT_CATEGORY
+        t.star = false
+        t.wild = false
+    else
+        t.categoryWild = false
+        self:SyncCategory(t)
+    end
+    return true
+end
+
+--- 当前分类万能牌张数
+function MahjongBoard:GetCategoryWildCount()
+    local n = 0
+    for _, id in ipairs(self.tileOrder) do
+        if self.tiles[id].categoryWild then n = n + 1 end
+    end
+    return n
+end
+
+--- 把指定层的所有牌设为分类万能牌 / 普通牌；返回被改动的张数
+-- flag=true 时 category 不同也算改动，便于 Debug 直接切换最高层的分类
+function MahjongBoard:SetLayerCategoryWild(layer, flag, category)
+    local cat = category or MahjongBoard.DEFAULT_CATEGORY
+    local n = 0
+    for _, id in ipairs(self.tileOrder) do
+        local t = self.tiles[id]
+        if t.layer == layer then
+            if flag == true then
+                if not t.categoryWild or t.category ~= cat then
+                    self:SetCategoryWild(id, true, cat)
+                    n = n + 1
+                end
+            elseif t.categoryWild then
+                self:SetCategoryWild(id, false)
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
+--- 配对键：任意牌 / 星牌 / 分类万能牌各自成一类（仅供分组与显示用）；
+--- 普通牌按「分类:图案」分组；真正的配对判定必须用 CanMatch
+function MahjongBoard.MatchKey(t)
+    if not t then return 0 end
+    if t.wild then return "wild" end
+    if t.categoryWild then return "cw:" .. tostring(t.category or "") end
+    if t.star then return "star" end
+    return tostring(t.category or "") .. ":" .. tostring(t.spriteId)
+end
+
+--- 能否配对（统一口径）：
+---   1. 全万能牌（wild）可与任何牌配对
+---   2. 分类万能牌只与同分类的牌配对（普通牌 / 同分类分类万能牌）
+---   3. 星牌只和星牌配对
+---   4. 普通牌必须「同分类 + 同图案」；两侧都无分类时退化为仅同图案
+-- 注意：普通牌只认 spriteId，不再有 groupId 兜底 —— 牌槽记录不带 groupId，
+-- Lua 里 nil ~= 0 and nil == nil 会让不同图案的同分类牌误判为可消。
 function MahjongBoard:CanMatch(t1, t2)
     if not t1 or not t2 or t1 == t2 then return false end
     if t1.id ~= nil and t2.id ~= nil and t1.id == t2.id then return false end
     if t1.wild or t2.wild then return true end
-    -- 星牌只和星牌配对，不与普通牌配对
+    if t1.categoryWild or t2.categoryWild then
+        if not t1.category or not t2.category then return false end
+        return t1.category == t2.category
+    end
     if t1.star or t2.star then return t1.star == true and t2.star == true end
-    return t1.spriteId == t2.spriteId or (t1.groupId ~= 0 and t1.groupId == t2.groupId)
+    if t1.category ~= t2.category then return false end
+    return t1.spriteId == t2.spriteId
 end
 
 -- 所有可行配对（忠实还原 PossibleMatches）
@@ -518,18 +685,36 @@ function MahjongBoard:ShuffleTable(t)
 end
 
 -- 填充图案：按上层优先两两张分配，保证可解（对标 SetMahjongSprites）
--- 星牌 / 任意牌不消耗图案：只为普通牌分配图案；若特殊牌数为奇数（无法自身成对），
--- 最后一张退回普通牌，保持「普通牌数为偶数、特殊牌成对」的构造性可解前提
+-- 特殊牌（星牌 / 任意牌 / 分类万能牌）不消耗图案：只为普通牌分配图案；
+-- 星牌 / 任意牌须总数为偶数，分类万能牌须**每个分类内**为偶数（同分类才能自身成对），
+-- 落单者退回普通牌，保持「普通牌数为偶数、特殊牌成对」的构造性可解前提
 function MahjongBoard:FillSprites(themeSpriteCount)
-    local specials = {}
+    local specials, cwByCat = {}, {}
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
-        if t.star or t.wild then specials[#specials + 1] = id end
+        if MahjongBoard.IsSpecialTile(t) then
+            if t.categoryWild and t.category then
+                local list = cwByCat[t.category] or {}
+                list[#list + 1] = id
+                cwByCat[t.category] = list
+            else
+                specials[#specials + 1] = id
+            end
+        end
+    end
+    for _, ids in pairs(cwByCat) do
+        if #ids % 2 ~= 0 then
+            self:SetCategoryWild(ids[#ids], false)
+            ids[#ids] = nil
+        end
+        for _, id in ipairs(ids) do specials[#specials + 1] = id end
     end
     if #specials % 2 ~= 0 then
         local t = self.tiles[specials[#specials]]
         t.star = false
         t.wild = false
+        t.categoryWild = false
+        self:SyncCategory(t)
         specials[#specials] = nil
     end
     local half = (#self.tileOrder - #specials) / 2
@@ -540,7 +725,7 @@ function MahjongBoard:FillSprites(themeSpriteCount)
     end
     self:ShuffleTable(pool)
     for _, id in ipairs(self.tileOrder) do self.tiles[id].excluded = false end
-    -- 星牌 / 任意牌不参与图案分配：先标 excluded 让 GetFreeToFill 跳过
+    -- 特殊牌不参与图案分配：先标 excluded 让 GetFreeToFill 跳过
     for _, id in ipairs(specials) do self.tiles[id].excluded = true end
     for i = 1, half do
         local free = self:GetFreeToFill()
@@ -552,6 +737,8 @@ function MahjongBoard:FillSprites(themeSpriteCount)
         t1.excluded = true; t2.excluded = true
         t1.spriteId, t2.spriteId = pool[i][1], pool[i][2]
         t1.groupId, t2.groupId = 0, 0
+        self:SyncCategory(t1)
+        self:SyncCategory(t2)
     end
     for _, id in ipairs(self.tileOrder) do self.tiles[id].excluded = false end
     self:CalcPossibleMatches()
@@ -574,21 +761,22 @@ function MahjongBoard:CanShuffle()
 end
 
 -- 重排图案（对应 ShuffleGridSprites / HardShuffle）
--- 星牌 / 任意牌不消耗图案：只重排普通牌的图案，特殊牌位置与标记都不动
+-- 特殊牌不消耗图案：只重排普通牌的图案，特殊牌位置与标记都不动
 function MahjongBoard:ShuffleSprites()
-    -- 收集现有图案对（星牌 / 任意牌不参与）
+    -- 收集现有图案对（特殊牌不参与）
     local pairsList = {}
     local used = {}
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
-        if t.star or t.wild then used[id] = true end
+        if MahjongBoard.IsSpecialTile(t) then used[id] = true end
     end
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
         if not used[id] then
             for _, oid in ipairs(self.tileOrder) do
                 local o = self.tiles[oid]
-                if oid ~= id and not used[oid] and not o.star and not o.wild and self:CanMatch(t, o) then
+                if oid ~= id and not used[oid] and not MahjongBoard.IsSpecialTile(o)
+                   and self:CanMatch(t, o) then
                     pairsList[#pairsList + 1] = {t.spriteId, o.spriteId}
                     used[id] = true; used[oid] = true
                     break
@@ -598,10 +786,9 @@ function MahjongBoard:ShuffleSprites()
     end
     self:ShuffleTable(pairsList)
     for _, id in ipairs(self.tileOrder) do self.tiles[id].excluded = false end
-    -- 星牌 / 任意牌标 excluded：不接收图案，也不被消耗图案
+    -- 特殊牌标 excluded：不接收图案，也不被消耗图案
     for _, id in ipairs(self.tileOrder) do
-        local t = self.tiles[id]
-        if t.star or t.wild then t.excluded = true end
+        if MahjongBoard.IsSpecialTile(self.tiles[id]) then self.tiles[id].excluded = true end
     end
     local ok = true
     for _, pr in ipairs(pairsList) do
@@ -611,6 +798,8 @@ function MahjongBoard:ShuffleSprites()
         t1.excluded = true; t2.excluded = true
         t1.spriteId, t2.spriteId = pr[1], pr[2]
         t1.groupId, t2.groupId = 0, 0
+        self:SyncCategory(t1)
+        self:SyncCategory(t2)
     end
     for _, id in ipairs(self.tileOrder) do self.tiles[id].excluded = false end
     self:CalcPossibleMatches()
@@ -627,7 +816,8 @@ function MahjongBoard:Snapshot(score, combo)
         tiles[#tiles + 1] = {id = id, row = t.row, col = t.col, layer = t.layer,
                              spriteId = t.spriteId, groupId = t.groupId,
                              faceDown = t.faceDown == true, star = t.star == true,
-                             wild = t.wild == true}
+                             wild = t.wild == true, categoryWild = t.categoryWild == true,
+                             category = t.category}
     end
     return {score = score, combo = combo or 0, tiles = tiles}
 end
@@ -652,6 +842,8 @@ function MahjongBoard:Restore(snapshot)
             t.faceDown = rec.faceDown == true
             t.star = rec.star == true
             t.wild = rec.wild == true
+            t.categoryWild = rec.categoryWild == true
+            t.category = rec.categoryWild and rec.category or self:GetCategoryForSprite(rec.spriteId)
         end
     end
     for _, id in ipairs(self.tileOrder) do self:CacheRawBlockers(self.tiles[id]) end
@@ -800,7 +992,7 @@ function MahjongBoard:RefreshTopLayerSprites(themeSpriteCount, externalSprites)
     local ids = {}
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
-        if t.layer == top and not t.star and not t.wild then ids[#ids + 1] = id end
+        if t.layer == top and not MahjongBoard.IsSpecialTile(t) then ids[#ids + 1] = id end
     end
     local slots = #ids
     if slots == 0 then return 0 end
@@ -809,7 +1001,7 @@ function MahjongBoard:RefreshTopLayerSprites(themeSpriteCount, externalSprites)
     local rest = {}
     for _, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
-        if t.layer ~= top and not t.star and not t.wild then
+        if t.layer ~= top and not MahjongBoard.IsSpecialTile(t) then
             local s = t.spriteId
             rest[s] = (rest[s] or 0) + 1
         end
@@ -839,6 +1031,7 @@ function MahjongBoard:RefreshTopLayerSprites(themeSpriteCount, externalSprites)
         local t = self.tiles[id]
         t.spriteId = assign[i]
         t.groupId = 0
+        self:SyncCategory(t)
     end
     self:RecalcAfterRemoval()
     return slots
@@ -852,8 +1045,9 @@ function MahjongBoard:GetTileCount() return #self.tileOrder end
 -- 注意：暗牌只改牌背显示，不影响可解性；星牌自成一类且只和星牌配对，
 --       单张替换会让星牌成单、原图案缺一张（Debug 工具不保证可解，正式生成需成对给星牌）；
 --       任意牌可与任何牌配对，单张替换不会造成配对缺口
+-- kind 支持 "category_wild:<分类>" 复合形式，也可传 "category_wild" + category 参数
 -- 返回被替换的牌 id；无候选返回 nil
-function MahjongBoard:ReplaceRandomTopTile(kind)
+function MahjongBoard:ReplaceRandomTopTile(kind, category)
     local top = self:GetTopLayer()
     if top == nil then return nil end
     local ids = {}
@@ -866,7 +1060,7 @@ function MahjongBoard:ReplaceRandomTopTile(kind)
     end
     if #ids == 0 then return nil end
     local pick = ids[math.random(#ids)]
-    if not self:ApplySpecialKind(pick, kind) then return nil end
+    if not self:ApplySpecialKind(pick, kind, category) then return nil end
     self:RecalcAfterRemoval()
     return pick
 end
@@ -878,16 +1072,16 @@ function MahjongBoard:RecalcAfterRemoval()
 end
 
 -- 仅重排剩余普通牌的图案（保留每张图案数量；牌槽中的部分牌不受影响）
--- 星牌 / 任意牌不消耗图案：特殊牌的位置与标记都不动，只重排普通牌的 spriteId
+-- 特殊牌不消耗图案：特殊牌的位置与标记都不动，只重排普通牌的 spriteId
 -- prioritySprites：牌槽中已有图案，优先放到当前可选牌位置，保证可继续配到
 function MahjongBoard:ShuffleRemaining(prioritySprites)
     local count = #self.tileOrder
     if count == 0 then return end
-    -- 普通牌在 tileOrder 中的下标（星牌 / 任意牌不参与重排）
+    -- 普通牌在 tileOrder 中的下标（特殊牌不参与重排）
     local normalIdx = {}
     for i, id in ipairs(self.tileOrder) do
         local t = self.tiles[id]
-        if not t.star and not t.wild then normalIdx[#normalIdx + 1] = i end
+        if not MahjongBoard.IsSpecialTile(t) then normalIdx[#normalIdx + 1] = i end
     end
     local n = #normalIdx
     if n == 0 then return end
@@ -899,20 +1093,20 @@ function MahjongBoard:ShuffleRemaining(prioritySprites)
 
     -- 把牌槽里已有图案优先换到当前可选牌上
     -- 暗牌排在明牌之后：玩家看不见暗牌图案，优先把可配的牌放到看得见的位置
-    -- 星牌 / 任意牌不能靠重排 spriteId 改善（牌面与图案无关），直接跳过
+    -- 特殊牌不能靠重排 spriteId 改善（牌面与图案无关），直接跳过
     if prioritySprites and #prioritySprites > 0 then
         local idxOf = {}
         for i = 1, n do idxOf[self.tileOrder[normalIdx[i]]] = i end
         local free = {}
         for _, t in ipairs(self:GetRevealedFreeTiles()) do
-            if not t.star and not t.wild then free[#free + 1] = t end
+            if not MahjongBoard.IsSpecialTile(t) then free[#free + 1] = t end
         end
         for _, t in ipairs(self:GetFreeTiles()) do
-            if t.faceDown and not t.star and not t.wild then free[#free + 1] = t end
+            if t.faceDown and not MahjongBoard.IsSpecialTile(t) then free[#free + 1] = t end
         end
         local usedPos = {}
         for _, rec in ipairs(prioritySprites) do
-            if not rec.star and not rec.wild then
+            if not MahjongBoard.IsSpecialTile(rec) then
                 local fi = nil
                 for i, sid in ipairs(sprites) do
                     if sid == rec.spriteId then fi = i; break end
@@ -934,7 +1128,9 @@ function MahjongBoard:ShuffleRemaining(prioritySprites)
     end
 
     for i = 1, n do
-        self.tiles[self.tileOrder[normalIdx[i]]].spriteId = sprites[i]
+        local t = self.tiles[self.tileOrder[normalIdx[i]]]
+        t.spriteId = sprites[i]
+        self:SyncCategory(t)
     end
     self:RecalcAfterRemoval()
 end
