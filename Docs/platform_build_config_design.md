@@ -1,7 +1,7 @@
 # 配置驱动的多平台打包设计（8 档位）
 
 > 状态：🟢 设计定稿（2026-12-28），第一档 `taptap_minigame` 同步落地实现；2026-12-29 新增第 8 档 `windows_official`（见 §9）；
-> 2026-12-30 按「操作分类」重构 Build 菜单（见 §15，**§15 为当前菜单的唯一权威说明**，§11/§13/§14 中的旧菜单路径为历史记录）
+> 2026-12-30 补齐第 1 档 `android_official` 的切平台 + 打包链路（见 §16）；2026-12-30 按「操作分类」重构 Build 菜单（见 §15，**§15 为当前菜单的唯一权威说明**，§11/§13/§14 中的旧菜单路径为历史记录）；2026-12-30 新增 `Build/打包配置/*`（打包配置编辑器，见 §15.4）
 > 父级：[minigame_plan.md](./minigame_plan.md) §1.1 / §1.2 · [minigame_technical_design.md](./minigame_technical_design.md) §3.2 / §3.3
 > 相关：[taptap_implementation_plan.md](./taptap_implementation_plan.md) · [taptap_export_report.md](./taptap_export_report.md) · [minigame_progress.md](./minigame_progress.md)
 > 代码落点：`Assets/Editor/PlatformBuild/` · `Tools/build_platform.sh`
@@ -16,7 +16,7 @@
 
 | # | targetKey | 含义 | 构建族 |
 |---|---|---|---|
-| 1 | `android_official` | Android 原生 APK/AAB（官方包） | A 原生 App |
+| 1 | `android_official` | Android 原生 APK（官方包，无第三方平台 SDK） | A 原生 App |
 | 2 | `ios_official` | iOS 原生 IPA（官方包） | A 原生 App |
 | 3 | `taptap_app` | TapTap 平台游戏（原生 APK/IPA 上架 TapTap 渠道） | A 原生 App |
 | 4 | `wechat_minigame` | 微信小游戏 | B WebGL 小游戏 |
@@ -101,6 +101,7 @@
 | | `taptapBuildDescription` | string | 对齐 `ProjectConf.buildDescription` |
 | | `taptapDevelopBuild` / `taptapScriptDebugging` | bool | 对齐 `CompileOptions` |
 | 原生专属 | `androidKeystoreName` / `androidKeyaliasName` | string | 发布签名，由外部注入密码，不进配置资产 |
+| | `androidNativeSdk` | bool | Android 原生 SDK（`com.sdkmanager.SdkListener`）注入口径：`true`=正式包（外部构建注入，出包校验 dex 必须含该类，缺失报错）；`false`=测试包（dex 不校验，运行时缺类自动装配 `PlatformAndroidStub` 受控降级，登录/支付/广告显式失败、游戏流程可用）。调试签名构建一律按测试包处理。manifest 记 `nativeSdk: full/stub` |
 | | `iosTeamId` | string | Apple 签名 Team ID；描述文件/证书由 Xcode 环境提供 |
 
 > 密码、AppSecret、`session_key`、keystore 密码一律不进配置资产、不进日志；签名密码由构建机环境变量或 CI secret 注入。
@@ -109,7 +110,7 @@
 
 | targetKey | buildTarget | packageSet | defineSymbols | appId / 渠道 | ready | 阻塞 |
 |---|---|---|---|---|---|---|
-| `android_official` | Android | `base` | （沿用现有 Android 宏） | 待定 | false | 缺包名、keystore、发布构建器 |
+| `android_official` | Android | `base` | （沿用现有 Android 宏） | 无（官方直发） | true | 已实跑出包（IL2CPP + ARM64，`com.readygo.lm`，见 §16.4） |
 | `ios_official` | iOS | `base` | （沿用现有 iOS 宏） | 待定 | false | 缺 Bundle ID、Apple 签名、发布构建器 |
 | `taptap_app` | Android + iOS | `base` + TapSDK | `TAPTAP_APP` | `1224861`（商店 AppID 待核实） | false | 需另接 TapSDK Unity 插件、渠道参数与原生签名 |
 | `wechat_minigame` | WebGL | `wechat` | `WECHAT_MINIGAME;MINIGAME` | 待定 | false | P0 XLua undefined symbol；`WeChatMiniGameBuilder` 需改走官方转换 |
@@ -451,7 +452,7 @@ error CS0103: The name 'Tap' does not exist in the current context
 
 | 落点 | 说明 |
 |---|---|
-| `Build/Platform/切换到/<n>. <displayName>`、`Build/Platform/构建/<n>. <displayName>` | `[InitializeOnLoadMethod]` 里按 `BuildTargets.asset` 反射调 `UnityEditor.Menu.AddMenuItem` 动态注册；档位增删改**不需要改代码**。`构建` 项的 validate 函数按 `ready` 置灰 |
+| `Build/Platform/切换到/<n>. <displayName>`、`Build/Platform/构建/<n>. <displayName>` | `[InitializeOnLoadMethod]` 里先挂 `AssemblyReloadEvents.beforeAssemblyReload`，再用 `EditorApplication.delayCall` 延后一帧按 `BuildTargets.asset` 反射调 `UnityEditor.Menu.AddMenuItem` 动态注册（等原生菜单填充完成，避免被覆盖）；档位增删改**不需要改代码**。`构建` 项的 validate 函数按 `ready` 置灰 |
 | `Build/Platform/8. 平台档位面板…` | `PlatformSwitchWindow`：动态菜单的**降级出口**（`Menu.AddMenuItem` 是 internal API，签名随版本可能变，反射失败只打一条 Warning）+ 增强视图（就绪状态 / blockers / 当前档位 / 隔离状态 / 还原基线） |
 | `Build/Platform/9. 还原 ProjectSettings 基线` | 切回第一次切换前的宏 / bundleId / productName / 平台插件配置；用完即删基线，避免「还原后又被旧基线覆盖」。活动构建目标不还原（与宏是两件事） |
 | `Tools/switch_platform.sh` | 新增批处理步骤：`-executeMethod PlatformSwitcher.SwitchFromCommandLine -buildTargetKey <key>`，**与菜单/面板走同一个 `SwitchTo`**，脚本切换与菜单切换效果一致 |
@@ -462,7 +463,7 @@ error CS0103: The name 'Tap' does not exist in the current context
 |---|---|
 | `baseline.json` | 第一次切换前的 ProjectSettings 关键字段 + `MiniGameConfig.asset` 全文 |
 | `current.json` | 当前档位（面板顶栏显示；脚本可读） |
-| `menus.txt` | 上一次注册的菜单路径，用于跨域重载后清掉改名遗留的死菜单 |
+| `menus.txt` | 当前域已注册的菜单路径；域卸载前 `beforeAssemblyReload` 会自行 `RemoveMenuItem` 并写空。只有异常退出没走到钩子时才可能残留旧路径，由下一个域启动时补删一次 |
 
 ### 11.5 未验证与待办
 
@@ -507,6 +508,9 @@ error CS0103: The name 'Tap' does not exist in the current context
 
 已提供示例：`Tools/platform_hooks/WindowsOfficial.py` —— 复核活动目标是 Standalone 系列、
 Standalone 组宏里没有小游戏符号泄漏（否则 Windows 包会连带编译平台 SDK）、打印产物目录。
+`Tools/platform_hooks/AndroidOfficial.py`（2026-12-30 随 Android 官包接入新增）同口径：复核 Android 组无小游戏宏泄漏、
+Android `applicationIdentifier` 非空且非 `com.DefaultCompany.*`、`androidUseCustomKeystore`、签名密码环境变量与运行时风险，
+只告警返回 0（详见 §16）。
 
 ### 12.3 默认档位改为 Windows
 
@@ -704,6 +708,7 @@ Unity 按后者覆盖前者，值相同时看不出问题，但只改一处会�
 | `校验检查` | 现在配置/集合/平台包/服务是否正常？ | 否（只读） |
 | `环境配置` | 怎么维护集合、配置资产、平台包隔离与基线？ | 是（维护类） |
 | `产物归档` | 怎么归档上一版产物？ | 是（文件搬运） |
+| `打包配置` | 怎么改 BuildTargets.asset 里的档位字段？ | 是（写配置资产） |
 
 ### 15.2 完整菜单树（含优先级）
 
@@ -738,6 +743,7 @@ Build/环境配置/                           [4000~4999]
   1. 还原 ProjectSettings 基线              4100
   2. 生成/刷新 BuildTargets.asset          4110
   3. 给全部平台包打隔离补丁（按注册表）         4120
+  4. 调试签名（仅测试，Android 官方包）        4130  (勾选开关，SessionState；等价 -allowDebugSigning)
   Package 集合/
     Base (no platform SDK)               4200
     WeChat                               4210
@@ -746,15 +752,122 @@ Build/环境配置/                           [4000~4999]
     4399                                 4240
 Build/产物归档/                           [5000~5999]
   1. 仅归档上一版产物（不构建）              5100
+Build/打包配置/                           [6000~6999]
+  0. 打包配置编辑器（BuildTargets.asset）…  6000  (BuildTargetConfigWindow，按档位编辑字段)
+  1..8. <displayName>                    6101..6108 (动态，打开编辑器并定位到该档位)
+  9. 在 Inspector 中打开 BuildTargets.asset 6900
 ```
 
 优先级分段写入 `PlatformSwitcher.RefreshMenus()` 头部注释，新增静态菜单项时沿用所在分类的号段，避免依赖 Unity 默认优先级 1000 导致分类顺序错乱。
 
 ### 15.3 动态菜单与迁移
 
-- 动态注册入口仍为 `PlatformSwitcher.RefreshMenus()`（`[InitializeOnLoadMethod]`），路径由 `Build/Platform/切换到/*`、`Build/Platform/构建/*`
+- 动态注册入口仍为 `PlatformSwitcher.RefreshMenus()`（`[InitializeOnLoadMethod]` 经 `EditorApplication.delayCall` 延后触发），路径由 `Build/Platform/切换到/*`、`Build/Platform/构建/*`
   改为 `Build/切换平台/*`、`Build/构建出包/*`；档位列表仍来自 `BuildTargets.asset`，增删改档位不改代码。
 - 旧路径记在 `Library/PlatformSwitch/menus.txt`，`RefreshMenus()` 会先用 `UnityEditor.Menu.RemoveMenuItem` 逐条清理再注册新路径；
   反射失败时降级为 `Build/切换平台/9. 平台档位面板…`，并打一条 Warning。
+- **跨域 GC handle 修复**：原生 `MenuController` 持有注册时传入的委托句柄，拖到下一个域再 `RemoveMenuItem` 会报
+  `Release of invalid GC handle. The handle is from a previous domain. The release operation is skipped.`（栈在 `RefreshMenus` 的清理循环）。
+  现在改为：当前域在 `AssemblyReloadEvents.beforeAssemblyReload` 里自行 `RemoveMenuItem` 并把 `menus.txt` 写空；同域重复刷新只删本域
+  `s_registeredPaths`；`menus.txt` 非空仅视为上次异常退出的一次性残留，补删一次后清空。
 - **批处理入口未变**：`-buildTargetKey` / `PlatformSwitcher.SwitchFromCommandLine` / `PlatformBuildRunner.BuildFromCommandLine`
   与 `Tools/*.sh` 全部不受菜单路径调整影响；代码与脚本中的用户提示文案同步指向新路径。
+
+### 15.4 打包配置编辑器（`Build/打包配置/*`）
+
+`BuildTargets.asset` 的图形化编辑入口（`Assets/Editor/PlatformBuild/BuildTargetConfigWindow.cs`）：
+
+- 左侧档位列表（● 就绪 / ○ 未就绪），右侧按 `BuildTargetConfig.cs` 的 `[Header]` 分组渲染全部字段（`SerializedObject` + `PropertyField`）；
+  `buildTargetName` / `packageSet` / `orientation` / `taptapAssetLoadType` 为下拉，其余为原生字段控件。
+- 顶部工具条：`保存`（`SetDirty` + `SaveAssets` 后调 `PlatformSwitcher.RefreshMenus()`，档位名 / `ready` 变化立刻反映到
+  `Build/切换平台/*` 与 `Build/构建出包/*`）、`校验全部档位配置`（同 `Build/校验检查/1`）、`在 Inspector 中打开资产`、`刷新动态菜单`。
+- 实时字段校验：每帧 `ApplyModifiedProperties` 后调 `BuildTargetConfig.Validate()` + `targetKey` 唯一性，问题以 Error 框列在窗口底部；
+  Package 集合 / 平台包隔离 / 旧配置源一致性等运行期检查仍走 `Build/校验检查/1`。
+- Android 档位额外显示「Android 签名状态」只读面板（keystore 文件是否存在、两个密码环境变量是否设置）与「调试签名」开关
+  （即 `PlatformBuildRunner.DebugSigningEnabled`，与 `Build/环境配置/4. 调试签名` 同一个开关）。
+- 只写 `BuildTargets.asset`，不切平台、不构建、不写 `ProjectSettings`；关闭窗口不自动保存（有未保存修改时保存按钮显示 `*`）。
+- 动态菜单 `Build/打包配置/<n>. <displayName>` 走 `PlatformSwitcher.MenuEntry.OnEditConfig` → `BuildTargetConfigWindow.Open(key)`；
+  档位面板每行也新增「编辑配置」按钮。
+
+## 16. Android 官方包接入（2026-12-30）
+
+> 对应流程：[BuildPakcage.md](../BuildPakcage.md) §3 · 进度：[minigame_progress.md](./minigame_progress.md) §1.13
+> 口径：**无第三方平台 SDK 的 Android 官方原生 APK**。TapTap 平台游戏（`taptap_app`，Android+iOS 双端 + TapSDK）是另一档位，不能混用本档位。
+
+### 16.1 产品边界：三种「Android」不能混用
+
+| 目标 | 产物 | Unity 目标 | Package 集合 | 渠道 | 本期 |
+|---|---|---|---|---|---|
+| ① Android 官方包 | `.apk`（发布 keystore 签名） | `Android` | `base` | `Official` | ✅ 本档位 `android_official` |
+| ② TapTap 平台游戏（原生） | 渠道 SDK 下的 APK / IPA | `Android+iOS` | `taptap_app`（回退 `base`） | `TapTap` | ❌ 沿用 `taptap_app`，不复用本档位 |
+| ③ Android 小游戏 / WebGL | 仍是 WebGL 小游戏包 | `WebGL` | `taptap` / `wechat` / … | 对应渠道 | 沿用各自小游戏档位，与本档位无关 |
+
+`BuildTargetConfig.Validate()` 对 `android_official` 强制：`buildTargetName = Android`、`runtimeKind = Android`、`clientForm = APK`、`distributionChannel = Official`、`packageSet = base`、`bundleId` 非空且为合法 Android 包名、`outputDir` 非空——防止把渠道版 / 双端包塞进官方档位。
+
+### 16.2 已落地（代码）
+
+| 层 | 落点 | 说明 |
+|---|---|---|
+| 配置模型 | `BuildTargetConfig.cs` | `Validate()` 新增 Android 段校验（目标 / runtimeKind / clientForm / 渠道 / packageSet=base / bundleId 合法非空 / outputDir 非空）；包名校验复用 `AndroidBuildStep.IsAndroidPackageName`（同程序集 `internal`） |
+| 配置资产 | `BuildTargetCatalog.cs` / `BuildTargets.asset` | 第 1 档：`Android` / `base` / 无专属宏 / `outputDir=../AndroidBuild` / `ready=true` / `blockers` 空 / `bundleId=com.readygo.lm` / `androidKeystoreName=D:/Unity Projects/LastZ/readygo_lm.keystore` / `androidKeyaliasName=survival` |
+| Runner | `PlatformBuildRunner.cs` | `ResolveStep` 注册 `AndroidBuildStep`；`CollectArtifacts` 新增 `ClientForm.APK` 分支（扫描 `*.apk` / `*.aab` / `*.zip`，条目为「文件名\|字节数\|sha256」）；`TryGetBuildTarget(Group)` 原已支持 `Android`；`ParseKey` 原已有 `android` 简写；`NativePlayerSettings` / `ApplyNativePlayerSettings` 原已覆盖 Android（横竖屏 / keystore + alias / 环境变量密码 / `useCustomKeystore`） |
+| 构建步骤 | `AndroidBuildStep.cs`（新增） | 见 §16.3 |
+| 资源桥接 | `XAssetResourceBuild.cs` | `FindMissingLuaAssets` 改为先收集清单文本再委托新增的 `FindMissingLuaAssetsInManifests(IEnumerable<string>)`，供 APK 内 `assets/AssetBundles/` 清单文本（不在磁盘目录）复用同一解析口径；`Prepare` 的 Android 分支（`useBytecode = true`，走字节码）原已存在；2026-12-30 实跑后 Android 运行时库统一 Lua 5.3.4，`XLuaMenu` 按活动目标改选 `luac534.exe`（5.3.4） |
+| 平台钩子 | `Tools/platform_hooks/AndroidOfficial.py`（新增） | 复核 `buildTargetName == Android`、`packageSet == base`、Android 组无小游戏宏泄漏、`ProjectSettings.asset` 的 Android `applicationIdentifier` 非空且非 `com.DefaultCompany.*`、`androidUseCustomKeystore`、签名密码环境变量提示、产物目录提示、运行时风险提示；**只读复核 + 提示，只告警、返回 0，不改任何文件** |
+| 外部编排 | `Tools/build_platform.sh` | 头部说明补 Android 档位（Android Build Support、签名密码环境变量、产物 `../AndroidBuild/*.apk`、R1 体检自动跳过非 WebGL）；逻辑原已通用（`unity_cli_target("Android") → "Android"`、`ready_keys()` 读配置、白名单副作用还原） |
+
+### 16.3 `AndroidBuildStep` 执行顺序
+
+1. 档位判定（只接受 `AndroidOfficial`）；
+2. Package 集合守卫：`PackageSetValidator.HasUnisolatedPlatformSdk()` 为真则拒绝（给 `switch_package_set.sh base` / `vendor_platform_package.sh taptap` 两条出路）；
+3. `context.OutputDir` 非空；
+4. `buildTargetName` 只接受 `Android`；
+5. `BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Android, target)` 缺失 → 报「未安装 Android Build Support 模块（含 Android SDK / NDK / OpenJDK）」；
+6. 包名：非空 → `IsAndroidPackageName` → 拒绝 `com.DefaultCompany.` 前缀 → `PlayerSettings.GetApplicationIdentifier(Android)` 必须等于配置 `bundleId`（防 `ApplySettings` 未生效）；
+7. 发布签名：`androidKeystoreName` / `androidKeyaliasName` 成对非空 → keystore 文件存在且 >0 → `useCustomKeystore` 为真 → 环境变量 `UNITY_ANDROID_KEYSTORE_PASS` / `UNITY_ANDROID_KEYALIAS_PASS` 均非空 → 把 keystore 绝对路径写进 `PlayerSettings.Android.keystoreName`（由 Runner 快照还原）；
+8. 脚本后端 × 架构 × XLua 插件：`Mono2x` 且含 `arm64-v8a`/`x86` → 报「Mono 只支持 ARMv7，需 IL2CPP 或只勾 ARMv7」；每个勾选 ABI 必须存在 `Assets/Plugins/Android/libs/<abi>/libxlua.so` 且非空；
+9. 切活动构建目标到 `Android`；
+10. `XAssetResourceBuild.Prepare(target)`（Android 走 Lua 5.3.4 字节码，`XLuaMenu` 按活动目标选 `Tools/LuaC/luac534.exe`）；
+11. 启用场景非空；
+12. `EditorUserBuildSettings.buildAppBundle` 为真则临时置 false（本档位只出 APK，结束复位）；
+13. `BuildPipeline.BuildPlayer` → 报告非 `Succeeded` 报错并 `AppendReportErrors`；
+14. 产物校验（`ValidateArtifacts`，以 `ZipArchive` 打开 APK）：每个 ABI 的 `lib/<abi>/libxlua.so` 存在且 >0；`assets/AssetBundles/` 下文件数 > 0；该目录顶层非 `.version`/`.bundle` 条目文本经 `FindMissingLuaAssetsInManifests` 校验含 Lua 入口脚本；
+15. 写入 `context.Messages`：产物目录 / 安装包名与字节数 / 包名 / 版本 / versionCode / 目标 / 架构 / 后端 / 签名 alias / Unity 版本 / 耗时，以及运行时注意项。
+
+`Execute` 用 `try/finally` 复位 `buildAppBundle` 与活动构建目标（与 `WindowsBuildStep` 同口径）。
+
+### 16.4 实跑结果与剩余待办（2026-12-30）
+
+- **已实跑出包**：本机 Unity `2022.3.62f3c1` 的 PlaybackEngines 实测含 Android Build Support（`AndroidPlayer/NDK` 23.1.7779620、`SDK` build-tools 34.0.0 / platforms 33-35、`OpenJDK`、`Variations/{il2cpp,mono}`、`il2cpp.exe`）。`AndroidOfficial` 实跑成功：`Build Finished, Result: Success`，`D:/Unity Projects/AndroidBuild/MyUnity.apk`（61,040,031 B，sha256 `e5e677c7…5034`），`build-manifest.json` `result=SUCCESS`，耗时 440.4s。
+- **配置已填齐**：`android_official` `ready=true`、`bundleId=com.readygo.lm`、`androidKeystoreName=D:/Unity Projects/LastZ/readygo_lm.keystore`、`androidKeyaliasName=survival`（仓库外绝对路径，不入库；密码走 `UNITY_ANDROID_KEYSTORE_PASS` / `UNITY_ANDROID_KEYALIAS_PASS`）。
+- **后端与架构**：`ProjectSettings.asset` 改 `scriptingBackend.Android=1`（IL2CPP）、`AndroidTargetArchitectures=2`（仅 ARM64）、`AndroidMinSdkVersion=22→26`（AVPro Video 构建期强制 API 26+，否则 `BuildPlayer` 直接 `BuildFailedException`）。APK 内 `lib/` 仅 `arm64-v8a`（含 `libil2cpp.so`、`libxlua.so` 6,377,072 B、`libunity.so`）；`aapt2 dump badging` → `package name='com.readygo.lm' versionCode='1' versionName='0.1.0' sdkVersion:'26' targetSdkVersion:'35'`；`apksigner verify --print-certs` → SHA-256 `622bb0bf…12a4`，与 `survival` 指纹一致。
+- **Lua 字节码版本**：并发工作已把 Android `libxlua.so` 换为 Lua 5.3.4，而 `Tools/LuaC/luac.exe` 仍 5.4.6 → 已用本机 MSVC + `lua-5.3.4` 源码自编 `Tools/LuaC/luac534.exe`（`Lua 5.3.4`），`XLuaMenu` 按活动构建目标选编译器：Android/Win64/WSA → `luac534.exe`，iOS/macOS/Linux → `luac.exe`，WebGL/Win32 仍源码拷贝；APK 内 `assets/AssetBundles/` 的 LuaTxt 字节码头 `1b4c7561 53 00 1993`（Lua 5.3）。
+- **构建副作用**：7 个 `Assets/AVProVideo/Runtime/Plugins/Android/libs/x86/*.meta` 被 Unity 重写为 2022 格式（非白名单），已 `git checkout` 还原；`Assets/StreamingAssets/AssetBundles/` 已还原删除。
+- **运行时风险 → 受控降级（2026-12-31 落地）**：`SDKManager.Initialize` 在 `#elif UNITY_ANDROID` 装配 `new PlatformAndroid("com.sdkmanager.SdkListener")`；`PlatformAndroid : AndroidJavaProxy, IPlatformNative` 依赖原生类 `com.sdkmanager.SdkListener`（仓库内无 Java 源 / jar）。2026-12-31 Pixel 8 真机实测：APK 未注入该类时 `AndroidJavaProxy` 构造抛 `ClassNotFoundException`，`GameEntry.Init` 无捕获直接崩/黑屏。已修复：装配点 try/catch → 缺类装配 `PlatformAndroidStub`（新文件，口径对齐 `PlatformStandalone`：启动门禁放行、登录/支付/原生数据显式失败回调）；`SDKManager.IsShowLogoOk` 同步修复降级下 `Android?.Call` 的 NRE 并放行；`VersionCode` 空值兜底 "1"。能出 APK ≠ 登录/支付/广告可用（正式包需注入 SDK）。
+- **测试包 / 正式包区分（2026-12-31 追加，档位字段 `androidNativeSdk`）**：`false`=测试包（当前 `android_official` 建档值）：`ValidateArtifacts` 不做 dex 校验，运行时缺类自动降级；`true`=正式包：`AndroidBuildStep.ValidateArtifacts` 校验 APK `classes*.dex` 必须含 `Lcom/sdkmanager/SdkListener;`（外部构建注入，缺失报错拦在出包阶段）；调试签名构建一律按测试包处理；`build-manifest.json` 记 `nativeSdk: full/stub`。参考 `D:/Unity Projects/LastZ`：其 Android 包全部经外部 gradle 流水线（`unity_build_script.py` → `PublishTool.BuildAndroidDev/BuildAndroid` 导出 → `assembleDebug/assembleRelease`），原生 SDK 在 gradle 层注入、Unity 工程内同样没有；测试/正式区分用 `FINAL_RELEASE` 宏 + `BuildOptions.Development` + `__LOG` 宏 + 测试包名——本工程把这一区分收进配置字段 + dex 门禁，语义等价。
+- **剩余待办**：降级修复后真机重验（重新出包安装）；AAB 出包（`buildAppBundle` 当前强制关闭）；渠道原生包（`taptap_app` 仍 `ready=false`）；`bundleId` 若需 `com.readygo.lm.debug` 改档位配置即可；正式包发布流水线接入时把 `androidNativeSdk` 翻 `true` 并在外部构建注入 SDK。
+- **调试签名（仅测试，2026-12-30 追加）**：默认口径不变（发布签名守卫双点：`ApplyNativePlayerSettings` 与 `AndroidBuildStep` 第 3 步，绝不静默回落）。新增显式 opt-in 开关：
+  - 批处理：`-allowDebugSigning`（`PlatformBuildRunner.BuildFromCommandLine` → `Build(..., allowDebugSigning)` → `ApplySettings(..., debugSigning)`），`Tools/build_platform.sh` 透传 `--allow-debug-signing`。
+  - 编辑器：`PlatformBuildRunner.DebugSigningEnabled`（`SessionState`，默认关、跨域重载存活、关闭/重启编辑器后回到关闭），菜单 `Build/环境配置/4. 调试签名（仅测试，Android 官方包）` 与 `PlatformSwitchWindow` 勾选框共用；`BuildByKey` 仅对 `AndroidOfficial` 应用。
+  - 行为：`ApplyNativePlayerSettings` 清空 `PlayerSettings.Android.keystoreName` / `keyaliasName` 并置 `useCustomKeystore=false`、不读密码环境变量（快照还原）；`AndroidBuildStep` 跳过发布签名守卫并再守一道 `useCustomKeystore=false`；APK 名 `ResolveApkName` 追加 `-debug` 后缀（`MyUnity-debug.apk`，不覆盖发布包）；`ArchivePreviousArtifacts` 在调试签名构建时跳过归档（不把 `AndroidBuild/` 里的发布 APK 挪走）；`build-manifest.json` 记 `signingMode=debug`（默认 `release`）；`context.Messages` 与日志显式告警「仅测试不可上架」；非 `AndroidOfficial` 档位传 `-allowDebugSigning` 直接报错拒绝。
+  - 尚未在 Unity 实跑验证（本轮未启动 Unity）。
+
+### 16.5 命令
+
+```bash
+# 预检（不构建；当前应返回「成功（仅校验）」）
+./Tools/build_platform.sh AndroidOfficial --validate-only --skip-switch --no-clean
+
+# 干跑（打印切集合与 Unity 命令）
+./Tools/build_platform.sh AndroidOfficial --dry-run
+
+# 真实出包（已实跑通过；产物在 ../AndroidBuild/MyUnity.apk；密码走环境变量）
+UNITY_ANDROID_KEYSTORE_PASS=123456 UNITY_ANDROID_KEYALIAS_PASS=123456 \
+  ./Tools/build_platform.sh AndroidOfficial --skip-switch --no-clean --version 0.1.0
+
+# 仅测试不发布：显式调试签名（不要求发布 keystore / 密码环境变量；产物 ../AndroidBuild/MyUnity-debug.apk，manifest signingMode=debug）
+./Tools/build_platform.sh AndroidOfficial --allow-debug-signing --skip-switch --no-clean
+```
+
+编辑器内等价入口：动态菜单 `Build/切换平台/1. Android 官方包` 与 `Build/构建出包/1. Android 官方包`（未 `ready` 时构建项置灰）。
+仅测试不发布：菜单 `Build/环境配置/4. 调试签名（仅测试，Android 官方包）` 勾选，或 `Build/切换平台/9. 平台档位面板…` 勾选「调试签名」后构建（`PlatformBuildRunner.DebugSigningEnabled`，会话级，默认关闭；不勾选时保持发布签名口径）。

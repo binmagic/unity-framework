@@ -2,6 +2,7 @@
  * [INPUT]: 依赖 IPlatformNative 各平台实现(Editor/Android/iOS/WebGL/Standalone)、AnalyticsEvent/HelpManager，依赖 GameEntry 的 Event/Data/GlobalData/Setting 做回调分发
  * [OUTPUT]: 对外提供 SDKManager，统一登录/支付/打点/推送/剪贴板/设备信息等原生能力入口与原生回调事件的分发处理(HandleEvent)
  * [POS]: Framework SDK 子系统的门面(实现 IGameController)，按编译宏择一注入平台实现——屏蔽平台差异对上提供统一 SDK 接口，由 GameEntry.Sdk 持有
+ *        Android 真机缺原生 SDK（com.sdkmanager.SdkListener）时装配 PlatformAndroidStub 受控降级，IsShowLogoOk 等启动门禁放行，绝不卡死主线程
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
 using System;
@@ -30,7 +31,19 @@ public class SDKManager : IGameController
 #if UNITY_EDITOR
         Platform = new PlatformEditor();
 #elif UNITY_ANDROID
-        Platform = new PlatformAndroid("com.sdkmanager.SdkListener");
+        // 受控降级（对齐 PlatformStandalone 口径）：正式包由外部构建注入原生 SDK（com.sdkmanager.SdkListener），
+        // 测试包/未注入包上 AndroidJavaProxy 构造会抛 ClassNotFoundException——此前无捕获直接杀死主线程（真机必崩）。
+        // 缺类时改装配 PlatformAndroidStub：游戏流程放行，登录/支付/原生数据显式失败。
+        try
+        {
+            Platform = new PlatformAndroid("com.sdkmanager.SdkListener");
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[SDKManager] Android 原生 SDK 缺失（" + e.Message + "），装配 PlatformAndroidStub 受控降级；" +
+                             "登录/支付/广告不可用，游戏流程正常。测试包忽略本告警；正式包需在外部构建注入 SDK");
+            Platform = new PlatformAndroidStub();
+        }
 #elif UNITY_IOS
         Platform = new PlatformIOS();
 #elif UNITY_WEBGL && MINIGAME_4399
@@ -60,7 +73,9 @@ public class SDKManager : IGameController
             VersionCode = "1";
 #endif
 #elif UNITY_ANDROID && !UNITY_WEBGL
+       // 降级包（PlatformAndroidStub）无原生版本号通道，返回空；兜底 "1"（PushNoticeManager 等会把它塞进 JSON）
        VersionCode = Platform.GetDataFromNative("PM_getVersionCode", "");
+       if (string.IsNullOrEmpty(VersionCode)) VersionCode = "1";
 #elif UNITY_WEBGL
        VersionCode = "1";
 #elif UNITY_STANDALONE
@@ -959,11 +974,19 @@ public class SDKManager : IGameController
 
     public bool IsShowLogoOk()
     {
-        bool? ret = true;
 #if UNITY_ANDROID && !UNITY_EDITOR && !UNITY_WEBGL
-        ret = Android?.Call<bool>("IsShowLogoOk");
+        // 降级包（Platform 非 PlatformAndroid，如 PlatformAndroidStub）无原生 Splash 门禁，直接放行；
+        // 原实现 Android?.Call<bool> 在降级时 Android 为 null → ret 变 null → ret.Value 抛 NRE 卡死启动。
+        var platformAndroid = Platform as PlatformAndroid;
+        if (platformAndroid == null)
+        {
+            return true;
+        }
+        bool? ret = platformAndroid.Call<bool>("IsShowLogoOk");
+        return ret.GetValueOrDefault(true);
+#else
+        return true;
 #endif
-        return ret.Value;
     }
 
     public bool IsShowEuropeanUnionPrivacy()

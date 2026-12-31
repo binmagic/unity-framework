@@ -1,8 +1,9 @@
 /**
- * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep / MiniGame4399Step / WindowsBuildStep
+ * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / BuildContext / IBuildStep / PackageSetValidator / TapTapMiniGameStep / MiniGame4399Step / AndroidBuildStep / WindowsBuildStep
  * [OUTPUT]: 对外提供 PlatformBuildRunner：菜单 Build/校验检查/*、Build/环境配置/*、Build/构建出包/*、Build/产物归档/*
  *          与批处理入口 BuildFromCommandLine(-buildTargetKey ...)
  *          + BuildByKey(key)（动态菜单「构建出包/*」与档位面板的入口，与批处理共用 Build()）
+ *          调试签名开关：批处理 -allowDebugSigning / 编辑器 DebugSigningEnabled（显式 opt-in，仅 AndroidOfficial，仅测试不可上架）
  * [POS]: 配置驱动多平台打包的唯一入口：校验配置与集合 → 快照并应用宏/PlayerSettings → 分派 IBuildStep → 产物校验与 manifest → 还原设置
  *        档位数量不写死：新增平台 = 配置资产加一条 + ResolveStep 注册一个 IBuildStep；未知 buildTargetName 直接报错，不回落 WebGL
  *        「切平台」不在这里：统一走 PlatformSwitcher.SwitchTo（动态菜单 Build/切换平台/*），本类只负责构建语义（临时应用 + 快照还原）
@@ -66,8 +67,9 @@ public static class PlatformBuildRunner
     }
 
     // ===== 说明：档位级「切换 / 构建」入口已统一到动态菜单 =====
-    // Build/切换平台/* 与 Build/构建出包/* 由 PlatformSwitcher.RefreshMenus() 按 BuildTargets.asset 生成，
-    // 走的是 PlatformSwitcher.SwitchTo（切换，持久）与 PlatformBuildRunner.BuildByKey（构建，快照还原）。
+    // Build/切换平台/*、Build/构建出包/* 与 Build/打包配置/* 由 PlatformSwitcher.RefreshMenus() 按 BuildTargets.asset 生成，
+    // 走的是 PlatformSwitcher.SwitchTo（切换，持久）、PlatformBuildRunner.BuildByKey（构建，快照还原）
+    // 与 BuildTargetConfigWindow.Open（编辑该档位配置）。
     // 旧的硬编码入口（菜单 5 构建 Windows、6/7 只切活动构建目标）已删除：
     //   · 菜单 5 与动态「构建/Windows 官方独立客户端」完全重复；
     //   · 菜单 6/7 只切 EditorUserBuildSettings.activeBuildTarget，不应用该档位的宏 / bundleId / productName /
@@ -78,7 +80,11 @@ public static class PlatformBuildRunner
     /// <summary>
     /// 批处理入口：-buildTargetKey &lt;key&gt; [-configPath &lt;asset&gt;] [-appId &lt;id&gt;]
     /// [-outputDir &lt;dir&gt;] [-buildVersion &lt;x.y.z&gt;] [-keepArchives &lt;n&gt;] [-validateOnly]
+    /// [-allowDebugSigning]
     /// 注意：不能用 -version（Unity 内置参数，会打印版本后直接退出）
+    /// -allowDebugSigning：显式 opt-in 的调试签名（仅 android_official）：用 Unity 调试 keystore 签名，
+    /// 不读发布 keystore / 密码环境变量；产物名带 -debug 后缀、manifest 记 signingMode=debug；仅测试，不可上架。
+    /// 不传该参数时保持原口径：必须发布 keystore + 环境变量，绝不静默回落调试签名。
     /// </summary>
     public static void BuildFromCommandLine()
     {
@@ -117,12 +123,13 @@ public static class PlatformBuildRunner
             string versionOverride = GetArgValue("-buildVersion");
             string outputOverride = GetArgValue("-outputDir");
             bool validateOnly = HasArg("-validateOnly");
+            bool allowDebugSigning = HasArg("-allowDebugSigning");
             if (!string.IsNullOrEmpty(appIdOverride)) config.appId = appIdOverride;
             if (!string.IsNullOrEmpty(versionOverride)) config.appVersion = versionOverride;
             if (!string.IsNullOrEmpty(outputOverride)) config.outputDir = outputOverride;
 
             BuildContext context;
-            List<string> problems = Build(config, appIdOverride, versionOverride, outputOverride, validateOnly, out context);
+            List<string> problems = Build(config, appIdOverride, versionOverride, outputOverride, validateOnly, out context, allowDebugSigning);
             if (problems.Count > 0)
             {
                 Debug.LogError("[PlatformBuildRunner] 失败:\n- " + string.Join("\n- ", problems.ToArray()));
@@ -145,12 +152,27 @@ public static class PlatformBuildRunner
         }
     }
 
-    /// <summary>统一构建流程；返回空列表 = 成功</summary>
+    /// <summary>统一构建流程；返回空列表 = 成功。allowDebugSigning 为显式 opt-in 的调试签名（仅 android_official）</summary>
     public static List<string> Build(
         BuildTargetConfig config, string appIdOverride, string versionOverride,
-        string outputDirOverride, bool validateOnly, out BuildContext context)
+        string outputDirOverride, bool validateOnly, out BuildContext context,
+        bool allowDebugSigning = false)
     {
         context = BuildContext.Create(config, appIdOverride, versionOverride, outputDirOverride);
+        context.AllowDebugSigning = allowDebugSigning;
+        if (allowDebugSigning && config.targetKey != BuildTargetKey.AndroidOfficial)
+        {
+            return new List<string>
+            {
+                "档位 " + config.targetKey + " 不支持 -allowDebugSigning（调试签名仅对 android_official 开放）"
+            };
+        }
+        if (allowDebugSigning)
+        {
+            Debug.LogWarning("[PlatformBuildRunner] 已显式启用调试签名（-allowDebugSigning）：Android 将使用 Unity 调试 keystore 签名，" +
+                             "产物仅用于测试，不可上架、不可覆盖安装发布包");
+            context.Messages.Add("[调试签名] 已显式启用 -allowDebugSigning：产物使用 Unity 调试 keystore 签名，仅测试用，不可上架");
+        }
 
         // 命令行覆盖只作用于内存副本；校验必须针对覆盖后的最终配置
         BuildTargetConfig effective = config.Clone();
@@ -184,7 +206,7 @@ public static class PlatformBuildRunner
         try
         {
             // 构建路径允许读环境变量里的签名密码（临时写入，快照还原）；切换路径走 ApplySettings(config) 不写密码
-            problems = ApplySettings(effective, true);
+            problems = ApplySettings(effective, true, allowDebugSigning);
             if (problems.Count > 0) return problems;
 
             if (validateOnly)
@@ -208,10 +230,24 @@ public static class PlatformBuildRunner
         }
     }
 
+    // ===== 编辑器侧调试签名开关（显式 opt-in，默认关；仅 android_official 生效） =====
+
     /// <summary>
-    /// 按档位名走一遍完整构建（供动态菜单 / 档位面板调用，等价于 -buildTargetKey &lt;key&gt;）。
-    /// 与批处理入口共用 Build()，因此宏应用、快照还原、产物校验、manifest 口径完全一致。
+    /// 编辑器菜单 / 档位面板的「调试签名」开关（默认 false）。
+    /// 打开后，编辑器内点「构建」等价于批处理加 -allowDebugSigning：Android 用 Unity 调试 keystore 签名，
+    /// 不读发布 keystore / 密码环境变量；产物仅测试，不可上架。不持久化到配置资产，仅编辑器会话级（SessionState 跨域重载存活），关闭/重启编辑器后回到默认（关闭）。
     /// </summary>
+    public static bool DebugSigningEnabled
+    {
+        get { return SessionState.GetBool(DebugSigningSessionKey, false); }
+        set { SessionState.SetBool(DebugSigningSessionKey, value); }
+    }
+
+    private const string DebugSigningSessionKey = "PlatformBuildRunner.DebugSigningEnabled";
+
+    /// <summary>按档位名走一遍完整构建（供动态菜单 / 档位面板调用，等价于 -buildTargetKey &lt;key&gt;）。
+    /// 与批处理入口共用 Build()，因此宏应用、快照还原、产物校验、manifest 口径完全一致。
+    /// 编辑器侧调试签名由 DebugSigningEnabled 显式控制（默认关闭）。</summary>
     public static List<string> BuildByKey(BuildTargetKey key, out BuildContext context)
     {
         BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(key);
@@ -224,7 +260,24 @@ public static class PlatformBuildRunner
                 "配置里没有档位 " + key + "（请先执行 Build/环境配置/2. 生成/刷新 BuildTargets.asset）"
             };
         }
-        return Build(config, null, null, null, false, out context);
+        // 调试签名开关只对 android_official 生效：其它档位即使开关打开也按默认口径构建
+        bool debugSigning = DebugSigningEnabled && key == BuildTargetKey.AndroidOfficial;
+        return Build(config, null, null, null, false, out context, debugSigning);
+    }
+
+    /// <summary>显式指定是否调试签名的重载（供测试或未来入口使用；仅 android_official 接受 true）</summary>
+    public static List<string> BuildByKey(BuildTargetKey key, bool allowDebugSigning, out BuildContext context)
+    {
+        BuildTargetConfig config = BuildTargetCatalog.LoadOrDefault().Find(key);
+        if (config == null)
+        {
+            context = new BuildContext();
+            return new List<string>
+            {
+                "配置里没有档位 " + key + "（请先执行 Build/环境配置/2. 生成/刷新 BuildTargets.asset）"
+            };
+        }
+        return Build(config, null, null, null, false, out context, allowDebugSigning);
     }
 
     // ===== 产物归档（§7 第 7 条） =====
@@ -244,6 +297,10 @@ public static class PlatformBuildRunner
     /// </summary>
     private static string ArchivePreviousArtifacts(BuildContext context)
     {
+        // 调试签名（-allowDebugSigning）产物名带 -debug 后缀、不会覆盖发布 APK，也不该把发布 APK 挪走：
+        // 仅测试用，跳过归档，避免一次测试把 AndroidBuild/ 里的发布包归档走
+        if (context.AllowDebugSigning) return "[归档] 调试签名构建跳过产物归档（不移动已有发布 APK）";
+
         int keep = DefaultKeepArchives;
         string keepArg = GetArgValue("-keepArchives");
         if (!string.IsNullOrEmpty(keepArg))
@@ -547,6 +604,7 @@ public static class PlatformBuildRunner
     {
         switch (key)
         {
+            case BuildTargetKey.AndroidOfficial: return new AndroidBuildStep();
             case BuildTargetKey.TapTapMiniGame: return new TapTapMiniGameStep();
             case BuildTargetKey.MiniGame4399: return new MiniGame4399Step();
             case BuildTargetKey.WindowsOfficial: return new WindowsBuildStep();
@@ -883,19 +941,26 @@ public static class PlatformBuildRunner
     /// 构建要的是临时生效 + 快照还原，两者必须用同一份实现，否则会出现「切换后的状态」与「构建时的状态」不一致。
     /// allowSecrets：只有构建路径传 true（读环境变量里的签名密码临时写入）；切换路径不写密码，
     /// 否则密码会随 ProjectSettings 一起被提交。
+    /// debugSigning：显式 opt-in 的调试签名（仅 android_official，仅构建路径）：不写发布 keystore、不读密码环境变量，
+    /// 并强制 PlayerSettings.Android.useCustomKeystore=false 让 Unity 用调试 keystore 签名。
     /// </summary>
     internal static List<string> ApplySettings(BuildTargetConfig config)
     {
-        return ApplySettings(config, false);
+        return ApplySettings(config, false, false);
     }
 
-    internal static List<string> ApplySettings(BuildTargetConfig config, bool allowSecrets)
+    internal static List<string> ApplySettings(BuildTargetConfig config, bool allowSecrets, bool debugSigning = false)
     {
         List<string> problems = new List<string>();
         BuildTargetGroup group;
         if (!TryGetBuildTargetGroup(config.buildTargetName, out group))
         {
             problems.Add("未知 buildTargetName: " + config.buildTargetName + "（不静默回落到 WebGL）");
+            return problems;
+        }
+        if (debugSigning && config.targetKey != BuildTargetKey.AndroidOfficial)
+        {
+            problems.Add("档位 " + config.targetKey + " 不支持调试签名（仅 android_official）");
             return problems;
         }
         string current = PlayerSettings.GetScriptingDefineSymbolsForGroup(group) ?? "";
@@ -972,7 +1037,7 @@ public static class PlatformBuildRunner
         // 原生（Android / iOS）设置：横竖屏 / Team ID / keystore + alias。
         // 只有 Android / iOS 系目标才碰，避免把移动端设置写进 WebGL / Standalone 档位。
         if (NativePlayerSettings.IsMobileTarget(config.buildTargetName))
-            ApplyNativePlayerSettings(config, allowSecrets, problems);
+            ApplyNativePlayerSettings(config, allowSecrets, problems, debugSigning);
 
         // 桌面 PlayerSettings（分辨率 / 全屏 / 窗口 / 后台运行 / 图标）：
         // 开关关闭时完全不碰工程现状；打开时切换与构建都按档位覆盖（构建路径由 SettingsSnapshot 还原）。
@@ -1125,8 +1190,11 @@ public static class PlatformBuildRunner
     /// keystore / alias / teamId 留空 = 不改这一项（保持工程现状）；keystore 非空时才打开 useCustomKeystore。
     /// 密码只在 allowSecrets（构建路径）为 true 时从环境变量读，且构建结束由 NativePlayerSettings 快照还原；
     /// 切换路径不写密码，避免密码随 ProjectSettings 一起被提交。
+    /// debugSigning=true（显式 opt-in，仅 android_official 构建路径）：不写发布 keystore / alias / 密码、不读环境变量，
+    /// 并强制 useCustomKeystore=false，让 Unity 用自带调试 keystore 签名（仅测试，不可上架）。
     /// </summary>
-    internal static void ApplyNativePlayerSettings(BuildTargetConfig config, bool allowSecrets, List<string> problems)
+    internal static void ApplyNativePlayerSettings(BuildTargetConfig config, bool allowSecrets, List<string> problems,
+        bool debugSigning = false)
     {
         try
         {
@@ -1143,7 +1211,24 @@ public static class PlatformBuildRunner
                 (PlayerSettings.iOS.appleDeveloperTeamID ?? "") != config.iosTeamId)
                 PlayerSettings.iOS.appleDeveloperTeamID = config.iosTeamId;
 
-            if (isAndroid && !string.IsNullOrEmpty(config.androidKeystoreName))
+            if (isAndroid && debugSigning)
+            {
+                // 调试签名：清掉发布 keystore / alias 并关闭 useCustomKeystore，让 Unity 用调试 keystore 签名。
+                // 不读密码环境变量、不写密码；构建结束由 NativePlayerSettings 快照还原原值。
+                if (!string.IsNullOrEmpty(PlayerSettings.Android.keystoreName))
+                    PlayerSettings.Android.keystoreName = "";
+                if (!string.IsNullOrEmpty(PlayerSettings.Android.keyaliasName))
+                    PlayerSettings.Android.keyaliasName = "";
+                if (!string.IsNullOrEmpty(PlayerSettings.Android.keystorePass))
+                    PlayerSettings.Android.keystorePass = "";
+                if (!string.IsNullOrEmpty(PlayerSettings.Android.keyaliasPass))
+                    PlayerSettings.Android.keyaliasPass = "";
+                if (PlayerSettings.Android.useCustomKeystore)
+                    PlayerSettings.Android.useCustomKeystore = false;
+                Debug.LogWarning("[PlatformBuildRunner] 调试签名模式（-allowDebugSigning）：已清除发布 keystore/alias 并关闭 " +
+                                 "useCustomKeystore，Unity 将使用调试 keystore 签名（仅测试，不可上架）");
+            }
+            else if (isAndroid && !string.IsNullOrEmpty(config.androidKeystoreName))
             {
                 if ((PlayerSettings.Android.keystoreName ?? "") != config.androidKeystoreName)
                     PlayerSettings.Android.keystoreName = config.androidKeystoreName;
@@ -1165,15 +1250,18 @@ public static class PlatformBuildRunner
                         problems.Add("档位 " + config.targetKey + " 配置了 androidKeystoreName，但环境变量 " +
                                      (keystorePass.Length == 0 ? "UNITY_ANDROID_KEYSTORE_PASS " : "") +
                                      (keyaliasPass.Length == 0 ? "UNITY_ANDROID_KEYALIAS_PASS " : "") +
-                                     "未设置，无法签名（密码刻意不进配置资产，避免入库泄密）");
+                                     "未设置，无法签名（密码刻意不进配置资产，避免入库泄密）。" +
+                                     "仅测试不发布可显式加 -allowDebugSigning（编辑器：勾选调试签名），用 Unity 调试 keystore 出包");
                     }
                 }
             }
 
             Debug.Log("[PlatformBuildRunner] 已应用原生 PlayerSettings: orientation=" + want +
                       " / teamId=" + (string.IsNullOrEmpty(config.iosTeamId) ? "（不改）" : "已写") +
-                      " / keystore=" + (string.IsNullOrEmpty(config.androidKeystoreName) ? "（不改）" : "已写") +
-                      (allowSecrets ? " / 密码=从环境变量读取" : " / 密码=不写（切换路径）"));
+                      " / keystore=" + (debugSigning ? "调试签名（已清空发布 keystore）"
+                          : string.IsNullOrEmpty(config.androidKeystoreName) ? "（不改）" : "已写") +
+                      (debugSigning ? " / 密码=不读取（调试签名）"
+                          : allowSecrets ? " / 密码=从环境变量读取" : " / 密码=不写（切换路径）"));
         }
         catch (Exception e)
         {
@@ -1200,8 +1288,15 @@ public static class PlatformBuildRunner
         m.result = "SUCCESS";
         m.buildTargetName = config.buildTargetName ?? "";
         m.clientForm = config.clientForm.ToString();
+        // Android 签名模式：调试签名（-allowDebugSigning）显式标注，防止把测试包当发布包上传
+        if (config.targetKey == BuildTargetKey.AndroidOfficial)
+        {
+            m.signingMode = context.AllowDebugSigning ? "debug" : "release";
+            // Android 原生 SDK 口径：调试签名一律按测试包（stub）记录；正式签名按档位配置记录
+            m.nativeSdk = (context.AllowDebugSigning || !config.androidNativeSdk) ? "stub" : "full";
+        }
 
-        m.artifacts = CollectArtifacts(config, m.outputDir);
+        m.artifacts = CollectArtifacts(config, m.outputDir, context.AllowDebugSigning);
         m.messages = context.Messages.ToArray();
 
         context.ManifestPath = Path.Combine(m.outputDir, ManifestFileName);
@@ -1213,8 +1308,10 @@ public static class PlatformBuildRunner
     /// <summary>
     /// 按目标类型扫描产物，条目格式统一为「相对名|字节数|sha256」。
     /// 目录条目（Windows 的 *_Data）只记聚合字节数，sha256 记 "-"。
+    /// 调试签名构建（debugSigning）只收集 *-debug.apk / *.aab / *.zip：同目录里可能还留着上一版发布 APK，
+    /// 不能把它记成这次调试构建的产物。
     /// </summary>
-    private static string[] CollectArtifacts(BuildTargetConfig config, string outputDir)
+    private static string[] CollectArtifacts(BuildTargetConfig config, string outputDir, bool debugSigning = false)
     {
         List<string> artifacts = new List<string>();
         if (!Directory.Exists(outputDir)) return artifacts.ToArray();
@@ -1235,6 +1332,23 @@ public static class PlatformBuildRunner
                 artifacts.Add(name + "/|" + DirectorySize(dir) + "|-");
             }
 
+            foreach (string zip in Directory.GetFiles(outputDir, "*.zip", SearchOption.TopDirectoryOnly))
+                artifacts.Add(ArtifactEntry(Path.GetFileName(zip), zip));
+
+            return artifacts.ToArray();
+        }
+
+        if (config.clientForm == ClientForm.APK)
+        {
+            // Android 原生产物：<productName>.apk（+ 外部步骤可能补打的 zip / aab）
+            foreach (string apk in Directory.GetFiles(outputDir, "*.apk", SearchOption.TopDirectoryOnly))
+            {
+                // 调试签名构建只认 *-debug.apk，避免把同目录的发布 APK 记进本次 manifest
+                if (debugSigning && !apk.EndsWith("-debug.apk", StringComparison.OrdinalIgnoreCase)) continue;
+                artifacts.Add(ArtifactEntry(Path.GetFileName(apk), apk));
+            }
+            foreach (string aab in Directory.GetFiles(outputDir, "*.aab", SearchOption.TopDirectoryOnly))
+                artifacts.Add(ArtifactEntry(Path.GetFileName(aab), aab));
             foreach (string zip in Directory.GetFiles(outputDir, "*.zip", SearchOption.TopDirectoryOnly))
                 artifacts.Add(ArtifactEntry(Path.GetFileName(zip), zip));
 

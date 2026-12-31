@@ -18,18 +18,18 @@ MonoBehaviour:
     clientForm: 1
     distributionChannel: 0
     displayName: "Android \u5B98\u65B9\u5305"
-    ready: 0
-    blockers: "\u7F3A\u5305\u540D / \u53D1\u5E03 keystore / \u539F\u751F\u6784\u5EFA\u5668"
+    ready: 1
+    blockers:
     buildTargetName: Android
     packageSet: base
     defineSymbols: 
     appId: 
     developerId: 
     appVersion: 0.1.0
-    bundleId: 
+    bundleId: com.readygo.lm
     productName: 
     orientation: 0
-    outputDir: 
+    outputDir: ../AndroidBuild
     uploadScript: 
     taptapAssetLoadType: 1
     taptapCdn: 
@@ -38,8 +38,9 @@ MonoBehaviour:
     taptapBuildDescription: 
     taptapDevelopBuild: 0
     taptapScriptDebugging: 0
-    androidKeystoreName: 
-    androidKeyaliasName: 
+    androidKeystoreName: "D:/Unity Projects/LastZ/readygo_lm.keystore"
+    androidKeyaliasName: survival
+    androidNativeSdk: 0
     iosTeamId: 
     m4399SdkVersion: 2.0.1
     m4399SdkFile: {fileID: 0}

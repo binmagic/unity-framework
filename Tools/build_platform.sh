@@ -5,11 +5,12 @@
 #   Tools/build_platform.sh <targetKey> [--validate-only] [--app-id <id>] [--version <x.y.z>]
 #                           [--output-dir <dir>] [--config-path <asset>] [--dry-run]
 #                           [--skip-switch] [--no-clean] [--no-pre-switch] [--no-rollback]
+#                           [--allow-debug-signing]
 #   Tools/build_platform.sh --all-ready [--validate-only] [--dry-run]
 #   Tools/build_platform.sh <targetKey> --archive-only [--output-dir <dir>] [--keep-archives <n>]
 #
 # 说明：
-# - targetKey 见 BuildTargets.asset（当前 8 档位，含 WindowsOfficial）；可传枚举名（TapTapMiniGame）或下划线写法
+# - targetKey 见 BuildTargets.asset（当前 8 档位，含 AndroidOfficial / WindowsOfficial）；可传枚举名（TapTapMiniGame）或下划线写法
 #   （taptap_minigame），未知档位会列出配置里现有的全部档位
 # - Package 集合**每次都按档位的 packageSet 切**（与编辑器菜单 / switch_platform.sh 同口径）：
 #   用 Packages/minigame/manifest.<set>.json 覆盖 Packages/manifest.json 并删 packages-lock.json。
@@ -31,8 +32,13 @@
 # - 构建失败时自动把 Package 集合切回切换前的状态（--no-rollback 可关闭）
 # - 构建成功后跑 R1 符号体检（Tools/wasm_symbol_check.py）；默认只告警，--strict-symbol-check 才阻断
 #   （出包本身有价值：可归档、可验证流水线）；上传侧的硬门禁在 Tools/taptap_upload.sh
-# - R1 符号体检只对 WebGL 构建目标执行；Windows（StandaloneWindows64）等原生产物不含 wasm，脚本会自动跳过
+# - R1 符号体检只对 WebGL 构建目标执行；Windows（StandaloneWindows64）/ Android 等原生产物不含 wasm，脚本会自动跳过
 # - Windows 档位需在 Windows 构建机上用 Git Bash 执行（Unity 走 Windows Hub 路径，产物在 <outputDir>）
+# - Android 档位（AndroidOfficial）需 Unity 安装 Android Build Support 模块（含 Android SDK / NDK / OpenJDK）；
+#   发布签名密码走环境变量 UNITY_ANDROID_KEYSTORE_PASS / UNITY_ANDROID_KEYALIAS_PASS（不进配置资产），产物为 <outputDir>/*.apk
+#   仅测试不发布可显式加 --allow-debug-signing：用 Unity 调试 keystore 签名，不要求发布 keystore / 密码环境变量；
+#   产物名带 -debug 后缀、manifest 记 signingMode=debug；仅测试，不可上架（不传该参数绝不静默回落调试签名）
+#   运行时 SDKManager 仍走 PlatformAndroid（依赖原生类 com.sdkmanager.SdkListener，仓库未包含），登录/支付/广告不可用
 # - 真实上传不在此脚本内执行；出包后按 build-manifest.json 调对应上传脚本
 
 set -euo pipefail
@@ -61,8 +67,9 @@ KEEP_ARCHIVES=""
 ARCHIVE_ONLY=0
 SYMBOL_CHECK=1
 SYMBOL_CHECK_STRICT=0
+ALLOW_DEBUG_SIGNING=0
 
-usage() { sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -84,6 +91,7 @@ while [[ $# -gt 0 ]]; do
         --keep-archives) KEEP_ARCHIVES="$2"; shift 2 ;;
         --no-symbol-check) SYMBOL_CHECK=0; shift ;;
         --strict-symbol-check) SYMBOL_CHECK_STRICT=1; shift ;;
+        --allow-debug-signing) ALLOW_DEBUG_SIGNING=1; shift ;;
         -h|--help)      usage; exit 0 ;;
         -*)             echo "[build_platform] 未知参数: $1" >&2; usage; exit 1 ;;
         *)
@@ -360,6 +368,7 @@ run_one() {
     [[ -n "$OUTPUT_DIR" ]] && cmd+=("-outputDir" "$OUTPUT_DIR")
     [[ -n "$CONFIG_PATH" ]] && cmd+=("-configPath" "$CONFIG_PATH")
     [[ -n "$KEEP_ARCHIVES" ]] && cmd+=("-keepArchives" "$KEEP_ARCHIVES")
+    [[ "$ALLOW_DEBUG_SIGNING" -eq 1 ]] && cmd+=("-allowDebugSigning")
 
     if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "[dry-run] ${cmd[*]}"

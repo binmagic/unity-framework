@@ -1,7 +1,7 @@
 # 多平台小游戏进度台账
 
 > 对应计划：[minigame_plan.md](./minigame_plan.md) · [minigame_technical_design.md](./minigame_technical_design.md)
-> 分支：`feature/minigame-step0` · 更新：2026-12-29（新增第 8 档 `windows_official` 构建链路，详见 §1.12；未在 Windows 构建机实跑）
+> 分支：`feature/minigame-step0` · 更新：2026-12-30（第 1 档 `android_official` 补齐切平台 + 打包链路，详见 §1.13；未实跑）
 > **集合 × 活动目标配对（2026-12-29 新增硬规则）**：装了 `com.taptap.minigame` / `com.qq.weixin.minigame` 时活动构建目标只能是 WebGL，否则编辑器报 `TapTouchInputOverride.cs CS0103: 'Tap' does not exist`（包内两个文件守卫不一致，见 [platform_build_config_design.md](./platform_build_config_design.md) §9.5）。一键配对切换：`Tools/switch_platform.sh <targetKey> --open`。
 > **当前口径：只做架构，不做 4399 实际对接。** 4399 只落「平台接口 + JS 桥接 + 构建/注入/校验流程」，不联调真实登录、不接上报调用点、不接支付/广告/分享真机。
 > 标记：✅ 完成 · 🟡 骨架/部分 · ⛔ 阻塞 · ❌ 未开始
@@ -196,6 +196,38 @@
 （桌面 PlayerSettings 已按档位配置化，见设计文档 §13.2；原生 PlayerSettings（横竖屏 / Team ID / keystore + alias）、`appVersion` → `bundleVersion`、4399 平台资产同步、构建前置宏门禁、脚本与菜单集合口径对齐见 §14。）
 **口径**：Windows 官方独立客户端**不含第三方平台 SDK**，登录/支付/账号/广告一律显式不支持——能出 EXE ≠ 平台功能完整。
 
+### 1.13 Android 官方包接入（🟢 链路已落，2026-12-30，实跑见 §1.14）
+
+> 设计：[platform_build_config_design.md](./platform_build_config_design.md) §16 · 流程：[BuildPakcage.md](../BuildPakcage.md) §3
+> 口径：**无第三方平台 SDK 的 Android 官方原生 APK**；TapTap 平台游戏（`taptap_app`，Android+iOS 双端 + TapSDK）不是本档位。
+
+| 项 | 落点 | 说明 |
+|---|---|---|
+| 配置模型 | `BuildTargetConfig.cs` | `Validate()` 新增 Android 段：`buildTargetName=Android`、`runtimeKind=Android`、`clientForm=APK`、`distributionChannel=Official`、`packageSet=base`、`bundleId` 合法非空、`outputDir` 非空；包名校验复用 `AndroidBuildStep.IsAndroidPackageName` |
+| 配置资产 | `BuildTargetCatalog.cs` / `BuildTargets.asset` | 第 1 档：`Android` / `base` / 无专属宏 / `../AndroidBuild` / `ready=false` / `blockers`=缺正式包名 bundleId / 发布 keystore（androidKeystoreName + androidKeyaliasName + 密码环境变量）/ Android Build Support 模块 |
+| Runner | `PlatformBuildRunner.cs` | `ResolveStep` 注册 `AndroidBuildStep`；`CollectArtifacts` 新增 `ClientForm.APK` 分支（`*.apk` / `*.aab` / `*.zip`）；`NativePlayerSettings` 原已覆盖 Android 横竖屏 / keystore / 密码环境变量 / `useCustomKeystore` |
+| 构建步骤 | `AndroidBuildStep.cs`（新增） | 档位/集合/目录/目标守卫 → `IsBuildTargetSupported(Android)` → 包名（合法性 + 拒绝 `com.DefaultCompany.*` + PlayerSettings identifier 一致）→ 发布签名（keystore/alias 成对 + 文件存在 + `useCustomKeystore` + 密码环境变量）→ 后端×架构（Mono 只支持 ARMv7）+ 每 ABI `libxlua.so` → 切活动目标 → `XAssetResourceBuild.Prepare` → `BuildPlayer`（临时关 `buildAppBundle`）→ APK `ZipArchive` 产物校验（`lib/<abi>/libxlua.so`、`assets/AssetBundles` 非空、首包清单含 Lua 入口）→ `finally` 复位活动目标与 `buildAppBundle` |
+| 资源桥接 | `XAssetResourceBuild.cs` | 新增 `FindMissingLuaAssetsInManifests(IEnumerable<string>)`，APK 内 `assets/AssetBundles/` 清单文本复用同一解析口径（原 `FindMissingLuaAssets(streamingDir)` 委托它） |
+| 平台钩子 | `Tools/platform_hooks/AndroidOfficial.py`（新增） | 只读复核：目标/集合、Android 组无小游戏宏泄漏、Android `applicationIdentifier` 非空且非占位包名、`androidUseCustomKeystore`；提示 Build Support / 密码环境变量 / 产物目录 / 运行时风险；只告警返回 0 |
+| 外部编排 | `Tools/build_platform.sh` | 头部说明补 Android 档位（Build Support、密码环境变量、`../AndroidBuild/*.apk`、R1 体检自动跳过非 WebGL）；逻辑原已通用（`unity_cli_target("Android")` 已支持） |
+
+**未验证 / 待办**（已由 §1.14 实跑更新：本机 Build Support 实测已安装，配置已填齐并出包成功）：原记录「本机 Unity `2022.3.62f3c1` 缺 Android Build Support 模块，未编译未出包；`android_official` 仍 `ready=false`……」已过时；仍待办：AAB 未做；运行时 `PlatformAndroid` 依赖原生类 `com.sdkmanager.SdkListener`（仓库未包含），登录/支付/广告不可用，需补受控降级或自有账号体系。
+**口径**：Android 官方包**不含第三方平台 SDK**，能出 APK ≠ 平台功能完整。
+
+### 1.14 Android 官方包 IL2CPP + ARM64 实跑（🟢 已出包，2026-12-30）
+
+> 实跑记录：`D:/Unity Projects/AndroidOfficial-build.log`、产物 `D:/Unity Projects/AndroidBuild/MyUnity.apk`（61,040,031 B）+ `build-manifest.json`（`result: SUCCESS`，耗时 440.4s）。
+
+- **配置**：`android_official` 翻 `ready=true`，`bundleId=com.readygo.lm`，`androidKeystoreName=D:/Unity Projects/LastZ/readygo_lm.keystore`，`androidKeyaliasName=survival`（密码走环境变量，不入库）；`BuildTargetCatalog` 默认档位同步。
+- **后端 / 架构**：`ProjectSettings.asset` 改 `scriptingBackend.Android=1`（IL2CPP）、`AndroidTargetArchitectures=2`（仅 ARM64）、`AndroidMinSdkVersion=22→26`（AVPro Video 构建期强制要求 API 26+）。本机 Android Build Support 实测已安装（AndroidPlayer/NDK 23.1.7779620 / SDK 34.0.0 / OpenJDK / il2cpp 变体）。
+- **Lua 5.3.4 字节码**：并发工作把 Android `libxlua.so` 换成 Lua 5.3.4 后，`Tools/LuaC/luac.exe`（5.4.6）编出的字节码头为 5.4，运行时 `luaL_loadbuffer` 会 `version mismatch`。已用本机 MSVC + `lua-5.3.4` 源码自编 `Tools/LuaC/luac534.exe`（`Lua 5.3.4`），`XLuaMenu` 按活动构建目标选编译器：Android/Win64/WSA → `luac534.exe`，iOS/macOS/Linux → `luac.exe`，WebGL/Win32 仍走源码拷贝。APK 内 `assets/AssetBundles/` 的 `LuaTxt` 字节码头 `1b4c7561 53 00 1993`（Lua 5.3）。
+- **产物校验**：APK `lib/` 仅 `arm64-v8a`（`libil2cpp.so`、`libxlua.so` 6,377,072 B、`libunity.so` 等），`aapt2 dump badging` → `package name='com.readygo.lm' versionCode='1' versionName='0.1.0' sdkVersion:'26' targetSdkVersion:'35'`；`apksigner verify --print-certs` → 证书 SHA-256 `622bb0bf…12a4`，与 `readygo_lm.keystore` 别名 `survival` 指纹一致（发布签名，非调试签名）。
+- **副作用**：构建把 7 个 `Assets/AVProVideo/Runtime/Plugins/Android/libs/x86/*.meta` 重写成 Unity 2022 格式（非白名单），已 `git checkout` 还原；`Assets/StreamingAssets/AssetBundles/` 构建产物由脚本还原删除（保留已跟踪的 `AssetBundles.meta`）。
+- **仍待办**：真机安装冒烟；`PlatformAndroid` 受控降级（`com.sdkmanager.SdkListener` 仓库未包含）；AAB 出包；`bundleId` 如需 `com.readygo.lm.debug` 改档位配置即可。
+- **调试签名（仅测试不发布，2026-12-30 追加）**：默认口径不变（必须发布 keystore + 环境变量密码，绝不静默回落）。新增显式 opt-in：批处理 `--allow-debug-signing` → `-allowDebugSigning`；编辑器菜单 `Build/环境配置/4. 调试签名（仅测试，Android 官方包）` 或 `Build/切换平台/9. 平台档位面板…` 勾选「调试签名」（`PlatformBuildRunner.DebugSigningEnabled`，`SessionState` 会话级）。开启后 `ApplySettings` 清空发布 keystore/alias 并置 `useCustomKeystore=false`、不读密码环境变量；`AndroidBuildStep` 跳过发布签名守卫；APK 名加 `-debug` 后缀（`MyUnity-debug.apk`），`build-manifest.json` 记 `signingMode=debug`；仅测试、不可上架、不可覆盖安装发布包。**尚未在 Unity 实跑验证**（本轮按项目规则未启动 Unity，待用户编译后验证）。
+
+**口径**：Android 官方包**不含第三方平台 SDK**，能出 APK ≠ 平台功能完整。
+
 ---
 
 ## 2. 未完成
@@ -277,3 +309,5 @@
 6. 微信纵切（纵切通了，4399 的登录/上报调用点照同一套接上）。
 7. 等 4399 侧给 SDK 文件与转换工具/包体规则，再启动 Phase 4b 真机联调。
 | 2026-12-29 | **平台包不入库（本地 vendor + CI 加一步）、默认档位改 Windows、菜单切换后自动跑平台脚本、脚本跨平台** —— 用户要求 | `.gitignore` 忽略整个 `/Packages/com.taptap.minigame/`；`packages-lock.json` 保持 git 源（不提交 embedded 记录）；新增 `Tools/ci_bootstrap.sh`（幂等，一次落地注册表全部平台包；`--check-only` 可当 CI 门禁）。`BuildTargetCatalog.DefaultKey` 改为 `WindowsOfficial`，新增菜单 `Build/Platform/0. 切回默认档位（Windows）`；`switch_platform.sh` 无参数走默认档位（档位名由查询器新命令 `default-key` 从 C# 读，脚本不硬编码）。新增 `PlatformHookRunner`：切完平台自动执行 `Tools/platform_hooks/<TargetKey>.py`（或档位 `postSwitchScript`），挂载在 `SwitchTo` 末尾，菜单/面板/脚本效果一致；钩子只告警不回滚。示例 `WindowsOfficial.py` 复核 Standalone 目标与宏泄漏。新增 `Tools/_common.sh` 统一宿主差异（python3/python/py -3 验版本、找 Unity、判断 Unity 是否在跑），三脚本共用；查询器统一 LF 输出根治 Windows CRLF（原先 shell 侧靠 `strip_cr` 管道，会吞退出码）。`vendor_platform_package.sh` 修 `git clone` 的 URL 片段（改用 `--branch`）并删落地包的 `.git`。**未在 Unity 中编译**（工程规则）；C# 只做括号配平 / 符号引用核对 / 未使用参数清理 |
+| 2026-12-30 | **全平台 XLua 原生库统一 Lua 5.3.4**（用户指令） | 母工程 `build/CMakeLists.txt`：`XLUA_PRODUCTION_COMPAT=ON` 下所有平台强制 `LUA_VERSION=5.3.4`（非 5.3.4 直接 FATAL_ERROR）；新增 `lua-compat/compat_lua54.c` 为 276 导出契约里的 12 个 5.4 专属符号补 5.3 shim（`lua_setwarnf`/`lua_warning`/`lua_toclose`/`lua_closeslot`/`lua_newuserdatauv`/`lua_getiuservalue`/`lua_setiuservalue`/`lua_closethread`/`lua_resetthread`/`lua_setcstacklimit`/`luaL_typeerror`/`luaL_addgsub`）；compat 的 Windows 构建不再定义 `LUA_BUILD_AS_DLL`（只走 `.def`，避免多导出 `lua_newuserdata`/`lua_getuservalue`/`lua_setuservalue`/`luaopen_bit32` 破坏 276 契约）；compat+WIN32 统一加 `_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS`（UWP 把 `pb.c` 的 setmode/fopen 警告升级为 C4996）。**本机重出**：Win64/Win32/UWP x86+x64（各 276 导出，序号与旧 5.4.6 逐条一致）、Android arm64-v8a/armeabi-v7a/x86（含契约全部 276，arm64 LOAD 对齐 0x4000）、WebGL 静态库；全部内嵌 `Lua 5.3.4`、`xlua_get_lib_version()`=105。验收：行为矩阵 56/57 与生产一致（唯一差异 `AES.decrypt.empty` 是生产库自身非确定性，连跑 3 次 3 个结果）；276 导出 `ctypes` 全解析；rapidjson/pb/lpeg/socket/cutils/split/i64 加载正常。**已替换** `Assets/Plugins/` 下 Win64/Win32/Android×3/WSA x86+x64（保留 `.meta`）；iOS/macOS/Linux/UWP-ARM 本机无工具链，脚本 `xlua_build_work/compat/build_all_platforms_lua534.sh` 留对应分支。备份：`xlua_build_work/backup-before-lua534/`；报告：`xlua_build_work/compat/UNIFY_LUA534_REPORT.md` |
+| 2026-12-31 | **Android 真机冒烟 + 缺原生 SDK 受控降级 + 测试/正式包区分**（用户指令） | Pixel 8（Android 16 / arm64）实测 `MyUnity-debug.apk` 安装 Success、启动即崩：`SDKManager.Initialize` 装配 `PlatformAndroid("com.sdkmanager.SdkListener")` 时 `AndroidJavaProxy` 构造抛 `ClassNotFoundException`（无捕获，主线程死，黑屏；复测一致）。**运行时修复**：装配点 try/catch → 缺类装配新文件 `PlatformAndroidStub.cs`（口径对齐 `PlatformStandalone`：登录/支付/原生数据显式失败回调、能力矩阵 `ANDROID_CAPS`、打点告警去重）；`SDKManager.IsShowLogoOk` 修复降级下 `Android?.Call` 的 NRE 并放行启动门禁；`VersionCode` 空值兜底 "1"。**测试/正式包区分**：`BuildTargetConfig` 新增 `androidNativeSdk`（false=测试包：dex 不校验+运行时降级；true=正式包：`AndroidBuildStep.ValidateArtifacts` 校验 `classes*.dex` 含 `Lcom/sdkmanager/SdkListener;`，缺失报错拦在出包阶段；调试签名一律按测试包）；`build-manifest.json` 新增 `nativeSdk: full/stub`；打包配置编辑器/`BuildTargets.asset`/`Clone()`/`Validate()` 同步。**参考结论**：`D:/Unity Projects/LastZ` 的 Android 包全部走外部 gradle 流水线（`unity_build_script.py` → `PublishTool.BuildAndroidDev/BuildAndroid` 导出 → `assembleDebug/assembleRelease`），原生 SDK 在 gradle 层注入、Unity 工程内同样没有；测试/正式区分用 `FINAL_RELEASE` 宏 + `BuildOptions.Development` + `__LOG` 宏 + 测试包名 `com.im30.aps.debug`——本工程收进配置字段 + dex 门禁，语义等价。文档同步 `BuildPakcage.md` §3.4/§3.5、`platform_build_config_design.md` §3.2/§16.4。静态校验：括号配平（与 HEAD 基线一致）、`git diff --check` 无新增问题；**未运行 Unity**，降级修复需重新出包真机重验 |

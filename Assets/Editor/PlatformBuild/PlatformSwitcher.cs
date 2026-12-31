@@ -2,7 +2,8 @@
  * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / PlatformBuildRunner（internal 的目标映射与 ApplySettings）/
  *          PackageSetValidator / PlatformPackageIsolation / TapTapMiniGameBuilder；UnityEditor 的 EditorUserBuildSettings / PlayerSettings
  * [OUTPUT]: 对外提供 PlatformSwitcher：SwitchTo(key) 统一切换平台、CurrentKey()、CaptureBaselineIfNeeded() / RestoreBaseline()、
- *          动态菜单注册（Build/切换平台/*、Build/构建出包/*）与菜单 Build/环境配置/1. 还原 ProjectSettings 基线
+ *          动态菜单注册（Build/切换平台/*、Build/构建出包/*、Build/打包配置/*）与菜单 Build/环境配置/1. 还原 ProjectSettings 基线、
+ *          Build/环境配置/4. 调试签名（仅测试，Android 官方包；开关即 PlatformBuildRunner.DebugSigningEnabled）
  * [POS]: 「切平台」的唯一实现。切换 = 切 Package 集合 + 切活动构建目标 + 持久应用该档位的宏 / bundleId / productName /
  *        bundleVersion + 落地平台专属配置资产 + 执行该档位的平台钩子脚本（PlatformHookRunner），切完工程就停在该平台状态；
  *        这与构建路径的「临时应用 + 快照还原」是两套语义，但共用 PlatformBuildRunner.ApplySettings
@@ -604,6 +605,12 @@ public static class PlatformSwitcher
             ReportBuild(key, problems, context);
         }
 
+        /// <summary>编辑该档位在 BuildTargets.asset 里的配置（打开打包配置编辑器并定位到本档位）</summary>
+        public void OnEditConfig()
+        {
+            BuildTargetConfigWindow.Open(key);
+        }
+
         // validate 委托：实测 2022.3 是 Func<bool>（无参）；旧版本是 MenuFunction2 = bool(MenuCommand)。
         // 两个重载都留，FindMatchingMethod 按委托的 Invoke 签名挑能绑定的那个。
         public bool OnValidateSwitch()
@@ -612,6 +619,16 @@ public static class PlatformSwitcher
         }
 
         public bool OnValidateSwitch(MenuCommand cmd)
+        {
+            return true;
+        }
+
+        public bool OnValidateEditConfig()
+        {
+            return true;
+        }
+
+        public bool OnValidateEditConfig(MenuCommand cmd)
         {
             return true;
         }
@@ -631,6 +648,10 @@ public static class PlatformSwitcher
 
     private static bool s_menuApiWarned;
     private static string s_menuAddSignature = "(未解析)";
+    private static bool s_reloadHooksBound;
+    private static bool s_registerScheduled;
+    /// <summary>当前域注册过的动态菜单路径。静态字段在域重载后清零，所以「卸载前清理」只能靠它。</summary>
+    private static readonly List<string> s_registeredPaths = new List<string>();
 
     /// <summary>批处理探针：-executeMethod PlatformSwitcher.ProbeMenusFromCommandLine
     /// 只解析并打印 Menu API 的实际签名与注册结果，不做任何切换/构建（用于验证反射注册是否可用）</summary>
@@ -671,6 +692,18 @@ public static class PlatformSwitcher
     [InitializeOnLoadMethod]
     private static void RegisterMenus()
     {
+        BindReloadHooks();
+        // Unity 自身也在初始化菜单（[MenuItem] 扫描 / RebuildAllMenus），在 InitializeOnLoadMethod 里同步
+        // AddMenuItem 有被原生菜单填充覆盖的风险；延后一帧，等原生菜单填充完成后再注册（Unity 自己的
+        // WindowLayout 也是走延迟注册）。
+        if (s_registerScheduled) return;
+        s_registerScheduled = true;
+        EditorApplication.delayCall += RegisterMenusDeferred;
+    }
+
+    private static void RegisterMenusDeferred()
+    {
+        s_registerScheduled = false;
         // 反射的是 internal API，签名随 Unity 版本可能变；任何失败都降级到面板，绝不让编辑器域重载报错
         try
         {
@@ -689,10 +722,49 @@ public static class PlatformSwitcher
     }
 
     /// <summary>
-    /// 按当前 BuildTargets.asset 重新生成「Build/切换平台/&lt;档位&gt;」与「Build/构建出包/&lt;档位&gt;」子菜单；
-    /// 可重复调用。菜单按「操作分类」组织：切换平台 / 构建出包 / 渠道工具 / 校验检查 / 环境配置 / 产物归档。
+    /// 绑定域卸载前的菜单清理。原生 MenuController 会一直持有注册时传进去的委托（GCHandle），
+    /// 若拖到下一个域再 RemoveMenuItem，Unity 释放旧域句柄时会报
+    /// "Release of invalid GC handle. The handle is from a previous domain. The release operation is skipped."。
+    /// 所以必须在当前域卸载前自己把注册过的菜单摘掉。
+    /// </summary>
+    private static void BindReloadHooks()
+    {
+        if (s_reloadHooksBound) return;
+        s_reloadHooksBound = true;
+        AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+    }
+
+    private static void OnBeforeAssemblyReload()
+    {
+        // 只在确实注册过时清理并改写 menus.txt：避免每次重载都无谓写盘
+        if (s_registeredPaths.Count == 0) return;
+        RemoveMenus(s_registeredPaths);
+        s_registeredPaths.Clear();
+        // menus.txt 清空：表示上一个域已自行清理干净，下一个域启动时无需再补删（补删会触发跨域句柄告警）
+        WriteRegisteredMenus(new List<string>());
+    }
+
+    /// <summary>按路径逐条 RemoveMenuItem；删不掉只影响菜单去重，不阻断</summary>
+    private static void RemoveMenus(List<string> paths)
+    {
+        if (paths == null || paths.Count == 0) return;
+        Type menuType = FindEditorType("UnityEditor.Menu");
+        if (menuType == null) return;
+        MethodInfo remove = FindRemoveMenuItem(menuType);
+        if (remove == null) return;
+        foreach (string p in paths)
+        {
+            if (string.IsNullOrEmpty(p)) continue;
+            try { remove.Invoke(null, new object[] { p }); } catch (Exception) { /* 删不掉只影响菜单去重 */ }
+        }
+    }
+
+    /// <summary>
+    /// 按当前 BuildTargets.asset 重新生成「Build/切换平台/&lt;档位&gt;」「Build/构建出包/&lt;档位&gt;」
+    /// 与「Build/打包配置/&lt;档位&gt;」子菜单；可重复调用。菜单按「操作分类」组织：
+    /// 切换平台 / 构建出包 / 渠道工具 / 校验检查 / 环境配置 / 产物归档 / 打包配置。
     /// 优先级分段：切换平台 100~999、构建出包 1000~1999、渠道工具 2000~2999、
-    /// 校验检查 3000~3999、环境配置 4000~4999、产物归档 5000~5999。
+    /// 校验检查 3000~3999、环境配置 4000~4999、产物归档 5000~5999、打包配置 6000~6999。
     /// </summary>
     public static void RefreshMenus()
     {
@@ -708,22 +780,28 @@ public static class PlatformSwitcher
         s_menuAddSignature = DescribeSignature(add);
 
         // RemoveMenuItem 的重载在各版本间不一致，按参数个数宽松匹配，找不到就放弃去重
-        MethodInfo remove = null;
-        foreach (MethodInfo m in menuType.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+        MethodInfo remove = FindRemoveMenuItem(menuType);
+
+        // 同一域内重复刷新（面板「刷新动态菜单」按钮）：先摘掉本域上一次注册的路径再重注册，避免重复项。
+        // 本域委托句柄有效，RemoveMenuItem 不会触发跨域 GC handle 告警。
+        if (s_registeredPaths.Count > 0)
         {
-            if (m.Name != "RemoveMenuItem") continue;
-            ParameterInfo[] ps = m.GetParameters();
-            if (ps.Length == 1 && ps[0].ParameterType == typeof(string)) { remove = m; break; }
+            RemoveMenus(s_registeredPaths);
+            s_registeredPaths.Clear();
+            WriteRegisteredMenus(new List<string>());
         }
 
-        // 先清掉上一次注册的路径（跨域重载后静态列表已丢，所以记在文件里），避免档位改名后留下死菜单
-        foreach (string old in ReadRegisteredMenus())
+        // 正常情况下上一个域已在 beforeAssemblyReload 里自行清理干净（menus.txt 为空）。
+        // 只有编辑器异常退出/域卸载没走到钩子时，menus.txt 里才会残留旧路径；
+        // 此时清理会释放上一个域的委托句柄并打一条 Unity 的 "Release of invalid GC handle ... previous domain"，
+        // 属一次性历史残留：清完后 menus.txt 写空，下次域重载不再出现。
+        if (remove != null)
         {
-            if (remove == null) break;
-            try { remove.Invoke(null, new object[] { old }); } catch (Exception) { /* 删不掉只影响菜单去重 */ }
+            List<string> stale = ReadRegisteredMenus();
+            if (stale.Count > 0) RemoveMenus(stale);
         }
 
-        List<string> registered = new List<string>();
+        List<string> registered = s_registeredPaths;
         List<BuildTargetConfig> targets = BuildTargetCatalog.LoadOrDefault().targets;
         if (targets != null)
         {
@@ -740,6 +818,8 @@ public static class PlatformSwitcher
                             "Build/切换平台/" + label, 200 + index, registered);
                 AddMenuItem(add, entry, "OnBuild", "OnValidateBuild",
                             "Build/构建出包/" + label, 1200 + index, registered);
+                AddMenuItem(add, entry, "OnEditConfig", "OnValidateEditConfig",
+                            "Build/打包配置/" + label, 6100 + index, registered);
             }
         }
 
@@ -858,6 +938,17 @@ public static class PlatformSwitcher
         return null;
     }
 
+    private static MethodInfo FindRemoveMenuItem(Type menuType)
+    {
+        foreach (MethodInfo m in menuType.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            if (m.Name != "RemoveMenuItem") continue;
+            ParameterInfo[] ps = m.GetParameters();
+            if (ps.Length == 1 && ps[0].ParameterType == typeof(string)) return m;
+        }
+        return null;
+    }
+
     private static List<string> ReadRegisteredMenus()
     {
         List<string> result = new List<string>();
@@ -951,6 +1042,40 @@ public static class PlatformSwitcher
     public static void MenuOpenPanel()
     {
         PlatformSwitchWindow.Open();
+    }
+
+    // ===== 调试签名开关（显式 opt-in，默认关闭；仅 android_official 生效） =====
+    // 仅测试用：打开后构建 Android 官方包走 Unity 调试 keystore，不要求发布 keystore / 密码环境变量。
+    // 菜单勾选状态即 PlatformBuildRunner.DebugSigningEnabled（SessionState，跨域重载存活，关闭/重启编辑器后回到关闭）。
+    private const string DebugSigningMenuPath = "Build/环境配置/4. 调试签名（仅测试，Android 官方包）";
+
+    [MenuItem(DebugSigningMenuPath, false, 4130)]
+    public static void MenuToggleDebugSigning()
+    {
+        PlatformBuildRunner.DebugSigningEnabled = !PlatformBuildRunner.DebugSigningEnabled;
+        Menu.SetChecked(DebugSigningMenuPath, PlatformBuildRunner.DebugSigningEnabled);
+        if (PlatformBuildRunner.DebugSigningEnabled)
+        {
+            Debug.LogWarning("[PlatformSwitcher] 已开启调试签名：仅 android_official 构建生效，产物用 Unity 调试 keystore 签名（仅测试，不可上架）");
+        }
+        else
+        {
+            Debug.Log("[PlatformSwitcher] 已关闭调试签名：Android 官方包恢复要求发布 keystore + 环境变量密码");
+        }
+        EditorUtility.DisplayDialog("调试签名",
+            PlatformBuildRunner.DebugSigningEnabled
+                ? "已开启调试签名。\n\n仅对 Android 官方包（android_official）生效：构建时使用 Unity 调试 keystore 签名，" +
+                  "不读取发布 keystore / 密码环境变量；产物名带 -debug 后缀，build-manifest.json 记 signingMode=debug。\n\n" +
+                  "仅测试用，不可上架、不可覆盖安装发布包。"
+                : "已关闭调试签名。\n\nAndroid 官方包恢复默认口径：必须配置发布 keystore + 环境变量密码。",
+            "确定");
+    }
+
+    [MenuItem(DebugSigningMenuPath, true)]
+    public static bool MenuValidateToggleDebugSigning()
+    {
+        Menu.SetChecked(DebugSigningMenuPath, PlatformBuildRunner.DebugSigningEnabled);
+        return true;
     }
 
     [MenuItem("Build/环境配置/1. 还原 ProjectSettings 基线", false, 4100)]

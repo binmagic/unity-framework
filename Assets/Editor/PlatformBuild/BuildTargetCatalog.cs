@@ -46,12 +46,20 @@ public sealed class BuildTargetCatalog : ScriptableObject
         BuildTargetCatalog catalog = CreateInstance<BuildTargetCatalog>();
         catalog.targets = new List<BuildTargetConfig>();
 
-        // 1. Android 官方包
+        // 1. Android 官方包（无第三方平台 SDK 的原生 APK）
+        // 边界：TapTap 平台游戏（taptap_app，Android+iOS 双端 + TapSDK）不是本档位，需另建档位与集合。
+        // 已就绪：正式包名 com.readygo.lm、发布 keystore（复用 D:/Unity Projects/LastZ/readygo_lm.keystore，alias survival，
+        // 密码走环境变量 UNITY_ANDROID_KEYSTORE_PASS / UNITY_ANDROID_KEYALIAS_PASS，不进配置资产）；
+        // 本机 Unity 2022.3.62f3c1 已安装 Android Build Support（Android SDK / NDK 23.1.7779620 / OpenJDK / il2cpp 变体）。
+        // 后端 / 架构：IL2CPP + ARM64（ProjectSettings.asset 的 scriptingBackend.Android=1、AndroidTargetArchitectures=2）。
         BuildTargetConfig android = NewConfig(
             BuildTargetKey.AndroidOfficial, RuntimeKind.Android, ClientForm.APK, DistributionChannel.Official,
-            "Android 官方包", "Android", "base", "", false,
-            "缺包名 / 发布 keystore / 原生构建器");
+            "Android 官方包", "Android", "base", "", true, "");
         android.appVersion = "0.1.0";
+        android.outputDir = "../AndroidBuild";
+        android.bundleId = "com.readygo.lm";
+        android.androidKeystoreName = "D:/Unity Projects/LastZ/readygo_lm.keystore";
+        android.androidKeyaliasName = "survival";
         catalog.targets.Add(android);
 
         // 2. iOS 官方包

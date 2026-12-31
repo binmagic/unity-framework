@@ -17,6 +17,8 @@ public sealed class BuildContext
     public string ManifestPath;
     public string StartedAtUtc;
     public List<string> Messages = new List<string>();
+    /// <summary>显式 opt-in 的调试签名模式（仅测试，不可上架）：true 时 Android 用 Unity 调试 keystore，不读发布 keystore / 密码环境变量</summary>
+    public bool AllowDebugSigning;
 
     public static BuildContext Create(BuildTargetConfig config, string appId, string version, string outputDir)
     {
@@ -49,6 +51,10 @@ public sealed class BuildManifest
     public string buildTargetName;
     /// <summary>产物形态（MiniGame / APK / IPA / Executable）</summary>
     public string clientForm;
+    /// <summary>Android 签名模式：release（发布 keystore）/ debug（Unity 调试 keystore，仅测试不可上架）；非 Android 为空</summary>
+    public string signingMode;
+    /// <summary>Android 原生 SDK 口径：full（androidNativeSdk=true，dex 必须含 SdkListener）/ stub（测试包，运行时降级）；非 Android 为空</summary>
+    public string nativeSdk;
     public string[] artifacts;
     public string[] messages;
 }

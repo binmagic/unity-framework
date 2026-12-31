@@ -119,6 +119,10 @@ public sealed class BuildTargetConfig
     public string androidKeystoreName = "";
     [Tooltip("Android keyalias 名。与 androidKeystoreName 成对使用；只填 alias 不填 keystore 会被校验拒绝")]
     public string androidKeyaliasName = "";
+    [Tooltip("Android 原生 SDK（com.sdkmanager.SdkListener）注入口径：true = 正式包，SDK 由外部构建注入，" +
+             "出包后校验 APK dex 必须含该类（缺失报错，防漏注入）；false = 测试包，运行时自动降级（PlatformAndroidStub），" +
+             "出包不做 dex 校验。调试签名构建（-allowDebugSigning）一律按 false 处理")]
+    public bool androidNativeSdk = false;
     [Tooltip("iOS Team ID（Apple Developer 团队 ID）。留空 = 不动工程现状")]
     public string iosTeamId = "";
     // 签名密码（keystorePass / keyaliasPass）刻意不在本资产里：配置资产会入库，写密码等于泄密。
@@ -200,6 +204,8 @@ public sealed class BuildTargetConfig
             errors.Add("androidKeystoreName 只适用于 Android / Android+iOS 档位（当前 " + buildTargetName + "）");
         if (!string.IsNullOrEmpty(iosTeamId) && !isIosTarget)
             errors.Add("iosTeamId 只适用于 iOS / Android+iOS 档位（当前 " + buildTargetName + "）");
+        if (androidNativeSdk && !isAndroidTarget)
+            errors.Add("androidNativeSdk 只适用于 Android / Android+iOS 档位（当前 " + buildTargetName + "）");
 
         if (targetKey == BuildTargetKey.TapTapMiniGame)
         {
@@ -252,6 +258,31 @@ public sealed class BuildTargetConfig
                 errors.Add("windows_official.packageSet 必须是 base（当前 " + packageSet + "；带平台 SDK 的 PC 渠道版请另建档位与集合）");
             // outputDir 为空会让归档守卫拒绝、相对路径回落工程根，必须显式配置
             if (string.IsNullOrEmpty(outputDir)) errors.Add("windows_official.outputDir 为空（产物目录必须显式配置）");
+        }
+
+        if (targetKey == BuildTargetKey.AndroidOfficial)
+        {
+            // 口径：无第三方平台 SDK 的 Android 官方原生包（APK）。
+            // 与「TapTap 平台游戏（tapTap_app，Android+iOS 双端 + TapSDK）」是不同目标，不能混用本档位。
+            if (buildTargetName != "Android")
+                errors.Add("android_official.buildTargetName 必须是 Android（当前 " + buildTargetName + "；Android+iOS 双端渠道包请用 taptap_app）");
+            if (runtimeKind != RuntimeKind.Android)
+                errors.Add("android_official.runtimeKind 必须是 Android");
+            if (clientForm != ClientForm.APK)
+                errors.Add("android_official.clientForm 必须是 APK");
+            if (distributionChannel != DistributionChannel.Official)
+                errors.Add("android_official.distributionChannel 必须是 Official（渠道版请另建档位，不要伪装成官方包）");
+            // base 集合不含微信/抖音/TapTap 小游戏 SDK；带平台 SDK 的原生渠道包需要独立 packageSet
+            if (packageSet != "base")
+                errors.Add("android_official.packageSet 必须是 base（当前 " + packageSet + "；带平台 SDK 的原生渠道包请另建档位与集合）");
+            // 官方包必须用正式包名：留空 / 占位包名（com.DefaultCompany.*）在出包前就会被 AndroidBuildStep 拦下，这里提前报
+            if (string.IsNullOrEmpty(bundleId))
+                errors.Add("android_official.bundleId 为空（Android 包名必须显式配置，如 com.company.game）");
+            else if (!AndroidBuildStep.IsAndroidPackageName(bundleId))
+                errors.Add("android_official.bundleId 不是合法的 Android 包名（" + bundleId +
+                           "；至少两段，每段以字母开头，只含字母/数字/下划线）");
+            // outputDir 为空会让归档守卫拒绝、相对路径回落工程根，必须显式配置
+            if (string.IsNullOrEmpty(outputDir)) errors.Add("android_official.outputDir 为空（产物目录必须显式配置）");
         }
 
         if (standaloneApplyPlayerSettings)
@@ -349,6 +380,7 @@ public sealed class BuildTargetConfig
         c.taptapScriptDebugging = taptapScriptDebugging;
         c.androidKeystoreName = androidKeystoreName;
         c.androidKeyaliasName = androidKeyaliasName;
+        c.androidNativeSdk = androidNativeSdk;
         c.iosTeamId = iosTeamId;
         c.m4399SdkVersion = m4399SdkVersion;
         c.m4399SdkFile = m4399SdkFile;

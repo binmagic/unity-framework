@@ -1,8 +1,10 @@
 /**
  * [INPUT]: 依赖 BuildTargetCatalog / BuildTargetConfig / PlatformSwitcher / PackageSetValidator / PlatformPackageIsolation
  * [OUTPUT]: 对外提供 PlatformSwitchWindow：菜单 Build/切换平台/9. 平台档位面板… 的窗口实现
+ *          （含「调试签名」开关，与菜单 Build/环境配置/4. 调试签名 共用 PlatformBuildRunner.DebugSigningEnabled）
  * [POS]: 动态菜单的降级出口与增强视图。Unity 没有公开的运行时菜单注册 API，PlatformSwitcher 用反射注册
- *        「Build/切换平台/* 与 Build/构建出包/*」子菜单，失败时本面板仍可完成同样的事；面板额外显示就绪状态、blockers 与当前档位。
+ *        「Build/切换平台/*、Build/构建出包/*、Build/打包配置/*」子菜单，失败时本面板仍可完成同样的事；
+ *        面板额外显示就绪状态、blockers 与当前档位，并提供「编辑配置」直达 BuildTargetConfigWindow。
  *        档位列表完全来自 BuildTargets.asset，新增平台不需要改本文件。
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -87,6 +89,18 @@ public sealed class PlatformSwitchWindow : EditorWindow
         }
         EditorGUILayout.LabelField("平台包隔离", string.IsNullOrEmpty(isolation) ? "（注册表为空）" : isolation);
 
+        // 调试签名开关（显式 opt-in，仅 android_official 生效；与菜单 Build/环境配置/4. 调试签名 是同一个开关）
+        bool debugSigning = PlatformBuildRunner.DebugSigningEnabled;
+        bool newDebugSigning = EditorGUILayout.ToggleLeft(
+            "调试签名（仅测试，Android 官方包用 Unity 调试 keystore，不要求密码环境变量；产物不可上架）", debugSigning);
+        if (newDebugSigning != debugSigning)
+        {
+            PlatformBuildRunner.DebugSigningEnabled = newDebugSigning;
+            _status = newDebugSigning
+                ? "已开启调试签名：仅 android_official 生效，产物仅测试、不可上架。"
+                : "已关闭调试签名：Android 官方包恢复要求发布 keystore + 环境变量密码。";
+        }
+
         EditorGUILayout.BeginHorizontal();
         if (GUILayout.Button("刷新动态菜单", GUILayout.Width(120)))
         {
@@ -146,7 +160,19 @@ public sealed class PlatformSwitchWindow : EditorWindow
         }
         GUI.enabled = true;
 
+        if (GUILayout.Button("编辑配置", GUILayout.Width(72)))
+        {
+            BuildTargetConfigWindow.Open(c.targetKey);
+            GUIUtility.ExitGUI();
+        }
+
         EditorGUILayout.EndHorizontal();
+
+        if (c.targetKey == BuildTargetKey.AndroidOfficial && PlatformBuildRunner.DebugSigningEnabled)
+        {
+            EditorGUILayout.HelpBox("调试签名已开启：本档位构建将使用 Unity 调试 keystore，产物仅测试、不可上架（菜单 Build/环境配置/4. 调试签名 可关闭）。",
+                                    MessageType.Warning);
+        }
 
         EditorGUILayout.LabelField("    " + c.targetKey + "    目标 " + c.buildTargetName +
                                    "    集合 " + c.packageSet +

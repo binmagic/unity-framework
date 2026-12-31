@@ -50,8 +50,9 @@ public static class XAssetResourceBuild
         //    顺序与接口对齐参考项目 LastZ 的 PublishTool.BuildAB：
         //      GameRes 清单 → XLuaMenu.LuaScripts2LuaTxt()（luac 编译字节码）
         //      DataTable 清单 → XLuaMenu.DataTable2LuaTxt()（luac 编译字节码；LastZ 在非 FINAL_RELEASE 下用 CopyDataTable2LuaTxt 拷贝源码）
-        //    字节码与运行时 xlua 的 Lua 版本必须一致：Win64/Android/iOS = 5.4（luac 5.4 字节码），
-        //    WebGL = 5.3.4、Win32 = 5.3.5，只能走 CopyLuaScripts2LuaTxt / CopyDataTable2LuaTxt 导出源码文本。
+        //    字节码与运行时 xlua 的 Lua 版本必须一致：Android / Win64 / WSA 原生库已统一 Lua 5.3.4，
+        //    XLuaMenu 按活动构建目标自动选 luac534.exe（5.3.4）；iOS / macOS / Linux 仍为 5.4.6，走 luac.exe（5.4）。
+        //    WebGL（源码编译 5.3.4）与 Win32 走 CopyLuaScripts2LuaTxt / CopyDataTable2LuaTxt 导出源码文本，与 luac 版本无关。
         bool useBytecode = expectedTarget != BuildTarget.WebGL && expectedTarget != BuildTarget.StandaloneWindows;
         try
         {
@@ -70,7 +71,7 @@ public static class XAssetResourceBuild
         catch (Exception e)
         {
             problems.Add(Tag + " 导出 Lua 脚本失败（目标 " + expectedTarget + "）: " + e.Message +
-                         "；需要 Tools/LuaC/luac.exe（Lua 5.4，WebGL/Win32 不需要）");
+                         "；需要 Tools/LuaC/luac534.exe（Lua 5.3.4，Android/Win64/WSA）或 luac.exe（Lua 5.4，iOS/macOS/Linux），WebGL/Win32 不需要");
             return problems;
         }
 
@@ -215,22 +216,45 @@ public static class XAssetResourceBuild
     /// </summary>
     public static List<string> FindMissingLuaAssets(string streamingDir)
     {
+        List<string> texts = new List<string>();
+        try
+        {
+            if (Directory.Exists(streamingDir))
+            {
+                foreach (string file in Directory.GetFiles(streamingDir))
+                {
+                    string name = Path.GetFileName(file);
+                    // 只看清单文本：版本文件（*.version）与 bundle（*.bundle）跳过
+                    if (name.EndsWith(".version", StringComparison.OrdinalIgnoreCase) ||
+                        name.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase)) continue;
+                    try { texts.Add(File.ReadAllText(file)); }
+                    catch (Exception) { continue; }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 读不到就当缺失，由调用方给出明确报错
+        }
+        return FindMissingLuaAssetsInManifests(texts);
+    }
+
+    /// <summary>
+    /// 从「清单文本集合」里核对必需 Lua 资产是否登记。
+    /// 供目录版（FindMissingLuaAssets）与产物内版（Android APK 的 assets/AssetBundles 清单）共用同一份解析口径。
+    /// </summary>
+    public static List<string> FindMissingLuaAssetsInManifests(IEnumerable<string> manifestTexts)
+    {
         List<string> missing = new List<string>();
         Dictionary<int, string> dirs = new Dictionary<int, string>();
         HashSet<string> assets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
-            if (!Directory.Exists(streamingDir)) return new List<string>(RequiredLuaAssets);
-            foreach (string file in Directory.GetFiles(streamingDir))
+            if (manifestTexts == null) return new List<string>(RequiredLuaAssets);
+            foreach (string text in manifestTexts)
             {
-                string name = Path.GetFileName(file);
-                // 只看清单文本：版本文件（*.version）与 bundle（*.bundle）跳过
-                if (name.EndsWith(".version", StringComparison.OrdinalIgnoreCase) ||
-                    name.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase)) continue;
-                string text;
-                try { text = File.ReadAllText(file); }
-                catch (Exception) { continue; }
+                if (string.IsNullOrEmpty(text)) continue;
                 if (text.IndexOf("[Assets]", StringComparison.Ordinal) < 0) continue;
 
                 string section = string.Empty;
