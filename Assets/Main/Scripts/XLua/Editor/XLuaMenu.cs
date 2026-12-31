@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 UnityEditor 菜单与 System.IO,读写 LuaScripts/LuaTxt 及横竖屏路径常量
- * [OUTPUT]: 对外提供 XLuaMenu 编辑器菜单,把 Lua 源码导出为运行时可加载的 LuaTxt（LuaScripts2LuaTxt/DataTable2LuaTxt 编译字节码，CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt 拷贝源码，含横竖屏两套路径）
+ * [OUTPUT]: 对外提供 XLuaMenu 编辑器菜单,把 Lua 源码导出为运行时可加载的 LuaTxt（LuaScripts2LuaTxt/DataTable2LuaTxt 编译字节码，CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt 拷贝源码，含横竖屏两套路径；RuntimeLuaVersionForTarget/LuacFileNameForRuntime 按活动构建目标选 luac534.exe(5.3.4) 或 luac.exe(5.4)）
  * [POS]: XLua/Editor 的构建工具,是 Lua 脚本进包的打包入口,与 XLuaManager 运行时加载的路径约定一一对应；导出接口对齐参考项目 LastZ 的 PublishTool.BuildAB
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  */
@@ -25,8 +25,41 @@ public static class XLuaMenu
     public const string LuaScriptPath_Land = "Landscape/Main/LuaScripts/";
     public const string LuaScriptExportPath_Land = "Landscape/Main/LuaTxt/";
 
+    /// <summary>运行时 Lua 5.3.4（Android 三 ABI / Win64 / Win32 / WSA / WebGL 的 xlua 原生库已统一为该版本）</summary>
+    public const string LuaRuntime534 = "5.3.4";
+    /// <summary>运行时 Lua 5.4.6（iOS / macOS / Linux 原生库尚未替换，仍是旧版本）</summary>
+    public const string LuaRuntime54 = "5.4";
+
     /// <summary>
-    /// 菜单入口（XASSET/构建本地LuaTxt）：按参考项目 PublishTool 的做法导出脚本与数据表，均用 luac 编译字节码。
+    /// 按构建目标选运行时 Lua 版本：字节码头版本必须与目标平台 libxlua 的 Lua 版本一致，
+    /// 否则运行时 luaL_loadbuffer 报 "version mismatch in precompiled chunk"。
+    /// 目前只有 iOS / macOS / Linux（libxlua 仍为 5.4.6）走 luac 5.4；Android / Windows / WSA / WebGL 已统一 5.3.4。
+    /// </summary>
+    public static string RuntimeLuaVersionForTarget(BuildTarget target)
+    {
+        switch (target)
+        {
+            case BuildTarget.iOS:
+            case BuildTarget.StandaloneOSX:
+            case BuildTarget.StandaloneLinux64:
+                return LuaRuntime54;
+            default:
+                return LuaRuntime534;
+        }
+    }
+
+    /// <summary>按运行时 Lua 版本返回 Tools/LuaC 下的 luac 可执行文件名（5.4 = luac.exe，5.3.4 = luac534.exe）</summary>
+    public static string LuacFileNameForRuntime(string luaVersion)
+    {
+#if UNITY_EDITOR_WIN
+        return luaVersion == LuaRuntime54 ? "luac.exe" : "luac534.exe";
+#else
+        return luaVersion == LuaRuntime54 ? "luac" : "luac534";
+#endif
+    }
+
+    /// <summary>
+    /// 菜单入口（XASSET/构建本地LuaTxt）：按当前活动构建目标选 luac 版本导出脚本与数据表。
     /// type: 1=仅脚本，2=仅数据表，-1=全部。
     /// </summary>
     public static void Lua2Txt(int type = -1)
@@ -59,6 +92,7 @@ public static class XLuaMenu
     /// <summary>
     /// 导出 Lua 脚本为字节码（Assets/Main/LuaScripts → Assets/Main/LuaTxt，横屏目录存在时一并导出）。
     /// 对应参考项目 PublishTool.BuildAB 中 GameRes 清单的 XLuaMenu.LuaScripts2LuaTxt()。
+    /// luac 版本按当前活动构建目标自动选择（Android/Win64/Win32/WSA/WebGL → 5.3.4，iOS/macOS/Linux → 5.4）。
     /// </summary>
     public static void LuaScripts2LuaTxt()
     {
@@ -68,8 +102,8 @@ public static class XLuaMenu
 
     /// <summary>
     /// 原样拷贝 Lua 源码为 .bytes（不编译）。
-    /// WebGL 运行时 xlua 是 Lua 5.3.4、32 位 Windows 是 Lua 5.3.5，都加载不了 luac 5.4 生成的字节码，
-    /// 而 xluaL_loadbuffer 可直接解析源码文本，因此这些平台走本方法（与 CopyDataTable2LuaTxt 同属“拷贝源码”分支）。
+    /// xluaL_loadbuffer 可直接解析源码文本，与 luac 字节码头版本无关，因此任何目标都能安全走本方法；
+    /// 目前 WebGL / 32 位 Windows 沿用该分支（与 CopyDataTable2LuaTxt 同属“拷贝源码”分支）。
     /// </summary>
     public static void CopyLuaScripts2LuaTxt()
     {
@@ -251,7 +285,8 @@ public static class XLuaMenu
     /// 实现对齐参考项目 LastZ 的 XLuaMenu.EncodeLua2Bytes：逐文件直接启动 luac（ProcessStartInfo，不经过 shell），
     /// 按 ExitCode 判定编译失败，全部跑完后统一抛出。
     /// 额外加固：参数加引号（工程路径含空格时不被拆词）、校验输出文件存在且非空、缺编译器直接报错。
-    /// compileBytecode=false 时不编译，直接把源码文本拷贝为 .bytes（WebGL 5.3.4 / Win32 5.3.5 用）。
+    /// compileBytecode=false 时不编译，直接把源码文本拷贝为 .bytes。
+    /// luac 版本按当前活动构建目标选择（见 RuntimeLuaVersionForTarget）：5.3.4 用 luac534.exe，5.4 用 luac.exe。
     /// </summary>
     static void EncodeLua2Bytes(string oldFilePath, string newFilePath, bool compileBytecode = true)
     {
@@ -266,15 +301,18 @@ public static class XLuaMenu
             // 工程根目录 = Assets 的上级；用 GetDirectoryName 而不是 Replace("Assets","")，
             // 避免工程路径本身含 "Assets" 字样时被误删
             string projectRoot = Path.GetDirectoryName(Application.dataPath);
+            string luaVersion = RuntimeLuaVersionForTarget(EditorUserBuildSettings.activeBuildTarget);
+            string luacFile = LuacFileNameForRuntime(luaVersion);
 #if UNITY_EDITOR_WIN
-            luaCPath = Path.Combine(projectRoot, "Tools/LuaC/luac.exe");
+            luaCPath = Path.Combine(projectRoot, "Tools/LuaC/" + luacFile);
 #elif UNITY_EDITOR_OSX
-            luaCPath = Path.Combine(projectRoot, "Tools/LuaC/luac");
+            luaCPath = Path.Combine(projectRoot, "Tools/LuaC/" + luacFile);
 #endif
             if (string.IsNullOrEmpty(luaCPath) || !File.Exists(luaCPath))
             {
                 throw new Exception("找不到 Lua 编译器: " + luaCPath +
-                                    "（需要 Tools/LuaC/luac.exe，或改用 CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt 导出源码文本）");
+                                    "（目标 " + EditorUserBuildSettings.activeBuildTarget + " 需要 Lua " + luaVersion +
+                                    " 版 luac；或改用 CopyLuaScripts2LuaTxt/CopyDataTable2LuaTxt 导出源码文本）");
             }
         }
 
