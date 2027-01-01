@@ -55,6 +55,10 @@ function MahjongGame.New(opts)
     self.loseReason = nil     -- "tray"（牌槽满）/ "nomoves"（无安全可点牌）
     self.trayView = nil       -- 牌槽视图（由 MahjongPlayView 注入）：飞行动画 / 槽位高亮
     self.trayCapacity = nil   -- 牌槽容量缓存（首次使用时读配表）
+    self.baseTotal = 0        -- 星级基准分 = 开局对数 × match_score_base（LoadLevel 时一次算定）
+    self.starResult = 0       -- 本关结算星级（0..3，仅 OnWin 计算）
+    self.comboFxSeq = 0       -- 每次成功消除（含星牌奖励）递增，供 HUD 触发连击飘字
+    self.lastPickWorldPos = nil -- 最后选中的棋盘牌世界坐标，作为连击飘字锚点
     return self
 end
 
@@ -116,6 +120,12 @@ function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
         self.board:SetCategoryMap(Config.GetCategoryMap(self.data:GetThemeIndex()))
     end
     self.board:FillSprites(self.opts.themeSpriteCount or Assets.GetSpriteCount())
+    -- 星级基准分：开局棋盘牌数恒为偶数，通关时「手动消除 + 星牌奖励」总对数 == 开局对数
+    local pairCount = math.floor(self.board:GetTileCount() / 2)
+    self.baseTotal = pairCount * Config.GetNumber("match_score_base", 240)
+    self.starResult = 0
+    self.comboFxSeq = 0
+    self.lastPickWorldPos = nil
     self.data:SetScore(0)
     self.data:OnFailedMatch()
     self.undoStack = {}
@@ -329,6 +339,7 @@ function MahjongGame:OnTileClicked(tileId)
     local wasCategory = tile.category
     local worldPos, lossy = nil, nil
     if self.view then worldPos, lossy = self.view:DetachTile(tileId) end
+    self.lastPickWorldPos = worldPos
     self.board:RemoveTile(tileId)
     self.board:RecalcAfterRemoval()
     self.tray[#self.tray + 1] = {id = tileId, spriteId = tile.spriteId, star = wasStar,
@@ -363,6 +374,7 @@ function MahjongGame:OnTileClicked(tileId)
             Achievements.GetInstance():OnEvent("match", matchedSprite)
             self.data:AddScore(self.data:GetMatchScore())
             self.data:OnMatch()
+            self.comboFxSeq = (self.comboFxSeq or 0) + 1
             starTriggers = starTriggers + (rec.starCount or 0)
         end
         -- 星牌奖励：每张被消除的星牌额外再消一对（一对里两张都是星牌则触发两次）
@@ -405,6 +417,7 @@ function MahjongGame:OnTileClicked(tileId)
         end
         if not rescued then
             DLog("No safe move and cannot rescue -> lose")
+            self.data:OnFailedMatch()
             self.paused = true
             self.loseReason = "nomoves"
             self:BroadcastPossible()
@@ -476,6 +489,7 @@ function MahjongGame:TriggerStarBonus(times)
         Achievements.GetInstance():OnEvent("match", pair.spriteId)
         self.data:AddScore(self.data:GetMatchScore())
         self.data:OnMatch()
+        self.comboFxSeq = (self.comboFxSeq or 0) + 1
         done = done + 1
         DLog("StarBonus cleared a=%d b=%d sprite=%d tilesLeft=%d",
             pair.a, pair.b, pair.spriteId, self.board:GetTileCount())
@@ -700,10 +714,35 @@ function MahjongGame:ResumeAfterLose()
     return true
 end
 
+--- 星级阈值：ROUND_HALF_UP(base_total × ratio)（分值恒正）
+local function RoundHalfUp(x)
+    return math.floor(x + 0.5)
+end
+
+--- 计算本关星级：仅通关有效；通关保底 1 星，未通关 0 星
+--- star_ratio_1（1.05）仅作下限参考，不做拦截；2/3 星由 star_ratio_2（1.20）/ star_ratio_3（1.45）判定
+function MahjongGame:CalcStars()
+    if not self.won then return 0 end
+    local base = self.baseTotal or 0
+    if base <= 0 then return 1 end
+    local score = self.data:GetScore()
+    if score >= RoundHalfUp(base * Config.GetNumber("star_ratio_3", 1.45)) then return 3 end
+    if score >= RoundHalfUp(base * Config.GetNumber("star_ratio_2", 1.20)) then return 2 end
+    return 1
+end
+
+--- 本关结算星级（0..3，胜利弹窗读取）
+function MahjongGame:GetStars() return self.starResult or 0 end
+
 function MahjongGame:OnWin()
     self.data:PassLevel()
     local lv = self.data:GetCurrentLevel() + 1
     self.data:SaveLevelScore(lv, self.data:GetScore())
+    self.starResult = self:CalcStars()
+    if self.starResult > 0 then
+        self.data:SaveStar(lv, self.starResult)
+    end
+    DLog("Win stars=%d baseTotal=%d score=%d", self.starResult, self.baseTotal or 0, self.data:GetScore())
     self:BroadcastHud()
     EventManager:GetInstance():Broadcast(EventId.MahjongWin)
 end
@@ -726,6 +765,10 @@ function MahjongGame:GetHintCount()   return self.data:GetHints() end
 function MahjongGame:GetShuffleCount() return self.data:GetShuffles() end
 function MahjongGame:GetCoins()        return self.data:GetCoins() end
 function MahjongGame:GetScore()        return self.data:GetScore() end
+function MahjongGame:GetComboLevel()   return self.data:GetComboLevel() end       -- 1-based 连击档
+function MahjongGame:GetComboMultiplier() return self.data:GetComboMultiplier() end
+function MahjongGame:GetComboFxSeq() return self.comboFxSeq or 0 end
+function MahjongGame:GetLastPickWorldPos() return self.lastPickWorldPos end
 function MahjongGame:GetCurrentLevel() return self.data:GetCurrentLevel() + 1 end  -- 对外 1-based
 function MahjongGame:GetUndoCount()    return #self.undoStack end
 function MahjongGame:GetMoveCount()
@@ -1020,6 +1063,8 @@ function MahjongGame:Destroy()
     self.trayView = nil
     self.tray = {}
     self.undoStack = {}
+    self.baseTotal = 0
+    self.starResult = 0
 end
 
 return MahjongGame

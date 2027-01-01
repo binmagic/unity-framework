@@ -14,6 +14,13 @@ local data_table =
 	[5]={5,"match_score_combo_step",40},
 	[6]={6,"match_score_max",600},
 	[7]={7,"tray_capacity",4},
+	[8]={8,"match_combo_mult_2",1.5},
+	[9]={9,"match_combo_mult_cap",2},
+	[10]={10,"match_combo_flat_from",4},
+	[11]={11,"star_ratio_1",1.05},
+	[12]={12,"star_ratio_2",1.2},
+	[13]={13,"star_ratio_3",1.45},
+	[14]={14,"gm_mode_switch",0},
 },
 
 }

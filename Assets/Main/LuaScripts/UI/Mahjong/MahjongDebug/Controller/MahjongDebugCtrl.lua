@@ -90,4 +90,21 @@ function MahjongDebugCtrl:ResetBoardLayout()
     return MahjongPlayView.ResetBoardLayout()
 end
 
+--[[ ============ GM 预留开关（模式 / 有相有无，默认 0 = 没有） ============ ]]
+-- 本期不接任何玩法分支；仅 GM 可读写，非 GM 恒返回 0，不写存档
+
+--- 读取 gm_mode_switch（非 GM 恒为 0）
+function MahjongDebugCtrl:GetGmModeSwitch()
+    local g = Game()
+    if not g then return 0 end
+    return g:GetData():GetGmModeSwitch()
+end
+
+--- GM 侧切换 gm_mode_switch（非 GM 无效，返回 0）
+function MahjongDebugCtrl:SetGmModeSwitch(v)
+    local g = Game()
+    if not g then return 0 end
+    return g:GetData():SetGmModeSwitch(v)
+end
+
 return MahjongDebugCtrl

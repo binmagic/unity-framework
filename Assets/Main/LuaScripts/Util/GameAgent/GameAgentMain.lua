@@ -898,6 +898,11 @@ function GameAgent.SetAllowGm(allow)
     return okJson(Json.Object({ allowGm = Registry.AllowGm }))
 end
 
+--- 查询当前是否允许 gm.*（供业务侧 GM 闸读取；默认 false）
+function GameAgent.IsAllowGm()
+    return Registry.AllowGm == true
+end
+
 --- Pack 声明的策略段。
 function GameAgent.Policy()
     return guard("Policy", function()

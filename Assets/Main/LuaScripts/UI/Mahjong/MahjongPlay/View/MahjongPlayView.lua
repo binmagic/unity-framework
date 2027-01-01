@@ -13,6 +13,7 @@
 -- 节点路径对应 MahjongPlay.prefab：
 --   Board                                       棋盘容器（牌由其内动态创建）
 --   HeaderGui/Level/LevelNumberText             关卡号
+--   ComboFx_*                                   连击 / 倍率打击感飘字（动态创建在窗口根下）
 --   HeaderGui/ScoreCounter/ScoreCounterText     分数
 --   HeaderGui/PossibleMatchesCounter/CounterText 可配对数
 --   HeaderGui/ButtonToMap / ButtonMenu          返回地图 / 设置菜单
@@ -21,6 +22,7 @@
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
 local MahjongTrayView = require "Scene.Mahjong.MahjongTrayView"
 local MahjongTween = require "Scene.Mahjong.MahjongTween"
+local MahjongComboFx = require "Scene.Mahjong.MahjongComboFx"
 local MahjongPlayView = BaseClass("MahjongPlayView", UIBaseView)
 local base = UIBaseView
 
@@ -28,6 +30,7 @@ local Screen = CS.UnityEngine.Screen
 local Vector2 = CS.UnityEngine.Vector2
 local Vector3 = CS.UnityEngine.Vector3
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
+local NewTMPText = typeof(CS.NewTMPText)
 
 -- 原项目 CanvasMain 参考分辨率与 CanvasScaler 匹配系数（0.4 宽 / 0.6 高）
 local REF_W, REF_H = 2048, 2732
@@ -103,6 +106,11 @@ end
 function MahjongPlayView:OnCreate()
     base.OnCreate(self)
     self:ComponentDefine()
+    -- 连击 / 倍率飘字（动态挂在窗口根下，位置跟随最后选中的牌）
+    local captionGo = self.transform:Find("HeaderGui/Level/LevelNumberText")
+    local captionTmp = captionGo and captionGo:GetComponent(NewTMPText)
+    self.comboFx = MahjongComboFx.New(self.rectTransform, captionTmp and captionTmp.font)
+    self.lastComboFxSeq = 0
     -- 顶部 4 格牌槽（Vita 类玩法：点牌飞入槽，同图案成对消除，槽满失败）
     self.trayView = MahjongTrayView.New(self.transform, self.boardContainer)
     -- 牌槽视图交给玩法层：点牌入槽飞行动画、提示时槽位高亮都走它
@@ -303,11 +311,33 @@ function MahjongPlayView:RefreshWindow()
     setText(self.shufflesCountText,   ctrl:GetShuffleCount())
     setText(self.hintsCountText,      ctrl:GetHintCount())
     setText(self.undoCountsText,      ctrl:GetUndoCount())
+    self:RefreshComboHud()
     if self.trayView then
         self.trayView:SetTray(MahjongGame.GetInstance():GetTray())
     end
     -- 换关后棋盘尺寸变化，重新做一次牌槽/棋盘避让
     self:RefreshLayoutIfNeeded()
+end
+
+--- 连击 / 倍率飘字：仅在成功消除（seq 变化）时弹一条，位置跟随最后选中的牌
+-- 要换特效只需替换 Scene/Mahjong/MahjongComboFx.lua 或本方法，
+-- 数据源（ctrl:GetComboFxSeq / GetComboLevel / GetComboMultiplier / GetLastPickWorldPos）不变。
+function MahjongPlayView:RefreshComboHud()
+    if not self.comboFx then return end
+    local ctrl = self.ctrl
+    local seq = ctrl and ctrl:GetComboFxSeq() or 0
+    local level = ctrl and ctrl:GetComboLevel() or 1
+    if seq ~= (self.lastComboFxSeq or 0) then
+        self.lastComboFxSeq = seq
+        if level >= 2 then
+            self.comboFx:Play(ctrl:GetLastPickWorldPos(), level, ctrl:GetComboMultiplier())
+        else
+            self.comboFx:Clear()
+        end
+    elseif level < 2 then
+        -- 撤销 / 重开等断连刷新：清掉残留飘字
+        self.comboFx:Clear()
+    end
 end
 
 --- 事件回调：只更新可配对数
@@ -405,7 +435,8 @@ function MahjongPlayView:OnDestroy()
     self:StopBgm()
     local game = MahjongGame.GetInstance()
     if game then game:SetTrayView(nil) end
-    -- 停掉所有麻将补间（飞行 / 抖动 / 槽位脉冲），避免回调碰到已销毁节点
+    -- 停掉连击飘字与所有麻将补间（飞行 / 抖动 / 槽位脉冲），避免回调碰到已销毁节点
+    if self.comboFx then self.comboFx:Destroy(); self.comboFx = nil end
     MahjongTween.StopAll()
     if self.trayView then
         self.trayView:Destroy()

@@ -41,6 +41,30 @@ function MahjongPlayCtrl:GetScore()
     return g and g:GetScore() or 0
 end
 
+--- 当前连击档（1-based，用于 HUD 显示）
+function MahjongPlayCtrl:GetComboLevel()
+    local g = Game()
+    return g and g:GetComboLevel() or 1
+end
+
+--- 当前连击倍率（×1.0 / ×1.5 / ×2.0）
+function MahjongPlayCtrl:GetComboMultiplier()
+    local g = Game()
+    return g and g:GetComboMultiplier() or 1.0
+end
+
+--- 连击飘字触发序号（每次成功消除 / 星牌奖励递增，避免普通 HUD 刷新重复播放）
+function MahjongPlayCtrl:GetComboFxSeq()
+    local g = Game()
+    return g and g:GetComboFxSeq() or 0
+end
+
+--- 最后选中的棋盘牌世界坐标（连击飘字锚点）
+function MahjongPlayCtrl:GetLastPickWorldPos()
+    local g = Game()
+    return g and g:GetLastPickWorldPos() or nil
+end
+
 --- 当前关卡（1-based）
 function MahjongPlayCtrl:GetCurrentLevel()
     local g = Game()

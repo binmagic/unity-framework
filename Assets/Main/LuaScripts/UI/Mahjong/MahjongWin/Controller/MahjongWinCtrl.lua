@@ -26,6 +26,12 @@ function MahjongWinCtrl:GetAverageScore()
     return math.floor(g:GetScore() / count)
 end
 
+--- 本关结算星级（0..3，来自 MahjongGame:OnWin 的结果）
+function MahjongWinCtrl:GetStars()
+    local g = Game()
+    return g and g:GetStars() or 0
+end
+
 --- 当前关卡（对外 1-based）
 function MahjongWinCtrl:GetCurrentLevel()
     local g = Game()
