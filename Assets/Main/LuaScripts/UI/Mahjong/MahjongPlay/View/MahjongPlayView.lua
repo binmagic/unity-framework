@@ -4,8 +4,8 @@
 -- UI 布局完全按原项目 2_Game_Constructor.unity 的 CanvasMain/SceneGui 重建在
 -- MahjongPlay.prefab 中：Bkg Green 背景、HeaderGui（LEVEL/SCORE/MATCHES +
 -- ButtonToMap/ButtonMenu）、FooterGui（Bottom Pannel + Shuffle/Hint/Undo 及计数角标）。
--- Board 的锚点（stretch、四边 0、Scale 0.6/0.7/1）来自 prefab；运行时只在其基础上做
--- 「整体下移 / 等比缩小」的避让，绝不覆盖 prefab 的锚点与基准缩放。
+-- Board 的锚点（stretch、四边 0、Scale 1/1/1）来自 prefab；运行时不做任何缩放，
+-- 只在其基础上做「整体下移」的避让，绝不覆盖 prefab 的锚点。
 -- 布局顺序：HeaderGui → 顶部 4 格牌槽 → 棋盘 → FooterGui，四者按实际 rect 动态计算，
 -- 保证牌槽与牌面永不重叠（换关后棋盘尺寸变化会自动重排）。
 -- 本 View 只负责绑定 prefab 节点、按屏幕适配 HUD 缩放、启动 MahjongGame 并刷新数值。
@@ -36,10 +36,64 @@ local REF_W, REF_H = 2048, 2732
 local TRAY_GAP = 14        -- 牌槽顶边与 HeaderGui 下沿的间距
 local TRAY_BOARD_GAP = 18  -- 牌槽底边与棋盘顶边的最小间距（保证两个 UI 永不重叠）
 local FOOTER_GAP = 10      -- 棋盘底边与 FooterGui 的最小间距
--- 棋盘最小缩放：空间不足时宁可把棋盘压小，也不要让牌压到底部按钮上
+-- 棋盘最小缩放：仅在恢复自动等比避让时生效（当前已停用，Board 不带缩放）
 local MIN_BOARD_SCALE = 0.2
 -- 窗口刚创建、rect 尚未生效时，布局最多延后重试的帧数
 local LAYOUT_RETRY_MAX = 5
+
+-- Debug 布局调参覆盖值（模块级，跨换关保留）：
+-- scaleX / scaleY / posY 为 nil 时沿用 AdaptLayout() 自动计算的当前值；
+-- 一旦在 Debug 面板填入数字，即覆盖最终写入 Board 的对应分量（位置 X 恒为 0）。
+local layoutOverride = { scaleX = nil, scaleY = nil, posY = nil }
+
+--- 找到当前打开的 MahjongPlay 窗口 View
+local function GetPlayView()
+    local result = nil
+    if UIManager then
+        UIManager:GetInstance():EnumWindows(function(window)
+            if window and window.Name == UIWindowNames.MahjongPlay and window.View then
+                result = window.View
+            end
+        end)
+    end
+    return result
+end
+
+--- 读取当前 Board 实际生效的布局值，供 Debug 面板初始化输入框（默认即当前值）
+function MahjongPlayView.GetCurrentBoardLayout()
+    local view = GetPlayView()
+    local rt = view and view.boardContainer and view.boardContainer.rectTransform
+    if not rt then
+        return { scaleX = 1, scaleY = 1, posY = 0 }
+    end
+    local s = rt.localScale
+    local p = rt.anchoredPosition
+    return {
+        scaleX = s and s.x or 1,
+        scaleY = s and s.y or 1,
+        posY = p and p.y or 0,
+    }
+end
+
+--- 设置 Debug 覆盖值并立即重算布局；传 nil 表示恢复该项自动计算
+function MahjongPlayView.SetBoardLayout(scaleX, scaleY, posY)
+    layoutOverride.scaleX = scaleX
+    layoutOverride.scaleY = scaleY
+    layoutOverride.posY = posY
+    local view = GetPlayView()
+    if view then view:AdaptLayout() end
+    return view ~= nil
+end
+
+--- 清空全部覆盖值，恢复 AdaptLayout() 默认行为并立即重算
+function MahjongPlayView.ResetBoardLayout()
+    layoutOverride.scaleX = nil
+    layoutOverride.scaleY = nil
+    layoutOverride.posY = nil
+    local view = GetPlayView()
+    if view then view:AdaptLayout() end
+    return view ~= nil
+end
 
 local function GetRect(tr)
     if not tr then return nil end
@@ -96,7 +150,7 @@ end
 -- 布局策略（全部按根节点实际尺寸动态计算，不写死像素）：
 --   1. HeaderGui / FooterGui / 牌槽 统一按 scale 缩放
 --   2. 牌槽上移：顶边紧贴 HeaderGui 下沿 + TRAY_GAP
---   3. 棋盘下移：若棋盘顶边高于牌槽底边 + TRAY_BOARD_GAP，则整体下移；空间不够时等比缩小棋盘
+--   3. 棋盘下移：若棋盘顶边高于牌槽底边 + TRAY_BOARD_GAP，则整体下移；棋盘本身不做任何缩放
 function MahjongPlayView:AdaptLayout()
     local scale = 0.4 * (Screen.width / REF_W) + 0.6 * (Screen.height / REF_H)
     if scale <= 0 then scale = 0.6326 end
@@ -157,27 +211,36 @@ function MahjongPlayView:AdaptLayout()
     end
     local sx, sy = self.boardBaseScale.x, self.boardBaseScale.y
 
-    -- 可用纵向空间：牌槽底边 → Footer 顶边
+    -- 可用纵向空间：牌槽底边 → Footer 顶边（仅用于空间提示，不再据此压缩棋盘）
     local avail = rootH - (trayBottom + TRAY_BOARD_GAP) - (footerH + FOOTER_GAP)
     local need = halfH * 2 * sy
+    -- 按需求：Board 不带任何缩放，空间不足也不压缩；
+    -- 如需恢复自动等比避让，取消下面被注释的压缩段即可（MIN_BOARD_SCALE 一并恢复生效）。
+    -- if avail > 0 and need > avail then
+    --     local k = avail / need
+    --     if k < MIN_BOARD_SCALE then k = MIN_BOARD_SCALE end
+    --     sx, sy = sx * k, sy * k
+    --     Logger.Log(string.format(
+    --         "[MahjongPlayView] 棋盘缩放以避让牌槽 k=%.3f scale=(%.3f,%.3f)", k, sx, sy))
+    -- end
     if avail > 0 and need > avail then
-        local k = avail / need
-        if k < MIN_BOARD_SCALE then k = MIN_BOARD_SCALE end
-        sx, sy = sx * k, sy * k
         Logger.Log(string.format(
-            "[MahjongPlayView] 棋盘缩放以避让牌槽 k=%.3f scale=(%.3f,%.3f)", k, sx, sy))
+            "[MahjongPlayView] 棋盘高度超出可用空间（不缩放）：need=%.0f avail=%.0f", need, avail))
     end
-    boardRT.localScale = Vector3(sx, sy, 1)
-
     local boardTop = rootH / 2 - halfH * sy          -- 未下移时棋盘顶边距窗口顶部
     local shift = trayBottom + TRAY_BOARD_GAP - boardTop
     if shift < 0 then shift = 0 end
-    boardRT.anchoredPosition = Vector2(0, -shift)
+    -- Debug 覆盖：nil 时完全沿用自动计算结果，保证默认行为不变
+    local finalSx = (layoutOverride.scaleX ~= nil) and layoutOverride.scaleX or sx
+    local finalSy = (layoutOverride.scaleY ~= nil) and layoutOverride.scaleY or sy
+    local finalY  = (layoutOverride.posY ~= nil) and layoutOverride.posY or -shift
+    boardRT.localScale = Vector3(finalSx, finalSy, 1)
+    boardRT.anchoredPosition = Vector2(0, finalY)
 
     self.lastBoard = game.board
     Logger.Log(string.format(
-        "[MahjongPlayView] layout rootH=%.0f headerH=%.0f trayTop=%.0f trayBottom=%.0f footerH=%.0f boardHalf=%.0f scaleY=%.3f shift=%.0f",
-        rootH, headerH, trayTop, trayBottom, footerH, halfH, sy, shift))
+        "[MahjongPlayView] layout rootH=%.0f headerH=%.0f trayTop=%.0f trayBottom=%.0f footerH=%.0f boardHalf=%.0f scaleY=%.3f shift=%.0f finalScale=(%.3f,%.3f) finalY=%.1f",
+        rootH, headerH, trayTop, trayBottom, footerH, halfH, sy, shift, finalSx, finalSy, finalY))
 end
 
 --- 关卡切换后棋盘尺寸会变，需要重新做一次避让布局

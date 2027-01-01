@@ -71,6 +71,14 @@ function MahjongDebugView:ComponentDefine()
         Logger.LogError("[MahjongDebug] Panel/Content/SpecialDropdown 缺少 TMP_Dropdown 组件")
     end
 
+    -- 布局调参：Board 缩放 X / 缩放 Y / 位置 Y（默认回显当前实际生效值，X 位置恒为 0）
+    -- prefab 中的输入框是 UnityEngine.UI.InputField，须用 UIInput 包装（UITMPInput 对应 TMP_InputField）
+    self.scaleXInput = self:AddComponent(UIInput, "Panel/Content/BoardScaleXInput")
+    self.scaleYInput = self:AddComponent(UIInput, "Panel/Content/BoardScaleYInput")
+    self.posYInput = self:AddComponent(UIInput, "Panel/Content/BoardPosYInput")
+    self.applyLayoutBtn = self:AddComponent(UIButton, "Panel/Content/ApplyLayoutBtn")
+    self.resetLayoutBtn = self:AddComponent(UIButton, "Panel/Content/ResetLayoutBtn")
+
     -- 默认收起面板，只留左上角开关按钮
     self._open = false
     if self.panel then self.panel:SetActive(false) end
@@ -102,8 +110,68 @@ function MahjongDebugView:ComponentDefine()
     if self.replaceBtn then
         self.replaceBtn:SetOnClick(BindCallback(self, self.OnReplaceClick))
     end
+    if self.applyLayoutBtn then
+        self.applyLayoutBtn:SetOnClick(BindCallback(self, self.OnApplyLayoutClick))
+    end
+    if self.resetLayoutBtn then
+        self.resetLayoutBtn:SetOnClick(BindCallback(self, self.OnResetLayoutClick))
+    end
+    -- 输入框回车 / 失焦即生效，也可以点「应用布局」一次性应用
+    local onLayoutEndEdit = BindCallback(self, self.OnApplyLayoutClick)
+    if self.scaleXInput then self.scaleXInput:SetOnEndEdit(onLayoutEndEdit) end
+    if self.scaleYInput then self.scaleYInput:SetOnEndEdit(onLayoutEndEdit) end
+    if self.posYInput then self.posYInput:SetOnEndEdit(onLayoutEndEdit) end
     self:FillDropdown()
+    self:RefreshLayoutInputs()
     self:SetStatus("")
+end
+
+--- 把当前 Board 实际生效的布局值回填到 3 个输入框（留空 / 非法值表示恢复自动计算）
+function MahjongDebugView:RefreshLayoutInputs()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local v = ctrl:GetBoardLayout() or {}
+    if self.scaleXInput then self.scaleXInput:SetText(string.format("%.3f", v.scaleX or 0)) end
+    if self.scaleYInput then self.scaleYInput:SetText(string.format("%.3f", v.scaleY or 0)) end
+    if self.posYInput then self.posYInput:SetText(string.format("%.1f", v.posY or 0)) end
+end
+
+--- 解析输入框数值；空串或非数字返回 nil（由 AdaptLayout 自动计算）
+local function ParseLayoutValue(input)
+    if not input then return nil end
+    local s = tostring(input:GetText() or "")
+    s = string.match(s, "^%s*(.-)%s*$")
+    if s == "" then return nil end
+    return tonumber(s)
+end
+
+--- 应用 3 个布局输入值并立即重算 AdaptLayout
+function MahjongDebugView:OnApplyLayoutClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local sx = ParseLayoutValue(self.scaleXInput)
+    local sy = ParseLayoutValue(self.scaleYInput)
+    local py = ParseLayoutValue(self.posYInput)
+    local ok = ctrl:SetBoardLayout(sx, sy, py)
+    self:RefreshLayoutInputs()
+    local function fmt(v, f) return v ~= nil and string.format(f, v) or "自动" end
+    local msg = ok
+        and string.format("布局已应用：scaleX=%s scaleY=%s posY=%s（空值沿用自动计算）",
+            fmt(sx, "%.3f"), fmt(sy, "%.3f"), fmt(py, "%.1f"))
+        or "请先打开 MahjongPlay 窗口再调布局"
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
+end
+
+--- 复位为 AdaptLayout 默认行为，并回填当前自动计算值
+function MahjongDebugView:OnResetLayoutClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    ctrl:ResetBoardLayout()
+    self:RefreshLayoutInputs()
+    local msg = "已复位 Board 布局为 AdaptLayout 默认值"
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
 end
 
 --- 面板内结果回显
@@ -220,6 +288,8 @@ end
 
 function MahjongDebugView:OnEnable()
     base.OnEnable(self)
+    -- 换关 / 屏幕变化后重新打开面板时，回填当前生效值
+    self:RefreshLayoutInputs()
 end
 
 function MahjongDebugView:OnDisable()

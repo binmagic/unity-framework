@@ -12,6 +12,7 @@
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
 local MahjongBoard = require "DataCenter.Mahjong.MahjongBoard"
+local MahjongPlayView = require "UI.Mahjong.MahjongPlay.View.MahjongPlayView"
 local MahjongDebugCtrl = BaseClass("MahjongDebugCtrl", UIBaseCtrl)
 
 local function Game() return MahjongGame.GetInstance() end
@@ -72,6 +73,21 @@ function MahjongDebugCtrl:ReplaceRandomTopTile(kind, category)
     local g = Game()
     if not g then return nil end
     return g:DebugReplaceRandomTopTile(kind, category)
+end
+
+--- 读取当前 Board 实际生效的布局值 {scaleX, scaleY, posY}，用于 Debug 输入框回显
+function MahjongDebugCtrl:GetBoardLayout()
+    return MahjongPlayView.GetCurrentBoardLayout()
+end
+
+--- 设置 Board 布局调参值；空字符串 / nil 表示恢复该项自动计算
+function MahjongDebugCtrl:SetBoardLayout(scaleX, scaleY, posY)
+    return MahjongPlayView.SetBoardLayout(scaleX, scaleY, posY)
+end
+
+--- 复位 Board 布局调参，恢复 AdaptLayout() 默认行为
+function MahjongDebugCtrl:ResetBoardLayout()
+    return MahjongPlayView.ResetBoardLayout()
 end
 
 return MahjongDebugCtrl

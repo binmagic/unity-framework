@@ -76,24 +76,31 @@ function MahjongView.New(board, container, opts)
     return self
 end
 
---- 棋盘内容（含格子底纹与牌面）在 Board 本地坐标下的半高，供窗口布局避让牌槽用
+--- 棋盘内容（牌面）在 Board 本地坐标下的半高，供窗口布局避让牌槽用
+-- 关卡 cells 实际占用行 2..vertSize（共 vertSize-1 行），按实际牌阵居中后，
+-- 最上/最下行牌心距中心为 (vertSize-2)/2 * yStep，故半高 = (vertSize-2)/2 * yStep + TILE_H/2
 function MahjongView:GetContentHalfHeight()
     local b = self.board
     local yStep = self.cellSize + self.distY
-    return (b.vertSize - 1) * yStep / 2 + TILE_H / 2
+    return (b.vertSize - 2) * yStep / 2 + TILE_H / 2
 end
 
 --- 网格坐标 -> Board 容器内锚点坐标（以 Board 中心为原点，y 向上）
+-- 注意：全部 100 关 cells 的实际列为 1..horSize-1、实际行为 2..vertSize，
+-- 因此居中基准必须按实际占用范围（而非 1..horSize / 1..vertSize）计算，
+-- 否则牌阵会整体左偏半格、下偏半格。
 function MahjongView:Anchor(r, c)
     local b = self.board
     local xStep = self.cellSize + self.distX
     local yStep = self.cellSize + self.distY
-    local cOffset = (1 - b.horSize) * xStep / 2
-    local yStart = (b.vertSize - 1) * yStep / 2
+    local cOffset = (2 - b.horSize) * xStep / 2
+    local yStart = b.vertSize * yStep / 2
     return c * xStep + cOffset - xStep, yStart - (r - 1) * yStep
 end
 
 --- 创建格子底纹（先于牌创建，天然位于牌之下）
+-- 当前调用已在 MahjongGame:LoadLevel 中注释停用（避免底部空位露出小方格），
+-- 本函数实现与 cellObjects 完整保留，需要恢复时取消调用处注释即可。
 function MahjongView:BuildGrid()
     local b = self.board
     local cellSprite = Assets.GetCellSpritePath()

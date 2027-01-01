@@ -135,7 +135,12 @@ function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
         if self.view then self.view:Destroy() end
         -- 棋盘容器由 MahjongPlayView 从 prefab 绑定；牌面走 MahjongAssets 桥接自加载
         self.view = View.New(self.board, gridContainer, self.renderOpts)
-        self.view:BuildGrid()
+        -- 暂停棋盘格子底纹（GridCell）：它按 vertSize×horSize 铺满整个逻辑网格，
+        -- 但只做静态装饰、不参与点击与配对，空位（尤其棋盘底部）会露出一排排小方格，
+        -- 同时每关多创建数百个无玩法职责的 UI 对象。
+        -- 仅在此处停用初始化调用，MahjongView:BuildGrid 及 cellObjects 相关代码完整保留；
+        -- 若后续需要恢复格子底纹，取消下面这一行注释即可。
+        -- self.view:BuildGrid()
         self.view:BuildTiles()
     end
     self:BroadcastPossible()
