@@ -151,7 +151,7 @@ public static class GameAgentProtocol
     /// <summary>能力清单（契约 capabilities 段）。M1 只实现 hello/ping，但握手如实上报已声明能力。</summary>
     public static readonly string[] Capabilities =
     {
-        "observe", "query", "events", "act", "invoke", "wait", "manifest", "describe", "screenshot"
+        "observe", "query", "events", "act", "invoke", "wait", "manifest", "describe", "intro", "screenshot"
     };
 
     private static readonly Dictionary<string, bool> MethodReadOnly = new Dictionary<string, bool>(StringComparer.Ordinal)
@@ -163,6 +163,7 @@ public static class GameAgentProtocol
         { "events", true },
         { "describe", true },
         { "manifest", true },
+        { "intro", true },
         { "screenshot", true },
         { "wait", true },
         { "act", false },
@@ -525,18 +526,24 @@ public static class GameAgentProtocol
             return;
         }
 
+        if (request.Method == "intro")
+        {
+            GameAgentQuery.TryIntro(request, context, out response);
+            return;
+        }
+
         if (request.Method == "screenshot")
         {
             GameAgentCapture.TryScreenshot(request, context, deferredSend, out response);
             return;
         }
 
-        // M9 起实现 hello / ping / observe / events / wait / act(click/input/set/drag) /
-        // query / manifest / describe / invoke / screenshot。
+        // 已实现 hello / ping / observe / events / wait / act(click/input/set/drag) /
+        // query / manifest / describe / intro / invoke / screenshot。
         response = BuildErrorResponse(request.Id, GameAgentFault.Create(
             "UNSUPPORTED",
             "桥尚未实现 method: " + request.Method,
-            "当前里程碑提供 hello / ping / observe / events / wait / act(click/input/set/drag) / query / manifest / describe / invoke / screenshot"));
+            "当前提供 hello / ping / observe / events / wait / act(click/input/set/drag) / query / manifest / describe / intro / invoke / screenshot"));
     }
 
     private static string DispatchHello(GameAgentRequest request, IGameAgentContext context, out bool closeConnection)

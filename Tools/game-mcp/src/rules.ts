@@ -48,9 +48,9 @@ export const RULES_TEXT = [
  */
 export const SERVER_INSTRUCTIONS = [
   'game-mcp 让你操作 Unity Editor 里正在运行的游戏（Play 模式）：观察界面、点击/输入/拖拽控件、读玩法数据、调游戏自定义动作。',
-  '先调 game_help 拿操作守则与本游戏最短上手；没调 game_help 就动界面属于违规。',
+  '首次连接按固定顺序完成认知：game_help() → game_intro(detail=true) 读玩法介绍与 Widget Map → game_manifest(section=all) 列能力 → game_observe(view=screen) 看当前界面；没走完这四步就动界面属于违规。',
   '核心循环：game_observe 看界面 → 用 nodeId 或 @alias 指定控件 → game_click / game_input / game_set / game_drag → 读回执（ok / code / hint / effects）→ 需要落定时用 game_wait。',
-  '自定义能力先 game_manifest 列目录、game_describe 看参数，再 game_invoke 调用。',
+  '自定义能力先 game_manifest 列目录、game_describe 看参数，再 game_invoke 调用；game_intro 只读，不操作界面、不触发引导。',
   '动作带 expectSeq（observe 的 seq），回 NODE_STALE 就重新 observe。',
   'BRIDGE_UNREACHABLE / BRIDGE_BUSY / GAME_PAUSED 是 Editor 状态问题（没进 Play、桥被占用、已暂停），告知用户处理，不要重试硬闯。',
   '',
@@ -60,8 +60,8 @@ export const SERVER_INSTRUCTIONS = [
 /** 根 CLAUDE.md 短桩正文（3–5 行，指向 game_help）。 */
 export const SHORT_STUB = [
   '本仓库带 game-mcp（Unity Editor Play 模式下的游戏操作 MCP）。',
-  '要操作游戏界面、读玩法数据或调游戏自定义动作时，**先调 `game_help`** 并遵守它返回的守则，再动界面。',
-  '不要凭记忆猜界面：先 `game_observe`，用返回的 nodeId / @alias 指定控件。',
+  '要操作游戏界面、读玩法数据或调游戏自定义动作时，**先按 `game_help` → `game_intro(detail=true)` → `game_manifest` → `game_observe` 完成认知**，再动界面。',
+  '不要凭记忆猜界面：先 `game_observe`，用返回的 nodeId / @alias 指定控件；`game_intro` 的 Widget Map 列出全局控件与界面拓扑。',
   '没进 Play 模式时所有游戏工具回 `BRIDGE_UNREACHABLE`——先告知用户进入 Play，不要重试硬闯。',
 ].join('\n');
 

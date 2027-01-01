@@ -5,7 +5,7 @@
  * [INPUT]: 依赖 @modelcontextprotocol/sdk（客户端）、Tools/game-mcp/dist/game-mcp.js、
  *          桥写出的 Temp/game-agent/session.json，以及 M7GatewayHarness 的文件通道
  *          （ready / 控制请求-应答 / lua 请求-应答 / node 结果）
- * [OUTPUT]: 跑完 M7 的 38 项检查，结果写 Logs/game-agent/m7-gateway-node.json
+ * [OUTPUT]: 跑完 M7 的 39 项检查，结果写 Logs/game-agent/m7-gateway-node.json
  * [POS]: M7 整体验收的外部一半（计划 T7 验收）。与 M1–M6 的冒烟不同：
  *        这里不直连桥，而是拉起网关进程走 stdio MCP——验的是 Agent 真正看到的那一层
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -61,12 +61,14 @@ const EXPECTED_TOOLS = [
   'game_set',
   'game_drag',
   'game_invoke',
+  'game_intro',
 ];
 
 const READ_ONLY_TOOLS = new Set([
   'game_help',
   'game_manifest',
   'game_describe',
+  'game_intro',
   'game_observe',
   'game_query',
   'game_events',
@@ -95,7 +97,7 @@ const AUDIT_FIELDS = [
 
 const result = {
   helloInstructions: false,
-  toolSurface13: false,
+  toolSurface14: false,
   helpRules: false,
   helpManifest: false,
 
@@ -103,6 +105,7 @@ const result = {
   manifestDetail: false,
   describeAction: false,
   describeUnknown: false,
+  intro: false,
 
   observeScreenText: false,
   observeStructured: false,
@@ -373,15 +376,16 @@ async function phaseA(client) {
   // ---- 工具面与守则 ----
   const tools = await client.listTools();
   const names = tools.tools.map((tool) => tool.name).sort();
-  result.toolSurface13 = Boolean(
-    names.length === 13 &&
+  result.toolSurface14 = Boolean(
+    names.length === 14 &&
       EXPECTED_TOOLS.every((name) => names.includes(name)) &&
       tools.tools.every((tool) => tool.description && tool.inputSchema),
   );
   note('tools', names.join(','));
 
   const instructions = client.getInstructions() ?? '';
-  result.helloInstructions = instructions.includes('先调 game_help') && instructions.includes('操作守则（12 条）');
+  result.helloInstructions = instructions.includes('game_help() → game_intro(detail=true)') &&
+    instructions.includes('操作守则（12 条）');
   note('instructions', instructions.slice(0, 200));
 
   const help = await call(client, 'game_help', {});
@@ -438,6 +442,20 @@ async function phaseA(client) {
 
   const describeUnknown = await call(client, 'game_describe', { kind: 'query', id: 'nope.nope' });
   result.describeUnknown = describeUnknown.isError && codeOf(describeUnknown) === 'NODE_NOT_FOUND';
+
+  const intro = await call(client, 'game_intro', { detail: true });
+  result.intro = Boolean(
+    !intro.isError &&
+      intro.text.includes('intro ·') &&
+      intro.text.includes('source=framework') &&
+      typeof intro.structured?.text === 'string' &&
+      intro.structured.text.length > 0 &&
+      Array.isArray(intro.structured?.highlights) &&
+      intro.text.includes('widget map (source=framework') &&
+      intro.structured?.widgetsSource === 'framework' &&
+      Array.isArray(intro.structured?.widgets) && intro.structured.widgets.length > 0,
+  );
+  note('intro', intro.text.slice(0, 300));
 
   // ---- observe ----
   const screen = await call(client, 'game_observe', {});

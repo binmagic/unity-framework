@@ -152,6 +152,30 @@ export interface WaitResult {
   [key: string]: unknown;
 }
 
+export interface WidgetMapEntry {
+  id: string;
+  window?: string | null;
+  title?: string;
+  kind?: string | null;
+  target?: string | null;
+  when?: string | null;
+  [key: string]: unknown;
+}
+
+export interface IntroResult {
+  available?: boolean;
+  source?: 'pack' | 'framework';
+  title?: string;
+  summary?: string | null;
+  text?: string;
+  highlights?: string[] | null;
+  steps?: string[] | null;
+  widgets?: WidgetMapEntry[];
+  widgetsSource?: 'pack' | 'framework';
+  note?: string | null;
+  [key: string]: unknown;
+}
+
 export interface EventEntry {
   seq?: number;
   t?: number;

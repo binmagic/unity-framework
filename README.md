@@ -8,7 +8,7 @@
 
 ```
 Agent 客户端 ──(MCP over stdio)──> Tools/game-mcp/dist/game-mcp.js
-                                    │ 工具面 13 个 / 守则 / 策略 / 审计 / 渲染
+                                    │ 工具面 14 个 / 守则 / 策略 / 审计 / 渲染
                                     │ GAP v1 WebSocket（单连接 + hello 握手）
                                     ▼
                         Unity Editor 桥 Assets/Editor/GameAgent/
@@ -33,6 +33,10 @@ Agent 客户端 ──(MCP over stdio)──> Tools/game-mcp/dist/game-mcp.js
 1. Unity Editor（本工程验证版本 `2022.3.62f3c1`），打开本工程并进入 **Play 模式**。桥在 `Temp/game-agent/session.json` 写入 `pid`、端口、token 与 `gapVersion`。
 2. Node.js **≥ 18**（网关自带最小 RFC6455 WebSocket 客户端，不依赖 Node ≥ 22 的全局 `WebSocket`）。
 3. 构建网关（`dist/` 不入库，clone 后必须构建一次）：
+
+**菜单一键完成（推荐）**：Unity 菜单 `Tools/Game Agent/安装 MCP（WorkBuddy）` 会自动探测 Node.js（含 Dock 启动时的 PATH 兜底）、按需执行 `npm install` 与 `npm run build`、幂等写入 `~/.workbuddy/mcp.json` 的 `GAP` 条目、启用桥并请求进入 Play 模式；已有产物且源码未变时直接跳过构建。状态可用 `Tools/Game Agent/查看端口与会话` 诊断。
+
+等价命令行：
 
 ```bash
 cd <工程根>/Tools/game-mcp
@@ -158,7 +162,7 @@ node dist/game-mcp.js --version | --help
 
 ## 5. MCP 工具面与调用约定
 
-工具面恒定 **13 个**，只读工具带 `readOnlyHint: true`：
+工具面恒定 **14 个**，只读工具带 `readOnlyHint: true`：
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
@@ -175,8 +179,11 @@ node dist/game-mcp.js --version | --help
 | `game_set` | 开关 / 滑条 / 选项赋值 | `node`、`kind=toggle\|slider\|select`（**必填**）、`value`、`index` + 动作公共参数 |
 | `game_drag` | 拖拽 / 滑动手势 | `from`、`to`、`durationMs` + 动作公共参数 |
 | `game_invoke` | 执行 manifest 声明的自定义动作（macro / handler） | `id`、`params` + 动作公共参数 |
+| `game_intro` | **开始介绍游戏玩法**与 Widget Map（只读；Pack 未提供时框架降级生成） | `detail` |
 
 动作公共参数：`expectSeq`（observe 的 `seq`，防过期）、`requestId`（幂等键，桥侧 TTL 30s / 256 条）、`dryRun`（只校验与计划，零注入）、`confirm`（网关侧风险确认）。
+
+**Widget Map（控件地图）**：`game_intro` 的 `widgets` 字段以控件为中心描述整个游戏的控件、所属界面、用途与跳转（`{ id, window?, title, kind?, target?, when? }`），让 Agent 不必逐屏探索就能掌握全局拓扑。Pack 可用 `Registry.RegisterWidgetMap(fn)`（或 `IntroProvider` 返回的 `widgets` 字段）提供；未注册时框架从 `@alias` 别名表自动派生（`widgetsSource="framework"`），不写死任何游戏内容。
 
 ### 输出与错误约定
 
@@ -187,10 +194,16 @@ node dist/game-mcp.js --version | --help
 ### 核心循环
 
 ```
-game_help → game_observe（取 seq 与 nodeId/@alias）
-          → game_click / game_input / game_set / game_drag / game_invoke（带 expectSeq）
-          → 读回执（ok / code / hint / effects）
-          → game_wait 等落定 / game_events 看异步结果
+首次连接先完成认知（固定顺序，未走完不动界面）：
+game_help → game_intro(detail=true)（玩法 + Widget Map）
+          → game_manifest(section=all)（可用功能）
+          → game_observe(view=screen)（当前界面、seq 与 nodeId/@alias）
+
+之后每一步：
+game_observe / game_query（看界面与局面）
+  → game_click / game_input / game_set / game_drag / game_invoke（带 expectSeq）
+  → 读回执（ok / code / hint / effects）
+  → game_wait 等落定 / game_events 看异步结果
 ```
 
 ---
@@ -289,7 +302,7 @@ await client.close(); // 关 stdin 会让网关主动断桥，不占单连接名
 | `NODE_OCCLUDED` | 目标控件被弹窗 / 其他窗口遮挡 | 先 `game_observe` 看窗口栈与 `hints`，按用户意图处理遮挡 |
 | `POLICY_DENIED` | 命中策略或风险确认闸 | 看 `hint`；高风险需用户同意后带 `confirm: true`；不要自行改策略绕过 |
 | `UNSUPPORTED`（screenshot） | 桥尚未实装截图（M9 T9.1） | 如实报告，纯文本路径靠 `game_observe` 已足够，不要伪造 |
-| 客户端看不到 `GAP` | 未构建 `dist/`、未点批准/信任、配置指向旧路径 | 跑 `npm run build` + `init --dry-run` + `doctor`；WorkBuddy 需在连接器管理页点「信任」 |
+| 客户端看不到 `GAP` | 未构建 `dist/`、未点批准/信任、配置指向旧路径 | 点 `Tools/Game Agent/安装 MCP（WorkBuddy）` 一键补齐前置与配置，再用 `查看端口与会话` 诊断；WorkBuddy 仍需在连接器管理页点「信任」；命令行等价：`npm run build` + `init --dry-run` + `doctor` |
 
 ---
 

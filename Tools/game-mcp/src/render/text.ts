@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 src/types、src/errors
  * [OUTPUT]: 对外提供 renderSnapshot / renderReceipt / renderWait / renderEvents / renderQuery /
- *          renderManifest / renderDescribe / renderError / renderHelp / estimateTokens
+ *          renderManifest / renderDescribe / renderIntro / renderError / renderHelp / estimateTokens
  * [POS]: T7.4 渲染器。文本必须自足可读——只吃 text 的客户端靠它就能完成任务，不依赖 JSON 美化或图片
  * [PROTOCOL]: 变更时更新此头部,然后检查 Docs/CLAUDE.md
  *
@@ -14,6 +14,7 @@ import type {
   Control,
   EventsResult,
   Hint,
+  IntroResult,
   ManifestEntry,
   ManifestResult,
   QueryResult,
@@ -22,6 +23,7 @@ import type {
   StateSummary,
   StepReceipt,
   WaitResult,
+  WidgetMapEntry,
   WindowEntry,
 } from '../types.js';
 
@@ -701,6 +703,68 @@ export function renderDescribe(kind: string, id: string, result: Record<string, 
     }
   }
 
+  return lines.join('\n');
+}
+
+/** 玩法介绍：text 已是完整可读正文，渲染只补来源与元信息，不重复堆结构化字段。 */
+const WIDGET_MAP_MAX = 60;
+
+/** Widget Map 文本通道：按窗口分组列出全局控件、用途与跳转，只吃 text 的客户端也能掌握拓扑。 */
+function renderWidgetMap(result: IntroResult): string[] {
+  const widgets = Array.isArray(result.widgets) ? result.widgets : [];
+  const source = result.widgetsSource === 'pack' ? 'pack' : 'framework';
+  const lines = [`widget map (source=${source}, ${widgets.length} entries):`];
+  if (widgets.length === 0) {
+    lines.push('  （暂无控件地图）');
+    return lines;
+  }
+
+  const groups = new Map<string, WidgetMapEntry[]>();
+  for (const widget of widgets.slice(0, WIDGET_MAP_MAX)) {
+    if (!widget || typeof widget.id !== 'string' || widget.id === '') {
+      continue;
+    }
+    const windowName =
+      typeof widget.window === 'string' && widget.window !== '' ? widget.window : '(全局)';
+    const bucket = groups.get(windowName);
+    if (bucket) {
+      bucket.push(widget);
+    } else {
+      groups.set(windowName, [widget]);
+    }
+  }
+
+  for (const [windowName, entries] of groups) {
+    lines.push(`  ${windowName}:`);
+    for (const widget of entries) {
+      const title = typeof widget.title === 'string' && widget.title !== '' ? ` ${clip(widget.title, 80)}` : '';
+      const meta = [
+        typeof widget.kind === 'string' && widget.kind !== '' ? `kind=${widget.kind}` : '',
+        typeof widget.target === 'string' && widget.target !== '' ? `-> ${widget.target}` : '',
+        typeof widget.when === 'string' && widget.when !== '' ? `when ${widget.when}` : '',
+      ].filter(Boolean).join(' ');
+      lines.push(`    - ${widget.id}${title}${meta ? ` [${meta}]` : ''}`);
+    }
+  }
+  if (widgets.length > WIDGET_MAP_MAX) {
+    lines.push(`  ... 另有 ${widgets.length - WIDGET_MAP_MAX} 项，见 structuredContent.widgets`);
+  }
+  return lines;
+}
+
+export function renderIntro(result: IntroResult): string {
+  const lines: string[] = [];
+  const source = result.source === 'pack' ? 'pack' : 'framework';
+  const available = result.available === true ? 'true' : 'false';
+  lines.push(`intro · ${result.title ?? '玩法介绍'} · source=${source} · available=${available}`);
+  if (typeof result.summary === 'string' && result.summary !== '') {
+    lines.push(`summary: ${clip(result.summary, 200)}`);
+  }
+  lines.push(typeof result.text === 'string' && result.text !== '' ? result.text : '（未提供玩法说明文本）');
+  lines.push(...renderWidgetMap(result));
+  if (typeof result.note === 'string' && result.note !== '') {
+    lines.push(`note: ${clip(result.note, 200)}`);
+  }
   return lines.join('\n');
 }
 

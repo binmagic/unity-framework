@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 Provider/Json、Provider/Snapshot、Provider/WindowProvider、Provider/ControlProvider、
  *          Provider/NodeId、Provider/Tree、Provider/KindMap、Provider/Digest、Provider/EventBuffer、
  *          Schema、Registry、Plan、CoreQueries
- * [OUTPUT]: 对外提供全局表 GameAgent（Hello / Observe / Resolve / Manifest / Describe / Query /
+ * [OUTPUT]: 对外提供全局表 GameAgent（Hello / Observe / Resolve / Manifest / Describe / Intro / Query /
  *          DrainEvents / PushEvent / Plan / Evaluate / Policy），每个入口 xpcall 包裹，错误统一 Logger.LogError 并回 GAME_ERROR
  * [POS]: game-mcp 的 Lua provider 入口。桥通过 Env.Global.GetInPath<LuaFunction>("GameAgent.Observe") 调用
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -204,7 +204,7 @@ function GameAgent.Hello()
         local packOk, packErr = ensurePack()
 
         local capabilities = Json.Array({
-            "observe", "query", "events", "act", "invoke", "wait", "manifest", "describe", "screenshot",
+            "observe", "query", "events", "act", "invoke", "wait", "manifest", "describe", "intro", "screenshot",
         })
 
         local pack = Json.Object({
@@ -669,6 +669,203 @@ function GameAgent.Describe(kind, id)
         end
 
         return okJson(Json.Object(describeEntry(kind, decl)))
+    end)
+end
+
+--------------------------------------------------------------------------------
+-- Intro（框架级玩法介绍入口）
+--------------------------------------------------------------------------------
+
+--- 把 id 列表拼成可读短语；空列表回「无」，不写死任何游戏内容。
+local function joinIds(ids)
+    if #ids == 0 then
+        return "无"
+    end
+    return table.concat(ids, "、")
+end
+
+--- 规范化 Widget Map 条目：{ id, window?, title, kind?, target?, when? }。
+-- 非法条目静默跳过，保证坏数据不会让 game_intro 整体失败；恒回 Json.Array。
+local function normalizeWidgets(raw)
+    local out = {}
+    if type(raw) == "table" then
+        for i = 1, #raw do
+            local item = raw[i]
+            if type(item) == "table" and type(item.id) == "string" and item.id ~= "" then
+                out[#out + 1] = Json.Object({
+                    id = item.id,
+                    window = type(item.window) == "string" and item.window or Json.Null(),
+                    title = type(item.title) == "string" and item.title or item.id,
+                    kind = type(item.kind) == "string" and item.kind or Json.Null(),
+                    target = type(item.target) == "string" and item.target or Json.Null(),
+                    when = type(item.when) == "string" and item.when or Json.Null(),
+                })
+            end
+        end
+    end
+    return Json.Array(out)
+end
+
+--- Pack 未注册 Widget Map 时的降级：从别名表派生控件地图。
+-- nodeId 形如 <窗口名>#<节点路径>，取 # 前的窗口名作为所属界面；
+-- 不写死任何游戏内容，Pack 只要注册了 @alias 就能得到一份可用的控件地图。
+local function buildFrameworkWidgets()
+    local aliases = Registry.Ids("aliases")
+    local out = {}
+    for i = 1, #aliases do
+        local alias = aliases[i]
+        local entry = Registry.Aliases[alias]
+        local window = Json.Null()
+        local hash = string.find(entry.nodeId, "#", 1, true)
+        if hash ~= nil and hash > 1 then
+            window = string.sub(entry.nodeId, 1, hash - 1)
+        end
+        out[#out + 1] = {
+            id = alias,
+            window = window,
+            title = entry.title or alias,
+        }
+    end
+    return normalizeWidgets(out)
+end
+
+--- 取 Pack 通过 RegisterWidgetMap 声明的控件地图。
+local function resolvePackWidgets(detail)
+    local provider = Registry.WidgetMapProvider
+    if provider == nil then
+        return nil
+    end
+    local raw
+    if type(provider) == "function" then
+        local ok, result = pcall(provider, detail)
+        if not ok then
+            return nil
+        end
+        raw = result
+    else
+        raw = provider
+    end
+    local normalized = normalizeWidgets(raw)
+    return #normalized > 0 and normalized or nil
+end
+
+--- 确定 Widget Map 及其来源：IntroProvider.widgets > RegisterWidgetMap > 别名表降级。
+local function resolveWidgets(packData, detail)
+    if packData ~= nil and packData.widgets ~= nil then
+        local normalized = normalizeWidgets(packData.widgets)
+        if #normalized > 0 then
+            return normalized, "pack"
+        end
+    end
+    local packWidgets = resolvePackWidgets(detail)
+    if packWidgets ~= nil and #packWidgets > 0 then
+        return packWidgets, "pack"
+    end
+    return buildFrameworkWidgets(), "framework"
+end
+
+--- Pack 未注册 IntroProvider 时的降级介绍：仅由能力目录推导，保证任何游戏都能用。
+local function buildFrameworkIntro(detail)
+    local queries = Registry.Ids("queries")
+    local actions = Registry.Ids("actions")
+    local playbooks = Registry.Ids("playbooks")
+    local aliases = Registry.Ids("aliases")
+
+    local lines = {
+        "本游戏尚未注册专属玩法介绍，以下是框架根据当前暴露的能力自动生成的说明。",
+        string.format("当前暴露 %d 项只读查询、%d 项可调用动作、%d 个操作剧本、%d 个控件别名。",
+            #queries, #actions, #playbooks, #aliases),
+        "只读查询：" .. joinIds(queries) .. "。",
+        "自定义动作：" .. joinIds(actions) .. "（先 game_describe 看参数，再 game_invoke 调用）。",
+    }
+    if #playbooks > 0 then
+        lines[#lines + 1] = "推荐操作剧本：" .. joinIds(playbooks) .. "（用 game_describe(kind=playbook, id=…) 看步骤）。"
+    end
+    lines[#lines + 1] = "先看后动：用 game_observe 观察当前界面，用返回的 nodeId 或 @alias 指定控件。"
+
+    local widgets, widgetsSource = resolveWidgets(nil, detail)
+    local out = {
+        title = "玩法介绍（框架生成）",
+        summary = "Pack 未注册专属介绍；内容由能力目录推导",
+        text = table.concat(lines, "\n"),
+        highlights = Json.Array({
+            "只读查询：" .. joinIds(queries),
+            "自定义动作：" .. joinIds(actions),
+            "操作剧本：" .. joinIds(playbooks),
+        }),
+        note = "游戏 Pack 可通过 Registry.RegisterIntroProvider(fn) 提供专属玩法说明，" ..
+            "通过 Registry.RegisterWidgetMap(fn) 提供控件地图",
+        widgets = widgets,
+        widgetsSource = widgetsSource,
+        available = false,
+        source = "framework",
+    }
+
+    if detail then
+        local steps = Json.Array({
+            "game_help() 读操作守则与能力目录",
+            "game_intro(detail=true) 读玩法说明与 Widget Map",
+            "game_observe(view=screen) 确认当前界面与可操作控件",
+            "game_manifest(section=all) 查看本游戏暴露的查询、动作与剧本",
+            "需要执行自定义能力时：game_describe(kind=action|query, id=…) → game_invoke / game_query",
+        })
+        out.steps = steps
+        local detailLines = {
+            out.text,
+            "",
+            "上手步骤：",
+        }
+        for i = 1, #steps do
+            detailLines[#detailLines + 1] = string.format("%d. %s", i, steps[i])
+        end
+        detailLines[#detailLines + 1] = ""
+        detailLines[#detailLines + 1] = "控件别名：" .. joinIds(aliases)
+        out.text = table.concat(detailLines, "\n")
+    end
+
+    return out
+end
+
+--- 只读玩法介绍与 Widget Map。Pack 可选提供 IntroProvider / WidgetMapProvider；
+-- 未提供时框架降级，不写死任何游戏内容。
+-- IntroProvider 签名 fn(detail?) -> string | table | nil；返回 nil 或非法类型时同样降级。
+-- @param detail boolean|nil
+function GameAgent.Intro(detail)
+    return guard("Intro", function()
+        ensureCore()
+        ensurePack()
+
+        local wantDetail = detail == true
+        local provider = Registry.IntroProvider
+        local packData = nil
+        if provider ~= nil then
+            local ok, result = pcall(provider, wantDetail)
+            if ok and result ~= nil then
+                if type(result) == "string" then
+                    packData = { text = result }
+                elseif type(result) == "table" then
+                    packData = result
+                end
+            end
+        end
+
+        if packData ~= nil then
+            local widgets, widgetsSource = resolveWidgets(packData, wantDetail)
+            return okJson(Json.Object({
+                available = true,
+                source = "pack",
+                title = packData.title or "玩法介绍",
+                summary = packData.summary or Json.Null(),
+                text = type(packData.text) == "string" and packData.text or "",
+                highlights = packData.highlights or Json.Null(),
+                steps = packData.steps or Json.Null(),
+                widgets = widgets,
+                widgetsSource = widgetsSource,
+                note = packData.note or Json.Null(),
+            }))
+        end
+
+        return okJson(Json.Object(buildFrameworkIntro(wantDetail)))
     end)
 end
 

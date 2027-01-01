@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 UnityEditor(MenuItem/EditorUtility/EditorApplication)、GameAgentPump、GameAgentProtocol、GameAgentSession、GameAgentRecord、GameAgentReplay、GameAgentJson
- * [OUTPUT]: 对外提供 Tools/Game Agent 菜单：启用开关、查看端口与会话、允许 gm.*、导出 manifest 快照、重启桥、详细日志开关、录制动作序列 / 丢弃录制 / 回放脚本
+ * [INPUT]: 依赖 UnityEditor(MenuItem/EditorUtility/EditorApplication)、GameAgentPump、GameAgentProtocol、GameAgentSession、GameAgentRecord、GameAgentReplay、GameAgentJson、GameAgentMcpInstall
+ * [OUTPUT]: 对外提供 Tools/Game Agent 菜单：启用开关、查看端口与会话（含网关产物与 MCP 配置诊断）、允许 gm.*、导出 manifest 快照、重启桥、详细日志开关、录制动作序列 / 丢弃录制 / 回放脚本；MCP 安装入口见 GameAgentMcpInstall
  * [POS]: game-mcp 桥的人工入口。开关与 allowGm 走 EditorPrefs（不从网络侧设置）；录制与回放同样只走菜单（T9.2）；
  *        导出物落 Logs/game-agent/（Temp 会被 Unity 清空），回放脚本落 Tools/game-mcp/replays/
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
@@ -81,9 +81,59 @@ public static class GameAgentMenu
         sb.Append("活动连接：").Append(GameAgentPump.HasConnection ? "有" : "无").Append('\n');
         sb.Append("运行时长(ms)：").Append(GameAgentPump.UptimeMs.ToString("F0")).Append('\n');
         sb.Append("session.json：").Append(GameAgentSession.SessionPath).Append('\n');
-        sb.Append("文件存在：").Append(File.Exists(GameAgentSession.SessionPath) ? "是" : "否");
+        sb.Append("文件存在：").Append(File.Exists(GameAgentSession.SessionPath) ? "是" : "否").Append('\n');
+
+        string distEntry = GameAgentMcpInstall.DistEntry(GameAgentSession.ProjectRoot);
+        sb.Append("网关产物：").Append(File.Exists(distEntry)
+            ? "存在"
+            : "缺失（点「安装 MCP（WorkBuddy）」自动构建）").Append('\n');
+        sb.Append("WorkBuddy 配置：").Append(DescribeWorkBuddyMcp(distEntry));
 
         EditorUtility.DisplayDialog("Game Agent 桥状态", sb.ToString(), "好");
+    }
+
+    private static string DescribeWorkBuddyMcp(string distEntry)
+    {
+        try
+        {
+            string configPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".workbuddy", "mcp.json");
+            if (!File.Exists(configPath))
+            {
+                return "未写入（点「安装 MCP（WorkBuddy）」）";
+            }
+
+            string text = File.ReadAllText(configPath, Encoding.UTF8);
+            GameAgentJson root;
+            string error;
+            if (!GameAgentJson.TryParse(text, out root, out error) || root == null || !root.IsObject ||
+                !root.ContainsKey("mcpServers") || !root["mcpServers"].IsObject ||
+                !root["mcpServers"].ContainsKey("GAP"))
+            {
+                return "未配置 GAP 条目（点「安装 MCP（WorkBuddy）」）";
+            }
+
+            GameAgentJson args = root["mcpServers"]["GAP"].ContainsKey("args")
+                ? root["mcpServers"]["GAP"]["args"] : null;
+            string normalized = distEntry.Replace('\\', '/');
+            if (args != null && args.IsArray)
+            {
+                for (int i = 0; i < args.Count; i++)
+                {
+                    string arg = args[i].AsString("");
+                    if (!string.IsNullOrEmpty(arg) && arg.Replace('\\', '/') == normalized)
+                    {
+                        return "已指向本工程";
+                    }
+                }
+            }
+            return "GAP 指向其他工程（点「安装 MCP（WorkBuddy）」修正）";
+        }
+        catch (Exception e)
+        {
+            return "读取失败：" + e.Message;
+        }
     }
 
     [MenuItem(MenuRoot + "重启桥", false, 121)]

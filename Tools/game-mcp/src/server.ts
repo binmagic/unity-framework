@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 @modelcontextprotocol/sdk、src/gateway、src/tools、src/rules、src/version
- * [OUTPUT]: 对外提供 createServer（装好 13 个工具与 server instructions 的 McpServer）
+ * [OUTPUT]: 对外提供 createServer（装好 14 个工具与 server instructions 的 McpServer）
  * [POS]: stdio 与（将来的）HTTP 传输共用这一层；传输只负责收发，不碰工具逻辑
  * [PROTOCOL]: 变更时更新此头部,然后检查 Docs/CLAUDE.md
  */

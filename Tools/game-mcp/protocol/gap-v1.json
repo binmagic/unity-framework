@@ -125,6 +125,13 @@
       "result": "能力目录（默认只回 id + 一句话；detail=true 才带 schema）"
     },
     {
+      "name": "intro",
+      "readonly": true,
+      "params": { "detail": "boolean?（true 附详细上手步骤、别名与控件地图正文）" },
+      "result": "IntroResult",
+      "notes": "只读玩法介绍与 Widget Map：Pack 可通过 Registry.RegisterIntroProvider(fn) 提供专属文本、通过 Registry.RegisterWidgetMap(fn) 或 IntroProvider 返回的 widgets 字段声明控件地图；未提供时由框架基于能力目录与别名表降级生成，不写死任何游戏内容"
+    },
+    {
       "name": "screenshot",
       "readonly": true,
       "params": { "node": "string?", "annotate": "boolean?", "maxWidth": "number?" },
@@ -319,6 +326,26 @@
       "until": "string?（本次等待的条件，便于 Agent 复核）",
       "atSeq": "number?（收敛时的全局 seq）"
     },
+    "IntroResult": {
+      "available": "boolean（true=Pack 提供了专属介绍，false=框架降级）",
+      "source": "pack | framework",
+      "title": "string",
+      "summary": "string?（Pack 未提供时为 null）",
+      "text": "string（可直接讲给玩家的完整玩法说明）",
+      "highlights": "string[]?（玩法要点）",
+      "steps": "string[]?（上手步骤，detail=true 或 Pack 提供）",
+      "widgets": "WidgetMapEntry[]（Widget Map 控件地图，恒为数组）",
+      "widgetsSource": "pack | framework（控件地图来源）",
+      "note": "string?"
+    },
+    "WidgetMapEntry": {
+      "id": "string（稳定控件标识，优先 @alias）",
+      "window": "string?（所属界面 / 窗口 id）",
+      "title": "string（一句话用途）",
+      "kind": "string?（button | input | toggle | list | custom）",
+      "target": "string?（触发后到达的界面 / 能力 id）",
+      "when": "string?（出现条件，如 flow=Lobby）"
+    },
     "SessionFile": {
       "path": "<工程根>/Temp/game-agent/session.json",
       "permission": "600",
@@ -371,6 +398,7 @@
     "wait",
     "manifest",
     "describe",
+    "intro",
     "screenshot"
   ],
 
@@ -381,6 +409,7 @@
       { "fn": "Hello()", "returns": "game 元信息、capabilities、Pack 概览" },
       { "fn": "Manifest(section)", "returns": "能力目录" },
       { "fn": "Describe(kind, id)", "returns": "单项详情" },
+      { "fn": "Intro(detail)", "returns": "IntroResult（玩法介绍 + Widget Map；Pack provider 或框架降级）" },
       { "fn": "Observe(view, argsJson)", "returns": "Snapshot" },
       { "fn": "Query(id, argsJson)", "returns": "{ atSeq, data, truncated? }" },
       { "fn": "Resolve(nodeIdOrAlias)", "returns": "{ window, transformPath, kind, rect, state, component }" },
@@ -396,6 +425,7 @@
     { "tool": "game_help", "method": "manifest", "note": "section=all + 网关内置守则文本" },
     { "tool": "game_manifest", "method": "manifest" },
     { "tool": "game_describe", "method": "describe" },
+    { "tool": "game_intro", "method": "intro" },
     { "tool": "game_observe", "method": "observe" },
     { "tool": "game_query", "method": "query" },
     { "tool": "game_events", "method": "events" },
