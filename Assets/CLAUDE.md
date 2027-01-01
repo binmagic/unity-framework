@@ -47,7 +47,8 @@ unity-project/
 - **归属资源**：各类 `.png`、精灵图（Sprite）、图集（SpriteAtlas / `.spriteatlasv2`）、`.jpg`/`.psd`/`.tga` 等图片源文件，以及由它们衍生的贴图、材质、美术字体、plist 等美术资产。
 - **内部组织**：按资源用途分子目录（参照 `_Art_Demo/UI/` 等，按 UI、Audio、Effect 等用途分组），不按 UI/非 UI 划分；目录需带标准 folder `.meta`。
 - **路径引用**：代码中一律用 `Assets/_Art_{命名空间}/...` 完整路径，配合 `LoadSprite`、`UIAssets`、`VFXAssets` 等机制使用。
-- **禁止**：把美术资源散放在 `Assets/Main/Prefabs/`、`Assets/Main/Sprites/`、`Assets/{模块}/Sprites/` 等非 `_Art_` 目录；新建不带 `_Art_` 前缀的美术顶层目录；`{命名空间}` 用小写/下划线/自创缩写。
+- **禁止**：把美术资源散放在 `Assets/Main/Prefabs/`、`Assets/{模块}/Sprites/` 等非 `_Art_` 目录；新建不带 `_Art_` 前缀的美术顶层目录；`{命名空间}` 用小写/下划线/自创缩写。
+- **首包内嵌例外**：`Assets/Main/Sprites/` 直接打包进首包，存放代码写死路径或 splash 开屏等启动期资源，按现状保留，不纳入 `_Art_` 迁移/清理范围；新增业务美术资源仍一律放 `Assets/_Art_{命名空间}/`。
 - **音效例外**：框架 `SoundAssets` 播放的音效仍按 `SoundAssets` 规则放 `Assets/Main/Sound/`；模块自带音频可随美术包放 `Audio/`。
 - **边界**：UI 窗口 prefab 仍按 `UIConfig.PrefabPath` 放 `Assets/Main/Prefabs/UI/`（与 Lua 目录镜像），不受本规范约束；本规范管的是图片/精灵图/图集等美术源资源。
 - 完整格式与禁止事项见 `Assets/.claude/rules.md` 的「美术资源目录规范（_Art_{命名空间}）」章节。

@@ -487,13 +487,14 @@ LuaScripts/
 
 ### 禁止事项
 
-1. **禁止把 png / 精灵图 / 图集等美术资源放在非 `Assets/_Art_{命名空间}/` 目录**（如 `Assets/Main/Prefabs/`、`Assets/Main/Sprites/`、`Assets/{模块}/Sprites/`）
+1. **禁止把 png / 精灵图 / 图集等美术资源放在非 `Assets/_Art_{命名空间}/` 目录**（如 `Assets/Main/Prefabs/`、`Assets/{模块}/Sprites/`）
 2. **禁止新建不带 `_Art_` 前缀的美术顶层目录**
 3. **禁止 `{命名空间}` 用小写、下划线或自创缩写**（统一 PascalCase）
 4. **禁止硬编码绕过 `_Art_` 目录的美术路径**（资源路径统一走 `UIAssets` / `VFXAssets` / `LoadSprite`）
 
 > **音效例外**：框架 `SoundAssets` 播放的音效仍按 `SoundAssets` 规则放 `Assets/Main/Sound/`；模块自带音频可随美术包放 `Audio/`（如 `_Art_LianLian/Audio/`）。
 > **边界**：UI 窗口 prefab 仍按 `UIConfig.PrefabPath` 放 `Assets/Main/Prefabs/UI/`（与 Lua 目录镜像），不受本规范约束；本规范管的是图片/精灵图/图集等美术源资源，以及美术目录下的特效/模型 prefab。
+> **首包内嵌例外**：`Assets/Main/Sprites/` 直接打包进首包，存放代码写死路径或 splash 开屏等启动期资源，按现状保留，不迁移、不清理、不受本规范的文件放置约束；新增业务美术资源仍必须放 `Assets/_Art_{命名空间}/`。
 
 ## UIAssets 资源路径注册规则
 
