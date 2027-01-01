@@ -2,7 +2,7 @@
   "name": "game-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "GAP v1 的无状态 MCP 网关：把 Unity Editor 里的 game-agent 桥暴露成固定 13 个 MCP 工具。",
+  "description": "GAP v1 的无状态 MCP 网关：把 Unity Editor 里的 game-agent 桥暴露成固定 14 个 MCP 工具。",
   "type": "module",
   "bin": {
     "game-mcp": "dist/game-mcp.js"

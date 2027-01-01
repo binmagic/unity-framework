@@ -323,7 +323,7 @@ export async function startMockBridge(options = {}) {
         return {
           result: resultResponse(null, {
             gapVersion: GAP_VERSION,
-            capabilities: ['observe', 'query', 'events', 'act', 'invoke', 'wait', 'manifest', 'describe', 'screenshot'],
+            capabilities: ['observe', 'query', 'events', 'act', 'invoke', 'wait', 'manifest', 'describe', 'intro', 'screenshot'],
             game: GAME,
             session: { id: 'mock-session', mode: 'editor', paused: false, readOnly: false },
           }),
@@ -441,6 +441,44 @@ export async function startMockBridge(options = {}) {
           return { error: errorResponse(null, fault('NODE_NOT_FOUND', `未注册: ${kind} ${id}`, '用 game_manifest 列目录'), -32000) };
         }
         return { result: hit };
+      }
+
+      case 'intro': {
+        const m = buildManifest('all', false);
+        const queries = m.queries.map((q) => q.id);
+        const actions = m.actions.map((a) => a.id);
+        const widgets = m.aliases.map((a) => ({
+          id: a.alias,
+          window: a.nodeId.split('#')[0] || null,
+          title: a.title || a.alias,
+          kind: null,
+          target: null,
+          when: null,
+        }));
+        const lines = [
+          '本游戏尚未注册专属玩法介绍，以下是框架根据当前暴露的能力自动生成的说明。',
+          `只读查询：${queries.join('、')}。`,
+          `自定义动作：${actions.join('、')}。`,
+        ];
+        if (params.detail === true) {
+          lines.push('上手步骤：1. game_help() 读操作守则与能力目录；2. game_intro(detail=true) 读玩法与 Widget Map；3. game_observe(view=screen) 确认当前界面。');
+        }
+        return {
+          result: {
+            available: false,
+            source: 'framework',
+            title: '玩法介绍（框架生成）',
+            summary: 'Pack 未注册专属介绍；内容由能力目录推导',
+            text: lines.join('\n'),
+            highlights: [`只读查询：${queries.join('、')}`, `自定义动作：${actions.join('、')}`],
+            steps: params.detail === true
+              ? ['game_help() 读操作守则与能力目录', 'game_intro(detail=true) 读玩法与 Widget Map', 'game_observe(view=screen) 确认当前界面']
+              : null,
+            widgets,
+            widgetsSource: 'framework',
+            note: '游戏 Pack 可通过 Registry.RegisterIntroProvider(fn) 提供专属玩法说明，通过 Registry.RegisterWidgetMap(fn) 提供控件地图',
+          },
+        };
       }
 
       case 'wait': {

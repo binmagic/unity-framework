@@ -658,7 +658,7 @@ public static class M7GatewayHarness
 
         // ---- 工具面与守则 ----
         Check(Flag(result, "helloInstructions"), "server instructions 自成一段且要求先调 game_help");
-        Check(Flag(result, "toolSurface13"), "工具面恒定 13 个且每个都有 description / inputSchema");
+        Check(Flag(result, "toolSurface14"), "工具面恒定 14 个且每个都有 description / inputSchema");
         Check(Flag(result, "helpRules"), "game_help 回守则且与 instructions 同源");
         Check(Flag(result, "helpManifest"), "game_help 回能力目录摘要");
 
@@ -667,6 +667,7 @@ public static class M7GatewayHarness
         Check(Flag(result, "manifestDetail"), "game_manifest(detail=true) 才带 params schema 与 risk");
         Check(Flag(result, "describeAction"), "game_describe(action) 回 risk / execKind / steps / params");
         Check(Flag(result, "describeUnknown"), "game_describe 未注册 id 回 NODE_NOT_FOUND");
+        Check(Flag(result, "intro"), "game_intro 返回自足的玩法说明文本、Widget Map 与 IntroResult");
 
         // ---- observe ----
         Check(Flag(result, "observeScreenText"), "game_observe(screen) 文本自足可读（seq / 窗口 / 控件行）");

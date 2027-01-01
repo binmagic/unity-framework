@@ -1,19 +1,19 @@
 /**
  * [INPUT]: 依赖 GameAgentProtocol(GameAgentRequest/GameAgentFault)、GameAgentLua(C#→Lua)、
  *          GameAgentObserve(seq)、GameAgentEvents(取快照前拉事件)、GameAgentJson、GameAgentLog
- * [OUTPUT]: 对外提供 GameAgentQuery（query / manifest / describe 三个只读 method 的桥侧实现）
+ * [OUTPUT]: 对外提供 GameAgentQuery（query / manifest / describe / intro 四个只读 method 的桥侧实现）
  * [POS]: game-mcp M6 的只读能力面。Lua 侧真源在 Util/GameAgent/{Registry,Schema,CoreQueries}.lua，
  *        本类只负责参数转发、gm 闸同步、atSeq 补齐与数组分页
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
- * 三个方法都是纯读：不动事件游标、不注入、不改 UI。
+ * 四个方法都是纯读：不动事件游标、不注入、不改 UI。
  * 唯一由桥侧补的字段是 query 的 atSeq —— Lua 不知道桥的全局 seq（契约 query.result.atSeq）。
  */
 
 using System;
 using System.Collections.Generic;
 
-/// <summary>query / manifest / describe 的桥侧实现。</summary>
+/// <summary>query / manifest / describe / intro 的桥侧实现。</summary>
 public static class GameAgentQuery
 {
     /// <summary>数组分页的默认条数上限（契约 query.params.limit）。</summary>
@@ -292,6 +292,35 @@ public static class GameAgentQuery
         GameAgentJson data;
         GameAgentFault fault;
         if (!CallLua("GameAgent.Describe", new object[] { kind, id }, out data, out fault))
+        {
+            response = GameAgentProtocol.BuildErrorResponse(request.Id, fault);
+            return;
+        }
+
+        response = GameAgentProtocol.BuildResultResponse(request.Id, data);
+    }
+
+    // ------------------------------------------------------------------
+    // intro
+    // ------------------------------------------------------------------
+
+    /// <summary>执行 intro：只读玩法介绍。Pack 未提供 IntroProvider 时由 Lua 框架降级生成通用说明。</summary>
+    public static void TryIntro(
+        GameAgentRequest request,
+        IGameAgentContext context,
+        out string response)
+    {
+        bool detail;
+        if (!request.TryGetBool("detail", out detail))
+        {
+            detail = false;
+        }
+
+        SyncAllowGm(context);
+
+        GameAgentJson data;
+        GameAgentFault fault;
+        if (!CallLua("GameAgent.Intro", new object[] { detail }, out data, out fault))
         {
             response = GameAgentProtocol.BuildErrorResponse(request.Id, fault);
             return;

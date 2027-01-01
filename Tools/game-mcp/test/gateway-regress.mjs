@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * [INPUT]: 依赖 @modelcontextprotocol/sdk（客户端）、test/mock-bridge.mjs、dist/game-mcp.js
- * [OUTPUT]: 网关协议回归：13 工具 × 正常/错误路径、渲染器截断、策略闸、审计、init/doctor
+ * [OUTPUT]: 网关协议回归：14 工具 × 正常/错误路径、渲染器截断、策略闸、审计、init/doctor
  * [POS]: T7.8 的验收脚本。不经 LLM，直接用 MCP 客户端驱动网关，所以能断言「回执结构 / 错误码 / 守则生效」
  * [PROTOCOL]: 变更时更新此头部,然后检查 Docs/CLAUDE.md
  *
@@ -36,6 +36,7 @@ const EXPECTED_TOOLS = [
   'game_set',
   'game_drag',
   'game_invoke',
+  'game_intro',
 ];
 
 const results = [];
@@ -173,11 +174,11 @@ async function main() {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name).sort();
-    check('工具面恒定 13 个', names.length === 13 && EXPECTED_TOOLS.every((name) => names.includes(name)), names.join(','));
+    check('工具面恒定 14 个', names.length === 14 && EXPECTED_TOOLS.every((name) => names.includes(name)), names.join(','));
     check('每个工具都有 description 与 inputSchema', tools.tools.every((tool) => tool.description && tool.inputSchema), '');
 
     const instructions = client.getInstructions() ?? '';
-    check('server instructions 存在', instructions.includes('先调 game_help'), instructions.slice(0, 80));
+    check('server instructions 存在', instructions.includes('game_help() → game_intro(detail=true)'), instructions.slice(0, 80));
     check('server instructions 含 12 条守则', instructions.includes('操作守则（12 条）') && instructions.includes('12. 未知即问'), '');
     check('server instructions 含反模式', instructions.includes('常见反模式'), '');
 
@@ -206,6 +207,21 @@ async function main() {
     check('game_describe 回 schema / risk / steps', describe.text.includes('execKind=macro') && describe.text.includes('risk=state_changing') && describe.text.includes('steps(1)'), describe.text.slice(0, 200));
     const describeMissing = await call(client, 'game_describe', { kind: 'action', id: 'nope' });
     check('game_describe 未注册 id 回 NODE_NOT_FOUND', describeMissing.isError && describeMissing.text.startsWith('✗ NODE_NOT_FOUND'), describeMissing.text.slice(0, 120));
+
+    // ---- game_intro ----
+    const intro = await call(client, 'game_intro', {});
+    check('game_intro 文本自足且标来源', !intro.isError && intro.text.includes('intro ·') &&
+      intro.text.includes('source=framework') && intro.text.includes('本游戏尚未注册专属玩法介绍'), intro.text.slice(0, 200));
+    check('game_intro structuredContent 是 IntroResult', intro.structured?.available === false &&
+      intro.structured?.source === 'framework' && Array.isArray(intro.structured?.highlights), JSON.stringify(intro.structured).slice(0, 200));
+    check('game_intro 带 Widget Map 且文本通道可读', intro.text.includes('widget map (source=framework, 2 entries)') &&
+      intro.text.includes('DemoMain:') && intro.text.includes('@nav.quick') &&
+      intro.structured?.widgetsSource === 'framework' && intro.structured?.widgets?.length === 2,
+      intro.text.slice(-260));
+    const introDetail = await call(client, 'game_intro', { detail: true });
+    check('game_intro(detail=true) 附上手步骤', !introDetail.isError &&
+      introDetail.text.includes('上手步骤') && Array.isArray(introDetail.structured?.steps) &&
+      introDetail.structured.steps.length > 0, introDetail.text.slice(-160));
 
     // ---- game_observe ----
     const observe = await call(client, 'game_observe', { view: 'screen' });
@@ -407,7 +423,8 @@ async function main() {
     check('init 写 .codex/config.toml', fs.existsSync(codexPath) && fs.readFileSync(codexPath, 'utf8').includes('[mcp_servers.GAP]'), '');
     check('init 写根 CLAUDE.md 带标记块', fs.existsSync(claudeMdPath) && fs.readFileSync(claudeMdPath, 'utf8').includes('<!-- game-agent:begin -->'), '');
     check('init 不创建 AGENTS.md', !fs.existsSync(path.join(projectMain, 'AGENTS.md')), '');
-    check('init 打印可粘贴短桩片段', initReal.stdout.includes('不创建也不修改 AGENTS.md') && initReal.stdout.includes('先调 `game_help`'), initReal.stdout.slice(-300));
+    check('init 打印可粘贴短桩片段', initReal.stdout.includes('不创建也不修改 AGENTS.md') &&
+      initReal.stdout.includes('先按 `game_help` → `game_intro(detail=true)`'), initReal.stdout.slice(-300));
     check('generic 只打印不写文件', !fs.existsSync(path.join(projectMain, 'mcp_config.json')), '');
 
     const stubBefore = fs.readFileSync(claudeMdPath, 'utf8');

@@ -1,8 +1,8 @@
 --[[
  * [INPUT]: 依赖 Util.GameAgent.Schema（声明校验）
  * [OUTPUT]: 对外提供 GameAgentRegistry（RegisterQuery / RegisterAction / RegisterAlias /
- *          RegisterSummary / RegisterStateProvider / RegisterHintsProvider / RegisterPolicy /
- *          RegisterPlaybook / RegisterEventType；能力目录查询、别名解析、注册期错误收集）
+ *          RegisterSummary / RegisterStateProvider / RegisterHintsProvider / RegisterIntroProvider /
+ *          RegisterWidgetMap / RegisterPolicy / RegisterPlaybook / RegisterEventType；能力目录查询、别名解析、注册期错误收集）
  * [POS]: game-mcp M6 的 Pack 注册 API。Pack 只调本模块，桥与网关零改动
  * [PROTOCOL]: 变更时更新此头部,然后检查 CLAUDE.md
  *
@@ -134,6 +134,8 @@ GameAgentRegistry.EventTypes = {}
 GameAgentRegistry.SummaryProvider = nil
 GameAgentRegistry.StateProvider = nil
 GameAgentRegistry.HintsProvider = nil
+GameAgentRegistry.IntroProvider = nil
+GameAgentRegistry.WidgetMapProvider = nil
 
 --- Pack 声明的策略段。
 GameAgentRegistry.Policy = {
@@ -384,6 +386,28 @@ function GameAgentRegistry.RegisterHintsProvider(fn)
     GameAgentRegistry.HintsProvider = fn
 end
 
+--- 注册玩法介绍提供者：fn(detail?) -> string | { title?, summary?, text, highlights?, steps?, note? } | nil。
+-- 与 Summary / Hints / StateProvider 同级的可选单例 provider：Pack 只提供内容，
+-- 桥与网关完全通用；未注册时由 GameAgent.Intro 基于 manifest 降级生成通用介绍。
+function GameAgentRegistry.RegisterIntroProvider(fn)
+    if type(fn) ~= "function" then
+        reject("intro", "intro", "必须给函数")
+    end
+    GameAgentRegistry.IntroProvider = fn
+end
+
+--- 注册 Widget Map（控件地图）：fn(detail?) -> WidgetMapEntry[] | nil，或直接给条目数组。
+-- 条目 `{ id, window?, title, kind?, target?, when? }` 以控件为中心描述界面与功能拓扑；
+-- 也可由 IntroProvider 返回的 widgets 字段提供，两者等价，前者便于与玩法文本分开维护。
+-- 未注册时由 GameAgent.Intro 基于 Registry 别名表降级派生，框架不写死任何游戏内容。
+function GameAgentRegistry.RegisterWidgetMap(provider)
+    local kind = type(provider)
+    if kind ~= "function" and kind ~= "table" then
+        reject("widgets", "widgets", "必须给函数或条目数组")
+    end
+    GameAgentRegistry.WidgetMapProvider = provider
+end
+
 --- 注册策略段（deny 列表、需确认的风险等级）。只能收紧，不能放宽桥侧硬闸。
 function GameAgentRegistry.RegisterPolicy(decl)
     if type(decl) ~= "table" then
@@ -545,6 +569,8 @@ function GameAgentRegistry.Reset()
     GameAgentRegistry.SummaryProvider = nil
     GameAgentRegistry.StateProvider = nil
     GameAgentRegistry.HintsProvider = nil
+    GameAgentRegistry.IntroProvider = nil
+    GameAgentRegistry.WidgetMapProvider = nil
     GameAgentRegistry.Policy = {
         denyActions = {},
         denyRisk = {},

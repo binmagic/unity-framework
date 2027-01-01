@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 @modelcontextprotocol/sdk、zod、src/gateway、src/render/text、src/rules、src/errors、src/types
- * [OUTPUT]: 对外提供 registerTools（固定 13 个 MCP 工具）
- * [POS]: T7.3 工具面。工具数恒定 13 个——不为每个玩法加工具，客户端每次会话都要为工具列表付 token
+ * [OUTPUT]: 对外提供 registerTools（固定 14 个 MCP 工具）
+ * [POS]: T7.3 工具面。工具数恒定 14 个——不为每个玩法加工具，客户端每次会话都要为工具列表付 token
  * [PROTOCOL]: 变更时更新此头部,然后检查 Docs/CLAUDE.md
  *
  * 约定：
@@ -20,6 +20,7 @@ import {
   renderError,
   renderEvents,
   renderHelp,
+  renderIntro,
   renderManifest,
   renderQuery,
   renderReceipt,
@@ -27,7 +28,16 @@ import {
   renderWait,
 } from './render/text.js';
 import { RULES_TEXT } from './rules.js';
-import type { Control, EventsResult, ManifestResult, QueryResult, Receipt, Snapshot, WaitResult } from './types.js';
+import type {
+  Control,
+  EventsResult,
+  IntroResult,
+  ManifestResult,
+  QueryResult,
+  Receipt,
+  Snapshot,
+  WaitResult,
+} from './types.js';
 
 const SCREEN_BUDGET_TOKENS = 800;
 const OTHER_BUDGET_TOKENS = 1200;
@@ -678,9 +688,34 @@ export function registerTools(server: McpServer, gateway: Gateway): void {
         : textResult(text, receipt);
     },
   );
+
+  // ---- 14. game_intro ----
+  server.registerTool(
+    'game_intro',
+    {
+      title: '开始介绍游戏玩法',
+      description:
+        '返回可直接讲给玩家的玩法说明与 Widget Map（只读，不操作界面、不触发引导）。' +
+        'Widget Map 以控件为中心列出全局控件、所属界面、用途与跳转，配合 game_observe 可快速掌握整个游戏；' +
+        'Pack 可通过 Registry.RegisterIntroProvider / RegisterWidgetMap 提供专属内容，未注册时框架基于能力目录与别名表降级生成。' +
+        'detail=true 附详细上手步骤与别名。',
+      inputSchema: {
+        detail: z.boolean().optional().describe('true 附详细上手步骤与别名；缺省只回简明说明'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ detail }) => {
+      const outcome = await readBridge(gateway, 'intro', dropUndefined({ detail }));
+      if (!outcome.ok) {
+        return errorResult(outcome.payload);
+      }
+      const result = outcome.result as IntroResult;
+      return textResult(renderIntro(result), result);
+    },
+  );
 }
 
-/** 工具面常量（doctor / 回归断言用）：必须恒定 13 个。 */
+/** 工具面常量（doctor / 回归断言用）：必须恒定 14 个。 */
 export const TOOL_NAMES = [
   'game_help',
   'game_manifest',
@@ -695,4 +730,5 @@ export const TOOL_NAMES = [
   'game_set',
   'game_drag',
   'game_invoke',
+  'game_intro',
 ] as const;
