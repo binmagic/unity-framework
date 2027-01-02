@@ -8,6 +8,9 @@
 --   任意牌 把最高层的牌全部设为任意牌（可与任何牌消除）
 --   翻明  把所有暗牌翻回明牌
 --   替换  下拉选一种特殊牌（暗牌/星牌/任意牌/万能牌-条/筒/万/字）+ 按钮：随机替换最高层一张牌
+--   关卡重制 输入框（默认 0，1-based 关卡号；≤0 按第 1 关，超过最大关卡数则取最大）+「重制」按钮：
+--             设置关卡数并同步通关进度，不主动跳转游戏页；棋盘已打开时原地重载该关，
+--             否则仅写入进度，进入游戏后从该关开始，后续通关进入下一关也从该关继续
 -- 结果通过 StatusText 回显（同时打日志），方便在 Editor 里确认生效。
 --
 -- 关于下拉：SpecialDropdown 是 prefab 里的完整 TMP_Dropdown 节点树
@@ -79,6 +82,11 @@ function MahjongDebugView:ComponentDefine()
     self.applyLayoutBtn = self:AddComponent(UIButton, "Panel/Content/ApplyLayoutBtn")
     self.resetLayoutBtn = self:AddComponent(UIButton, "Panel/Content/ResetLayoutBtn")
 
+    -- 关卡重制：输入框（默认 0）+ 重制按钮
+    self.levelInput = self:AddComponent(UIInput, "Panel/Content/LevelInput")
+    self.resetLevelBtn = self:AddComponent(UIButton, "Panel/Content/ResetLevelBtn")
+    if self.levelInput then self.levelInput:SetText("0") end
+
     -- 默认收起面板，只留左上角开关按钮
     self._open = false
     if self.panel then self.panel:SetActive(false) end
@@ -115,6 +123,9 @@ function MahjongDebugView:ComponentDefine()
     end
     if self.resetLayoutBtn then
         self.resetLayoutBtn:SetOnClick(BindCallback(self, self.OnResetLayoutClick))
+    end
+    if self.resetLevelBtn then
+        self.resetLevelBtn:SetOnClick(BindCallback(self, self.OnResetLevelClick))
     end
     -- 输入框回车 / 失焦即生效，也可以点「应用布局」一次性应用
     local onLayoutEndEdit = BindCallback(self, self.OnApplyLayoutClick)
@@ -170,6 +181,30 @@ function MahjongDebugView:OnResetLayoutClick()
     ctrl:ResetBoardLayout()
     self:RefreshLayoutInputs()
     local msg = "已复位 Board 布局为 AdaptLayout 默认值"
+    Logger.Log("[MahjongDebug] " .. msg)
+    self:SetStatus(msg)
+end
+
+--- 关卡重制：读取输入框关卡数，设置关卡并同步通关进度（不主动跳转游戏页）
+function MahjongDebugView:OnResetLevelClick()
+    local ctrl = self.ctrl
+    if not ctrl then return end
+    local text = self.levelInput and self.levelInput:GetText() or "0"
+    local _, level, clamped, err, state = ctrl:ResetLevel(text)
+    local msg
+    if err == "invalid" then
+        msg = "请输入整数关卡数（1 ~ " .. tostring(ctrl:GetMaxLevel()) .. "）"
+    elseif err == "no_level" then
+        msg = "关卡配置不存在：第 " .. tostring(level) .. " 关"
+    elseif err then
+        msg = "关卡重制失败，请查看日志"
+    elseif state == "saved" then
+        msg = string.format("已设置关卡数：第 %d 关（进入游戏后按该关开始）", level)
+        if clamped then msg = msg .. "（已按可用关卡范围修正）" end
+    else
+        msg = string.format("关卡已重制：第 %d 关", level)
+        if clamped then msg = msg .. "（已按可用关卡范围修正）" end
+    end
     Logger.Log("[MahjongDebug] " .. msg)
     self:SetStatus(msg)
 end

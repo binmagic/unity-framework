@@ -9,6 +9,7 @@
 --   WildTopLayer     任意牌：把最高层的牌全部设为任意牌（可与任何牌消除）
 --   RevealAll        翻明：把所有暗牌翻回明牌
 --   ReplaceRandomTopTile 替换：随机把最高层一张牌替换成下拉选中的特殊牌
+--   ResetLevel        关卡重制：按输入的关卡数设置关卡并同步通关进度（不主动跳转游戏页）
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
 local MahjongBoard = require "DataCenter.Mahjong.MahjongBoard"
@@ -88,6 +89,46 @@ end
 --- 复位 Board 布局调参，恢复 AdaptLayout() 默认行为
 function MahjongDebugCtrl:ResetBoardLayout()
     return MahjongPlayView.ResetBoardLayout()
+end
+
+--- 可用关卡总数（输入提示与范围修正用）
+function MahjongDebugCtrl:GetMaxLevel()
+    local g = Game()
+    return g and g:GetMaxLevel() or 0
+end
+
+--- 关卡重制：输入 1-based 整数关卡号，只设置关卡数（同步通关进度），不主动跳转游戏页
+--- 棋盘已打开：原地热重载该关；棋盘未打开：仅写入进度，进入游戏时按该关加载。
+--- 返回 ok, level, clamped, err, state
+--- err: "invalid" 输入非法 / "no_level" 关卡无配置 / "load_failed" 重载失败
+--- state: "loaded" 原地重载 / "saved" 仅写进度
+function MahjongDebugCtrl:ResetLevel(inputText)
+    local g = Game()
+    if not g then return false, nil, false, "load_failed", nil end
+    local maxLevel = g:GetMaxLevel()
+    local s = tostring(inputText or ""):match("^%s*(.-)%s*$")
+    local n = tonumber(s)
+    if not n or n ~= math.floor(n) then
+        return false, nil, false, "invalid", nil
+    end
+    local raw = n
+    if n < 1 then n = 1 end
+    if maxLevel > 0 and n > maxLevel then n = maxLevel end
+    -- 胜负弹窗会遮住棋盘，重制前先关掉（不调用 CloseSelf，避免失败窗回退旧局面）
+    local ui = UIManager:GetInstance()
+    ui:DestroyWindow(UIWindowNames.MahjongWin)
+    ui:DestroyWindow(UIWindowNames.MahjongLose)
+    local level, state = g:DebugResetLevel(n)
+    if not level then
+        return false, n, n ~= raw, state or "load_failed", nil
+    end
+    local clamped = level ~= raw
+    -- 主界面若已打开，关卡文字只在 OnEnable 刷新，这里主动刷新一次显示新关卡
+    local mainWin = ui:GetWindow(UIWindowNames.MahjongMain)
+    if mainWin and mainWin.View and mainWin.View.RefreshWindow then
+        mainWin.View:RefreshWindow()
+    end
+    return true, level, clamped, nil, state
 end
 
 --[[ ============ GM 预留开关（模式 / 有相有无，默认 0 = 没有） ============ ]]

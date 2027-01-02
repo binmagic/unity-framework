@@ -100,6 +100,11 @@ function MahjongGame:GetStartLevel()
     return level
 end
 
+--- 最大可用关卡数（来自关卡主表）
+function MahjongGame:GetMaxLevel()
+    return Config.GetLevelCount()
+end
+
 -- 加载关卡（level 从 1 开始）
 function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
     local levelCfg = Config.GetLevel(level)
@@ -1052,6 +1057,34 @@ function MahjongGame:DebugReplaceRandomTopTile(kind, category)
     self:BroadcastPossible()
     self:BroadcastHud()
     return id
+end
+
+--- Debug：重制到指定关卡（1-based），并同步通关进度（topPassedLevel = n - 2）
+--- 棋盘已激活时立即热重载该关，返回 n, "loaded"；
+--- 棋盘未打开（停在主界面 / 已退回地图）时只写进度，不打开游戏页，返回 n, "saved"；
+--- 关卡无配置返回 nil, "no_level"
+function MahjongGame:DebugResetLevel(level)
+    local n = tonumber(level)
+    if not n then return nil, "invalid" end
+    n = math.floor(n)
+    local maxLevel = self:GetMaxLevel()
+    if n < 1 then n = 1 end
+    if maxLevel > 0 and n > maxLevel then n = maxLevel end
+    if not self:HasLevel(n) then
+        DLog("DebugResetLevel invalid: level=%d hasLevel=false", n)
+        return nil, "no_level"
+    end
+    -- topPassedLevel 是 0-based 已通关索引；GetStartLevel() = top + 2，故设为 n - 2
+    self.data:SetTopPassedLevel(n - 2)
+    if self.gridContainer and self.renderOpts then
+        if not self:LoadLevel(n, self.gridContainer, self.renderOpts) then
+            return nil, "load_failed"
+        end
+        DLog("DebugResetLevel level=%d reloaded", n)
+        return n, "loaded"
+    end
+    DLog("DebugResetLevel level=%d saved (no active play view)", n)
+    return n, "saved"
 end
 
 function MahjongGame:Destroy()

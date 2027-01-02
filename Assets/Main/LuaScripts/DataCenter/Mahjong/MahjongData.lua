@@ -125,6 +125,14 @@ function MahjongData:PassLevel()
     PP.Save()
 end
 
+--- Debug 重制关卡进度：直接写入 0-based 已通关索引并同步存档
+--- 传入 level - 2 可使 GetStartLevel() 返回 level（通关该关后自动进入 level + 1）
+function MahjongData:SetTopPassedLevel(level)
+    self.topPassedLevel = level
+    PP.SetInt("mk_gamelevel", self.topPassedLevel)
+    PP.Save()
+end
+
 -- 分数：ROUND_HALF_UP(base × multiplier(combo_level) + flat_bonus(combo_level))，单对上限 max
 -- combo 为 0-based 内部计数，combo_level = combo + 1（1-based，用于倍率查档）
 -- 倍率档：1 连 ×1.0 / 2 连 ×match_combo_mult_2（1.5）/ 3 连起 ×match_combo_mult_cap（2.0，封顶）
