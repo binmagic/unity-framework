@@ -20,6 +20,7 @@
 --   FooterGui/FooterPanel/PanelScroll/ViewPort/Content/... 洗牌 / 提示 / 撤销按钮及计数
 --]]
 local MahjongGame = require "DataCenter.Mahjong.MahjongGame"
+local Challenge = require "DataCenter.Mahjong.MahjongChallenge"
 local MahjongTrayView = require "Scene.Mahjong.MahjongTrayView"
 local MahjongTween = require "Scene.Mahjong.MahjongTween"
 local MahjongComboFx = require "Scene.Mahjong.MahjongComboFx"
@@ -123,6 +124,7 @@ end
 function MahjongPlayView:ComponentDefine()
     self.boardContainer = self:AddComponent(UIBaseContainer, "Board")
 
+    self.levelLabel          = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/Level/LevelText")
     self.levelNumberText     = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/Level/LevelNumberText")
     self.scoreCounterText    = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/ScoreCounter/ScoreCounterText")
     self.possibleMatchesText = self:AddComponent(UITextMeshProUGUIEx, "HeaderGui/PossibleMatchesCounter/CounterText")
@@ -261,14 +263,23 @@ function MahjongPlayView:RefreshLayoutIfNeeded()
     end
 end
 
---- 启动玩法关卡
+--- 启动玩法关卡：挑战日历选中日期时走确定性挑战棋盘，否则走主线关卡
 function MahjongPlayView:StartGame()
     local game = MahjongGame.GetInstance()
-    local level = game:GetStartLevel()
-    game:LoadLevel(level, self.boardContainer.transform, {
+    local renderOpts = {
         uiContainer = self.boardContainer,
         onTileClick = function(id) game:OnTileClicked(id) end,
-    })
+    }
+    local pendingDateKey = Challenge.ConsumePendingDateKey()
+    if pendingDateKey then
+        if game:LoadChallenge(pendingDateKey, self.boardContainer.transform, renderOpts) then
+            Logger.Log("[MahjongPlayView] challenge board created, dateKey=" .. tostring(pendingDateKey))
+            return
+        end
+        Logger.LogError("[MahjongPlayView] 挑战棋盘加载失败，回退主线关卡: " .. tostring(pendingDateKey))
+    end
+    local level = game:GetStartLevel()
+    game:LoadLevel(level, self.boardContainer.transform, renderOpts)
     Logger.Log("[MahjongPlayView] board created, level=" .. tostring(level))
 end
 
@@ -305,12 +316,23 @@ function MahjongPlayView:RefreshWindow()
         if comp then comp:SetText(tostring(value)) end
     end
 
-    setText(self.levelNumberText,     ctrl:GetCurrentLevel())
+    -- 挑战态顶部展示「YYYY-MM-DD · 变体名」并隐藏「LEVEL」标签；主线保持原样
+    local isChallenge = ctrl:IsChallenge()
+    if self.levelLabel then self.levelLabel:SetActive(not isChallenge) end
+    if isChallenge then
+        setText(self.levelNumberText, ctrl:GetLevelTitle())
+    else
+        setText(self.levelNumberText, ctrl:GetCurrentLevel())
+    end
     setText(self.scoreCounterText,    ctrl:GetScore())
     setText(self.possibleMatchesText, ctrl:GetPossibleMatches())
     setText(self.shufflesCountText,   ctrl:GetShuffleCount())
     setText(self.hintsCountText,      ctrl:GetHintCount())
     setText(self.undoCountsText,      ctrl:GetUndoCount())
+    -- 道具按钮可用态随变体规则刷新（纯净日禁用提示/洗牌等）
+    if self.shuffleButton then self.shuffleButton:SetInteractable(ctrl:IsPropEnabled("shuffle")) end
+    if self.hintButton then self.hintButton:SetInteractable(ctrl:IsPropEnabled("hint")) end
+    if self.undoButton then self.undoButton:SetInteractable(ctrl:IsPropEnabled("undo")) end
     self:RefreshComboHud()
     if self.trayView then
         self.trayView:SetTray(MahjongGame.GetInstance():GetTray())
@@ -352,9 +374,12 @@ function MahjongPlayView:OnHudRefresh()
     self:RefreshWindow()
 end
 
---- 事件回调：胜利弹窗
+--- 事件回调：胜利弹窗（挑战态打开专属挑战胜利界面，展示榜单分 = 积分 + 时间奖励）
 function MahjongPlayView:OnWinEvent()
-    UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongWin)
+    local game = MahjongGame.GetInstance()
+    local winName = (game and game:IsChallenge()) and UIWindowNames.MahjongChallengeWin
+        or UIWindowNames.MahjongWin
+    UIManager:GetInstance():OpenWindow(winName)
 end
 
 --- 事件回调：无可配对且无法洗牌，弹失败窗

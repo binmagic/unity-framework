@@ -576,6 +576,14 @@ local function hintsProvider()
         }
         return out
     end
+    if top == "MahjongChallengeWin" then
+        out[#out + 1] = {
+            kind = "notice",
+            text = "挑战通关：榜单分 = 积分 + 时间奖励，可「再挑战一次」或「返回日历」",
+            target = "@mahjong.challengeWin.back",
+        }
+        return out
+    end
     if top == "MahjongLose" then
         out[#out + 1] = {
             kind = "blocking",
@@ -654,6 +662,8 @@ local WIDGETS = {
     { id = "@mahjong.undo", window = "MahjongPlay", title = "撤销上一步", kind = "button", when = "牌局中有可撤销步" },
     { id = "@mahjong.tile", window = "MahjongPlay", title = "棋盘牌（MahjongTile_<id>）", kind = "button", when = "牌局中，先查 mahjong.state / mahjong.hint 取 tileId" },
     { id = "@mahjong.win.next", window = "MahjongWin", title = "下一关", kind = "button", target = "MahjongPlay", when = "通关弹窗" },
+    { id = "@mahjong.challengeWin.retry", window = "MahjongChallengeWin", title = "再挑战一次", kind = "button", target = "MahjongPlay", when = "挑战通关弹窗" },
+    { id = "@mahjong.challengeWin.back", window = "MahjongChallengeWin", title = "返回日历", kind = "button", target = "MahjongChallenge", when = "挑战通关弹窗" },
     { id = "@mahjong.lose.close", window = "MahjongLose", title = "关闭并撤销一步", kind = "button", target = "MahjongPlay", when = "失败弹窗" },
     { id = "@mahjong.lose.restart", window = "MahjongLose", title = "重开本关", kind = "button", target = "MahjongPlay", when = "失败弹窗" },
     { id = "@mahjong.lose.shuffle", window = "MahjongLose", title = "洗牌救援", kind = "button", target = "MahjongPlay", when = "失败弹窗且有洗牌次数" },
@@ -688,6 +698,8 @@ function MahjongPack(Registry)
     Registry.RegisterAlias("@mahjong.undo", FOOTER .. "UndoButton", "撤销上一步")
 
     Registry.RegisterAlias("@mahjong.win.next", "MahjongWin#GuiMask/Panel/ButtonNextLevel", "胜利弹窗下一关")
+    Registry.RegisterAlias("@mahjong.challengeWin.retry", "MahjongChallengeWin#Panel/ButtonRetry", "再挑战一次")
+    Registry.RegisterAlias("@mahjong.challengeWin.back", "MahjongChallengeWin#Panel/ButtonBack", "返回挑战日历")
     Registry.RegisterAlias("@mahjong.lose.close", "MahjongLose#GuiMask/SettingsPanel/ButtonClose", "失败弹窗关闭并撤销一步")
     Registry.RegisterAlias("@mahjong.lose.restart", "MahjongLose#GuiMask/SettingsPanel/ButtonRestartLevel", "失败弹窗重开本关")
     Registry.RegisterAlias("@mahjong.lose.shuffle", "MahjongLose#GuiMask/SettingsPanel/ButtonShuffle", "失败弹窗洗牌救援")

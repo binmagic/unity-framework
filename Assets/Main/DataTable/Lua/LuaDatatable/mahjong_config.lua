@@ -21,6 +21,17 @@ local data_table =
 	[12]={12,"star_ratio_2",1.2},
 	[13]={13,"star_ratio_3",1.45},
 	[14]={14,"gm_mode_switch",0},
+	[15]={15,"challenge_seed_version",1},
+	[16]={16,"challenge_tz_offset_sec",28800},
+	[17]={17,"challenge_refresh_hour",4},
+	[18]={18,"challenge_anchor_epoch_day",20819},
+	[19]={19,"challenge_candidate_count",24},
+	[20]={20,"challenge_backfill_days",31},
+	[21]={21,"challenge_trophy_once",1},
+	[22]={22,"challenge_time_par_base_sec",15},
+	[23]={23,"challenge_time_par_sec_per_pair",3},
+	[24]={24,"challenge_time_bonus_per_sec",12},
+	[25]={25,"challenge_time_bonus_cap",6000},
 },
 
 }

@@ -71,6 +71,24 @@ function MahjongPlayCtrl:GetCurrentLevel()
     return g and g:GetCurrentLevel() or 1
 end
 
+--- 是否挑战态
+function MahjongPlayCtrl:IsChallenge()
+    local g = Game()
+    return g and g:IsChallenge() or false
+end
+
+--- HUD 标题：挑战态为「YYYY-MM-DD · 变体名」，主线为 Level N
+function MahjongPlayCtrl:GetLevelTitle()
+    local g = Game()
+    return g and g:GetLevelTitle() or ""
+end
+
+--- 道具按钮可用态（挑战态走变体规则闸；主线恒可用）
+function MahjongPlayCtrl:IsPropEnabled(kind)
+    local g = Game()
+    return (not g) or g:IsPropEnabled(kind)
+end
+
 --- 当前可配对数
 function MahjongPlayCtrl:GetPossibleMatches()
     local g = Game()
@@ -100,9 +118,12 @@ function MahjongPlayCtrl:OpenSettings()
     UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongSettings)
 end
 
---- 打开胜利弹窗
+--- 打开胜利弹窗（挑战态走专属挑战胜利界面）
 function MahjongPlayCtrl:OpenWin()
-    UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongWin)
+    local g = Game()
+    local winName = (g and g:IsChallenge()) and UIWindowNames.MahjongChallengeWin
+        or UIWindowNames.MahjongWin
+    UIManager:GetInstance():OpenWindow(winName)
 end
 
 --- 打开失败弹窗

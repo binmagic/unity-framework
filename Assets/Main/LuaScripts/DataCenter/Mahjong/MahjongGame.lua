@@ -27,6 +27,8 @@ local Data = require "DataCenter.Mahjong.MahjongData"
 local Assets = require "DataCenter.Mahjong.MahjongAssets"
 local Achievements = require "DataCenter.Mahjong.MahjongAchievements"
 local Config = require "DataCenter.Mahjong.MahjongConfig"
+local Challenge = require "DataCenter.Mahjong.MahjongChallenge"
+local Gen = require "DataCenter.Mahjong.MahjongChallengeGen"
 
 -- 牌槽容量：顶部 4 格（配表 mahjong_config.tray_capacity，缺表回退 4）
 -- 配表在运行时才可读，故不做模块级常量，改为实例懒加载缓存
@@ -59,6 +61,10 @@ function MahjongGame.New(opts)
     self.starResult = 0       -- 本关结算星级（0..3，仅 OnWin 计算）
     self.comboFxSeq = 0       -- 每次成功消除（含星牌奖励）递增，供 HUD 触发连击飘字
     self.lastPickWorldPos = nil -- 最后选中的棋盘牌世界坐标，作为连击飘字锚点
+    self.challenge = nil      -- 挑战态参数 {dateKey, variant, rule, boardSpec, playRng}；主线恒 nil
+    self.challengeState = nil -- 挑战局内独立计数（不消耗主线道具库存）
+    self.challengeResult = nil -- 最近一次挑战结算（奖杯/徽章/最高分）
+    self.challengeSessionRestarts = 0 -- 连续重开次数，用于「无失败重开」三星质量条件
     return self
 end
 
@@ -92,6 +98,12 @@ function MahjongGame.DestroyInstance()
     _instance = nil
 end
 
+--- 成就事件：挑战模式不写主线成就统计，保证主线存档完全隔离
+function MahjongGame:OnAchievementEvent(event, arg)
+    if self.challenge then return end
+    Achievements.GetInstance():OnEvent(event, arg)
+end
+
 --- 启动关卡：topPassedLevel 存 0-based 已通关索引（初始 -1），下一关 1-based = top + 2
 function MahjongGame:GetStartLevel()
     local level = self.data:GetTopPassedLevel() + 2
@@ -105,29 +117,78 @@ function MahjongGame:GetMaxLevel()
     return Config.GetLevelCount()
 end
 
--- 加载关卡（level 从 1 开始）
-function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
-    local levelCfg = Config.GetLevel(level)
-    local cells = Config.GetLevelCells(level)
-    if not levelCfg or not cells or #cells == 0 then
-        Logger.LogError("[MahjongGame] 关卡不存在或牌位为空: " .. tostring(level))
+--- 加载挑战日：从 dateKey 确定性复原棋盘与规则，全程不触碰主线进度与道具库存
+function MahjongGame:LoadChallenge(dateKey, gridContainer, renderOpts)
+    local ch = Challenge.GetPlayOpts(dateKey, self.data:GetThemeIndex())
+    if not ch then
+        Logger.LogError("[MahjongGame] 挑战棋盘构建失败: " .. tostring(dateKey))
         return false
     end
-    DLog("LoadLevel level=%d cells=%d", level, #cells)
-    self.data:SetCurrentLevel(level - 1)   -- C# CurrentLevel 从 0 开始
-    Assets.SetThemeIndex(self.data:GetThemeIndex())
-    -- 几何尺寸来自 mahjong_level；牌位来自 mahjong_level_cell（复合 #string，读取层已解析）
-    -- levelCfg 是本层新建的业务表，可安全写入
-    levelCfg.cells = cells
-    self.board = Board.New(levelCfg)
-    -- 从配表注入 spriteId → category，供「同分类 + 同图案」配对与重排同步
-    if Config.GetCategoryMap then
-        self.board:SetCategoryMap(Config.GetCategoryMap(self.data:GetThemeIndex()))
+    local opts = {}
+    for k, v in pairs(renderOpts or {}) do opts[k] = v end
+    opts.challenge = ch
+    return self:LoadLevel(1, gridContainer, opts)
+end
+
+-- 加载关卡（level 从 1 开始）；renderOpts.challenge 存在时进入挑战态
+function MahjongGame:LoadLevel(level, gridContainer, renderOpts)
+    local ch = (renderOpts and renderOpts.challenge) or self.opts.challenge
+    local levelCfg, cells
+    if ch then
+        self.challenge = ch
+        self.challengeResult = nil
+        self.challengeState = {
+            hintsUsed = 0, shufflesUsed = 0, undosUsed = 0,
+            autoRescueUsed = 0, restarts = self.challengeSessionRestarts,
+        }
+        local cfg = ch.boardSpec.cfg
+        levelCfg = {
+            vertSize = cfg.vertSize, horSize = cfg.horSize,
+            distX = cfg.distX, distY = cfg.distY, scale = cfg.scale,
+            backGround = cfg.backGround, fillType = cfg.fillType,
+            cells = cfg.cells,
+        }
+        DLog("LoadLevel challenge dateKey=%s variant=%s cells=%d",
+            tostring(ch.dateKey), tostring(ch.rule and ch.rule.variant_id), #cfg.cells)
+        Assets.SetThemeIndex(self.data:GetThemeIndex())
+        self.board = Board.New(levelCfg)
+        if Config.GetCategoryMap then
+            self.board:SetCategoryMap(Config.GetCategoryMap(self.data:GetThemeIndex()))
+        end
+        self.board:SetRng(ch.playRng)
+        Gen.ApplyBoardSpec(self.board, ch.boardSpec.faces)
+    else
+        self.challenge = nil
+        self.challengeState = nil
+        self.challengeResult = nil
+        self.challengeSessionRestarts = 0
+        levelCfg = Config.GetLevel(level)
+        cells = Config.GetLevelCells(level)
+        if not levelCfg or not cells or #cells == 0 then
+            Logger.LogError("[MahjongGame] 关卡不存在或牌位为空: " .. tostring(level))
+            return false
+        end
+        DLog("LoadLevel level=%d cells=%d", level, #cells)
+        self.data:SetCurrentLevel(level - 1)   -- C# CurrentLevel 从 0 开始
+        Assets.SetThemeIndex(self.data:GetThemeIndex())
+        -- 几何尺寸来自 mahjong_level；牌位来自 mahjong_level_cell（复合 #string，读取层已解析）
+        -- levelCfg 是本层新建的业务表，可安全写入
+        levelCfg.cells = cells
+        self.board = Board.New(levelCfg)
+        -- 从配表注入 spriteId → category，供「同分类 + 同图案」配对与重排同步
+        if Config.GetCategoryMap then
+            self.board:SetCategoryMap(Config.GetCategoryMap(self.data:GetThemeIndex()))
+        end
+        self.board:FillSprites(self.opts.themeSpriteCount or Assets.GetSpriteCount())
     end
-    self.board:FillSprites(self.opts.themeSpriteCount or Assets.GetSpriteCount())
     -- 星级基准分：开局棋盘牌数恒为偶数，通关时「手动消除 + 星牌奖励」总对数 == 开局对数
     local pairCount = math.floor(self.board:GetTileCount() / 2)
     self.baseTotal = pairCount * Config.GetNumber("match_score_base", 240)
+    if self.challenge and self.challengeState then
+        -- 挑战单局计时起点：每次开局/重开都重新计时（积分与用时同步重置）
+        self.challengeState.startAt = Challenge.RuntimeNow()
+        self.challengeState.pairCount = pairCount
+    end
     self.starResult = 0
     self.comboFxSeq = 0
     self.lastPickWorldPos = nil
@@ -376,7 +437,7 @@ function MahjongGame:OnTileClicked(tileId)
                 matchedSprite, #self.tray, self.data:GetScore(), self.data:GetCombo(), rec.starCount or 0)
             SoundUtil.PlayEffect(SoundAssets.Mahjong_JoinTiles)
             self.matchCount = self.matchCount + 1
-            Achievements.GetInstance():OnEvent("match", matchedSprite)
+            self:OnAchievementEvent("match", matchedSprite)
             self.data:AddScore(self.data:GetMatchScore())
             self.data:OnMatch()
             self.comboFxSeq = (self.comboFxSeq or 0) + 1
@@ -401,22 +462,30 @@ function MahjongGame:OnTileClicked(tileId)
         DLog("Win level score=%d matches=%d", self.data:GetScore(), self.matchCount)
         self.paused = true
         self.won = true
-        Achievements.GetInstance():OnEvent("win")
+        self:OnAchievementEvent("win")
         self:BroadcastPossible()
         self:BroadcastHud()
         self:OnWin()
         return
     end
 
-    -- 5) 已无「点了不会撑满牌槽」的安全牌：自动洗牌救援（最多 5 次），仍无解则失败
+    -- 5) 已无「点了不会撑满牌槽」的安全牌：自动洗牌救援（按规则闸控次数），仍无解则失败
     if not self:HasSafeMove() then
+        local rule = self.challenge and self.challenge.rule
+        local maxRescue = 5
+        if rule then
+            maxRescue = rule.auto_rescue and (rule.auto_rescue_limit or 0) or 0
+        end
         local rescued = false
-        for attempt = 1, 5 do
+        for attempt = 1, maxRescue do
             if self.board:GetTileCount() <= 0 or not self.board:CanShuffle() then break end
             DLog("No safe move -> auto shuffle attempt=%d", attempt)
             -- 只有牌槽末尾那张能和新牌相邻，洗牌时优先把它的同图案牌换到可选位置
             local tail = self:GetTrayTail()
             self.board:ShuffleRemaining(tail and {tail} or nil)
+            if self.challengeState then
+                self.challengeState.autoRescueUsed = (self.challengeState.autoRescueUsed or 0) + 1
+            end
             if self.view then self.view:RefreshSprites() end
             if self:HasSafeMove() then rescued = true; break end
         end
@@ -491,7 +560,7 @@ function MahjongGame:TriggerStarBonus(times)
         self.board:RemoveTile(pair.b)
         self.board:RecalcAfterRemoval()
         self.matchCount = self.matchCount + 1
-        Achievements.GetInstance():OnEvent("match", pair.spriteId)
+        self:OnAchievementEvent("match", pair.spriteId)
         self.data:AddScore(self.data:GetMatchScore())
         self.data:OnMatch()
         self.comboFxSeq = (self.comboFxSeq or 0) + 1
@@ -608,11 +677,25 @@ end
 -- 提示
 function MahjongGame:UseHint()
     if not self.board or self.won then return end
-    if self.data:GetHints() <= 0 then return end
+    local rule = self.challenge and self.challenge.rule
+    local independentHint = false
+    if rule then
+        if not rule.allow_hint then return end
+        if rule.hint_limit >= 0 then
+            independentHint = true
+            if (self.challengeState.hintsUsed or 0) >= rule.hint_limit then return end
+        end
+    elseif self.data:GetHints() <= 0 then
+        return
+    end
     local tiles, trayIndex = self:FindHintTiles()
     if #tiles > 0 then
-        self.data:AddHint(-1)
-        Achievements.GetInstance():OnEvent("hint")
+        if independentHint then
+            self.challengeState.hintsUsed = (self.challengeState.hintsUsed or 0) + 1
+        else
+            self.data:AddHint(-1)
+        end
+        self:OnAchievementEvent("hint")
         if self.view then self.view:ShowHint(tiles) end
         -- 提示的是「与牌槽末尾凑对」时，同步点亮牌槽对应那一格
         if self.trayView then
@@ -623,7 +706,7 @@ function MahjongGame:UseHint()
             end
         end
         DLog("UseHint tiles=%d trayIndex=%s hintLeft=%d",
-            #tiles, tostring(trayIndex), self.data:GetHints())
+            #tiles, tostring(trayIndex), self:GetHintCount())
         self:BroadcastHud()
     end
 end
@@ -631,7 +714,17 @@ end
 -- 洗牌：重排棋盘剩余牌面（牌槽内容保持不变）；返回是否成功执行
 function MahjongGame:UseShuffle()
     if not self.board or self.won then return false end
-    if self.data:GetShuffles() <= 0 then return false end
+    local rule = self.challenge and self.challenge.rule
+    local independentShuffle = false
+    if rule then
+        if not rule.allow_shuffle then return false end
+        if rule.shuffle_limit >= 0 then
+            independentShuffle = true
+            if (self.challengeState.shufflesUsed or 0) >= rule.shuffle_limit then return false end
+        end
+    elseif self.data:GetShuffles() <= 0 then
+        return false
+    end
     -- 牌槽已满的失败局面：先回退最后一次点牌腾出槽位，再洗牌救援
     if #self.tray >= self:GetTrayCapacity() then
         if #self.undoStack <= 0 then
@@ -640,8 +733,12 @@ function MahjongGame:UseShuffle()
         end
         self:Undo()
     end
-    self.data:AddShuffle(-1)
-    Achievements.GetInstance():OnEvent("shuffle")
+    if independentShuffle then
+        self.challengeState.shufflesUsed = (self.challengeState.shufflesUsed or 0) + 1
+    else
+        self.data:AddShuffle(-1)
+    end
+    self:OnAchievementEvent("shuffle")
     self.paused = false
     self.loseReason = nil
     -- 只有牌槽末尾那张能和新牌相邻，洗牌时优先把它的同图案牌换到可选位置
@@ -654,7 +751,7 @@ function MahjongGame:UseShuffle()
     if self.trayView then self.trayView:ClearHint() end
     -- 不清空撤销栈：快照自带完整棋盘 + 牌槽状态，洗牌后撤销同样一致
     DLog("UseShuffle shuffleLeft=%d tray=%d tiles=%d",
-        self.data:GetShuffles(), #self.tray, self.board:GetTileCount())
+        self:GetShuffleCount(), #self.tray, self.board:GetTileCount())
     self:BroadcastPossible()
     self:BroadcastHud()
     return true
@@ -670,6 +767,11 @@ function MahjongGame:Undo()
         DLog("Undo ignored: board is nil")
         return
     end
+    local rule = self.challenge and self.challenge.rule
+    if rule then
+        if not rule.allow_undo then return end
+        if rule.undo_limit >= 0 and (self.challengeState.undosUsed or 0) >= rule.undo_limit then return end
+    end
     local snap = table.remove(self.undoStack)
     if not snap then
         DLog("Undo ignored: no snapshot")
@@ -681,6 +783,9 @@ function MahjongGame:Undo()
     self.data:SetScore(snap.score or 0)
     self.data:SetCombo(snap.combo or 0)
     self.matchCount = snap.matchCount or 0
+    if self.challengeState then
+        self.challengeState.undosUsed = (self.challengeState.undosUsed or 0) + 1
+    end
     self.paused = false
     self.loseReason = nil
     self.board:Restore(snap)
@@ -731,6 +836,16 @@ function MahjongGame:CalcStars()
     local base = self.baseTotal or 0
     if base <= 0 then return 1 end
     local score = self.data:GetScore()
+    if self.challenge then
+        local rule = self.challenge.rule
+        local st = self.challengeState or {}
+        if score < RoundHalfUp(base * (rule.star_2_ratio or 1.55)) then return 1 end
+        local quality = (st.shufflesUsed or 0) <= (rule.max_shuffle_3star or 0)
+                    and (st.undosUsed or 0) <= (rule.max_undo_3star or 1)
+                    and (not rule.require_no_restart_3star or (st.restarts or 0) == 0)
+        if quality and score >= RoundHalfUp(base * (rule.star_3_ratio or 2.05)) then return 3 end
+        return 2
+    end
     if score >= RoundHalfUp(base * Config.GetNumber("star_ratio_3", 1.45)) then return 3 end
     if score >= RoundHalfUp(base * Config.GetNumber("star_ratio_2", 1.20)) then return 2 end
     return 1
@@ -739,7 +854,42 @@ end
 --- 本关结算星级（0..3，胜利弹窗读取）
 function MahjongGame:GetStars() return self.starResult or 0 end
 
+--- 挑战结算结果（本次榜单分/用时/奖杯/徽章/最佳，胜利弹窗读取）
+function MahjongGame:GetChallengeResult() return self.challengeResult end
+function MahjongGame:IsChallenge() return self.challenge ~= nil end
+
+--- 挑战胜利后「再挑战一次」：视为全新一次尝试，重置连续重开计数并重载当日棋盘（重新计时）
+function MahjongGame:RetryChallenge()
+    if not self.challenge then return false end
+    local dateKey = self.challenge.dateKey
+    self.challengeSessionRestarts = 0
+    return self:LoadChallenge(dateKey, self.gridContainer, self.renderOpts)
+end
+
 function MahjongGame:OnWin()
+    if self.challenge then
+        self.starResult = self:CalcStars()
+        local dateKey = self.challenge.dateKey
+        local today = Challenge.Today()
+        local st = self.challengeState or {}
+        local now = Challenge.RuntimeNow()
+        local elapsedSec = math.max(0, now - (st.startAt or now))
+        local pairCount = st.pairCount or math.floor((self.board and self.board:GetTileCount() or 0) / 2)
+        local board = Challenge.CalcLeaderboard(pairCount, self.data:GetScore(), elapsedSec)
+        self.challengeResult = self.data:SaveChallengeResult(
+            dateKey, self.data:GetScore(), self.starResult,
+            Challenge.DayIndexOf(dateKey), today.dateKey,
+            { elapsedSec = board.elapsedSec, timeBonus = board.timeBonus,
+              rankScore = board.rankScore, parSec = board.parSec })
+        DLog("Win challenge dateKey=%s stars=%d baseTotal=%d score=%d time=%.1fs bonus=%d rank=%d newRecord=%s newTrophy=%s newBadge=%s",
+            tostring(dateKey), self.starResult, self.baseTotal or 0, self.data:GetScore(),
+            elapsedSec, board.timeBonus, board.rankScore,
+            tostring(self.challengeResult.newRecord),
+            tostring(self.challengeResult.newTrophy), tostring(self.challengeResult.newBadge))
+        self:BroadcastHud()
+        EventManager:GetInstance():Broadcast(EventId.MahjongWin)
+        return
+    end
     self.data:PassLevel()
     local lv = self.data:GetCurrentLevel() + 1
     self.data:SaveLevelScore(lv, self.data:GetScore())
@@ -752,13 +902,19 @@ function MahjongGame:OnWin()
     EventManager:GetInstance():Broadcast(EventId.MahjongWin)
 end
 
---- 下一关（胜利弹窗使用）：GetStartLevel 按已通关进度取下一关，越界回退第 1 关
+--- 下一关（胜利弹窗使用）：挑战态不切主线关卡，交由胜利弹窗返回日历
 function MahjongGame:Restart()
+    if self.challenge then return false end
     self:LoadLevel(self:GetStartLevel(), self.gridContainer, self.renderOpts)
+    return true
 end
 
 --- 重开当前关卡（失败弹窗 / 设置使用；此时未 PassLevel，仍为当前关）
 function MahjongGame:RestartLevel()
+    if self.challenge then
+        self.challengeSessionRestarts = (self.challengeSessionRestarts or 0) + 1
+        return self:LoadChallenge(self.challenge.dateKey, self.gridContainer, self.renderOpts)
+    end
     self:LoadLevel(self.data:GetCurrentLevel() + 1, self.gridContainer, self.renderOpts)
 end
 
@@ -766,8 +922,20 @@ end
 function MahjongGame:GetData() return self.data end
 function MahjongGame:GetTray() return self.tray end
 function MahjongGame:GetTrayCount() return #self.tray end
-function MahjongGame:GetHintCount()   return self.data:GetHints() end
-function MahjongGame:GetShuffleCount() return self.data:GetShuffles() end
+function MahjongGame:GetHintCount()
+    local rule = self.challenge and self.challenge.rule
+    if rule and rule.hint_limit >= 0 then
+        return math.max(0, rule.hint_limit - ((self.challengeState and self.challengeState.hintsUsed) or 0))
+    end
+    return self.data:GetHints()
+end
+function MahjongGame:GetShuffleCount()
+    local rule = self.challenge and self.challenge.rule
+    if rule and rule.shuffle_limit >= 0 then
+        return math.max(0, rule.shuffle_limit - ((self.challengeState and self.challengeState.shufflesUsed) or 0))
+    end
+    return self.data:GetShuffles()
+end
 function MahjongGame:GetCoins()        return self.data:GetCoins() end
 function MahjongGame:GetScore()        return self.data:GetScore() end
 function MahjongGame:GetComboLevel()   return self.data:GetComboLevel() end       -- 1-based 连击档
@@ -775,7 +943,43 @@ function MahjongGame:GetComboMultiplier() return self.data:GetComboMultiplier() 
 function MahjongGame:GetComboFxSeq() return self.comboFxSeq or 0 end
 function MahjongGame:GetLastPickWorldPos() return self.lastPickWorldPos end
 function MahjongGame:GetCurrentLevel() return self.data:GetCurrentLevel() + 1 end  -- 对外 1-based
-function MahjongGame:GetUndoCount()    return #self.undoStack end
+
+--- HUD 关卡标题：挑战态显示「YYYY-MM-DD · 变体名」，主线显示 Level N
+function MahjongGame:GetLevelTitle()
+    if self.challenge then
+        local dk = tostring(self.challenge.dateKey)
+        local formatted = dk:sub(1, 4) .. "-" .. dk:sub(5, 6) .. "-" .. dk:sub(7, 8)
+        return formatted .. " · " .. tostring(self.challenge.rule and self.challenge.rule.display_name or "挑战")
+    end
+    return "Level " .. tostring(self:GetCurrentLevel())
+end
+
+--- HUD 道具按钮可用态（挑战规则闸）
+function MahjongGame:IsPropEnabled(kind)
+    local rule = self.challenge and self.challenge.rule
+    if not rule then return true end
+    if kind == "hint" then
+        return rule.allow_hint and self:GetHintCount() > 0
+    elseif kind == "shuffle" then
+        return rule.allow_shuffle and self:GetShuffleCount() > 0
+    elseif kind == "undo" then
+        if not rule.allow_undo or #self.undoStack <= 0 then return false end
+        if rule.undo_limit >= 0 then
+            return (self.challengeState.undosUsed or 0) < rule.undo_limit
+        end
+        return true
+    end
+    return true
+end
+
+function MahjongGame:GetUndoCount()
+    local rule = self.challenge and self.challenge.rule
+    if rule and rule.undo_limit >= 0 then
+        local remain = math.max(0, rule.undo_limit - ((self.challengeState and self.challengeState.undosUsed) or 0))
+        return math.min(#self.undoStack, remain)
+    end
+    return #self.undoStack
+end
 function MahjongGame:GetMoveCount()
     if not self.board then return 0 end
     return self.board:GetTileCount() + #self.tray
@@ -1098,6 +1302,10 @@ function MahjongGame:Destroy()
     self.undoStack = {}
     self.baseTotal = 0
     self.starResult = 0
+    self.challenge = nil
+    self.challengeState = nil
+    self.challengeResult = nil
+    self.challengeSessionRestarts = 0
 end
 
 return MahjongGame

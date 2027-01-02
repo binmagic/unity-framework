@@ -38,9 +38,29 @@ function MahjongWinCtrl:GetCurrentLevel()
     return g and g:GetCurrentLevel() or 1
 end
 
---- 下一关：玩法层重载下一关
+--- 是否挑战态
+function MahjongWinCtrl:IsChallenge()
+    local g = Game()
+    return g and g:IsChallenge() or false
+end
+
+--- 挑战结算结果 { newTrophy, newBadge, bestScore, bestStars, progress }
+function MahjongWinCtrl:GetChallengeResult()
+    local g = Game()
+    return g and g:GetChallengeResult() or nil
+end
+
+--- 下一关：玩法层重载下一关；挑战态改为返回挑战日历（背后恢复主界面）
 function MahjongWinCtrl:NextLevel()
     local g = Game()
+    if g and g:IsChallenge() then
+        self:CloseSelf()
+        local ui = UIManager:GetInstance()
+        ui:DestroyWindow(UIWindowNames.MahjongPlay)
+        ui:OpenWindow(UIWindowNames.MahjongMain)
+        ui:OpenWindow(UIWindowNames.MahjongChallenge)
+        return
+    end
     if g then g:Restart() end
     EventManager:GetInstance():Broadcast(EventId.MahjongNextLevel)
     self:CloseSelf()

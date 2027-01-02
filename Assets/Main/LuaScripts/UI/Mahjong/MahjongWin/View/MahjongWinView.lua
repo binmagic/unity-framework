@@ -54,23 +54,34 @@ function MahjongWinView:OnEnable()
     SoundUtil.PlayEffect(SoundAssets.Mahjong_Win)
 end
 
---- 刷新窗口数据（分数 / 星级 / 关卡）
+--- 刷新窗口数据（分数 / 星级 / 关卡或挑战奖杯）
 function MahjongWinView:RefreshWindow()
     local score = self.ctrl:GetScore()
     local stars = self.ctrl:GetStars() or 0
-    local level = self.ctrl:GetCurrentLevel()
+    local isChallenge = self.ctrl:IsChallenge()
+    local challengeResult = isChallenge and self.ctrl:GetChallengeResult() or nil
 
     if self.scoreText then
         self.scoreText:SetText(tostring(score))
     end
     if self.greetingText then
-        self.greetingText:SetText(GREETING_BY_STAR[stars] or "EXCEPTIONAL!")
+        if isChallenge and challengeResult and challengeResult.newBadge then
+            self.greetingText:SetText("MONTHLY BADGE!")
+        else
+            self.greetingText:SetText(GREETING_BY_STAR[stars] or "EXCEPTIONAL!")
+        end
     end
     for i, icon in ipairs(self.starIcons or {}) do
         if icon then icon:SetActive(i <= stars) end
     end
     if self.nextLevelText then
-        self.nextLevelText:SetText("Level " .. tostring(level + 1))
+        if isChallenge then
+            local newTrophy = challengeResult and challengeResult.newTrophy
+            self.nextLevelText:SetText(newTrophy and "奖杯已获得" or "已收集")
+        else
+            local level = self.ctrl:GetCurrentLevel()
+            self.nextLevelText:SetText("Level " .. tostring(level + 1))
+        end
     end
 end
 

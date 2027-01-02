@@ -138,6 +138,9 @@ Tools/game-mcp/dist
 # --- game-mcp 验收录制的回放脚本（每次验收重录，内容随界面变化）---
 Tools/game-mcp/replays/
 
+# --- 挑战模式离线门禁依赖 ---
+Tools/challenge-gen/node_modules/
+
 # =============== #
 #    xlsx2json    #
 # =============== #

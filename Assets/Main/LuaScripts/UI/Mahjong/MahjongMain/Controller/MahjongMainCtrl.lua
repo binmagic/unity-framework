@@ -7,6 +7,16 @@ local MahjongMainCtrl = BaseClass("MahjongMainCtrl", UIBaseCtrl)
 function MahjongMainCtrl:__init()
 end
 
+--- 训练模式：界面入口占位，玩法逻辑后续补齐
+function MahjongMainCtrl:StartTrainingMode()
+    Logger.Log("[MahjongMainCtrl] 训练模式入口，功能待实现")
+end
+
+--- 挑战模式：打开挑战日历（按日期确定性生成关卡，与主线进度隔离）
+function MahjongMainCtrl:StartChallengeMode()
+    UIManager:GetInstance():OpenWindow(UIWindowNames.MahjongChallenge)
+end
+
 --- 进入下一关：关闭主界面，打开游戏内页
 function MahjongMainCtrl:NextLevel()
     self:CloseSelf()

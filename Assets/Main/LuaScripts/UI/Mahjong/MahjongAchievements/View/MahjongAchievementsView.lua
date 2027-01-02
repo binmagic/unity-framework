@@ -47,10 +47,12 @@ end
 
 local function NewImage(self, name, parent, x, y, w, h, sprite, raycast)
     local go = NewRect(name, parent, x, y, w, h)
+    -- 动态创建的节点默认只有 RectTransform，必须先挂 Unity 侧 Image，UIImage 才能取到组件
+    local unityImage = go:AddComponent(UnityImage)
     local img = self:AddComponent(UIImage, go)
     if sprite then img:LoadSprite(sprite) end
     img:SetRaycastTarget(raycast == true)
-    return go, img
+    return go, img, unityImage
 end
 
 function MahjongAchievementsView:OnCreate()
@@ -121,8 +123,9 @@ function MahjongAchievementsView:BuildLine(data, index)
         MahjongAssets.LoadTileSprite(tileImg, data.spriteId)
     end
 
-    local btnGo = NewImage(self, "ButtonGet", root.transform, 156, -10.4, 184, 128, SPRITE_BTN, true)
-    btnGo:AddComponent(UnityButton)
+    local btnGo, _, btnUnityImage = NewImage(self, "ButtonGet", root.transform, 156, -10.4, 184, 128, SPRITE_BTN, true)
+    local unityBtn = btnGo:AddComponent(UnityButton)
+    unityBtn.targetGraphic = btnUnityImage
     local btn = self:AddComponent(UIButton, btnGo)
     local _, btnTmp = NewText(self, "TextGet", btnGo.transform, self.font, 0, 10, 170, 60, 48, TMPAlign.Center)
     btnTmp.text = data.achieved and "Get" or "Locked"
@@ -130,7 +133,7 @@ function MahjongAchievementsView:BuildLine(data, index)
     btn:SetOnClick(BindCallback(self, self.OnClaimClick, data.key))
 
     local doneGo, doneImg = NewImage(self, "ImageComplete", root.transform, 97, -10.7, 104, 103, SPRITE_DONE)
-    doneGo:SetActive(data.stage and data.stage > 0)
+    doneGo:SetActive((data.stage or 0) > 0)
 
     item.fillGo = nil
     item.countTmp = countTmp

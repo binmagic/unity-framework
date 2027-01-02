@@ -35,6 +35,7 @@ function MahjongBoard.New(levelConfig)
     self.pairCursor = 0
     self.hintPair = nil
     self.spriteCategory = {}  -- [spriteId] = category（由玩法层从配表注入；空表时退化为旧规则）
+    self.rng = levelConfig.rng or nil  -- 挑战模式注入确定性 RNG；主线 nil 时沿用 math.random
 
     for r = 1, self.vertSize do
         self.cells[r] = {}
@@ -128,6 +129,15 @@ function MahjongBoard:CreateTile(r, c, layer, id)
 end
 
 function MahjongBoard:GetTile(id) return self.tiles[id] end
+
+--- 注入确定性随机源（挑战模式必传；主线不传保持原行为）
+function MahjongBoard:SetRng(rng) self.rng = rng end
+
+--- 棋盘内统一随机整数 [1,n]：有 rng 走跨平台确定性流，否则沿用主线 math.random
+function MahjongBoard:NextRand(n)
+    if self.rng and self.rng.NextInt then return self.rng:NextInt(n) end
+    return math.random(n)
+end
 
 --[[ ============ 牌面分类映射 ============ ]]
 -- 玩法层从 mahjong_sprite 配表注入 [spriteId] = category（如 1..9=bamboo）。
@@ -403,7 +413,7 @@ function MahjongBoard:FindBonusPair()
             end
         end
     end
-    if #cands > 0 then return cands[math.random(#cands)] end
+    if #cands > 0 then return cands[self:NextRand(#cands)] end
     return nil
 end
 
@@ -679,7 +689,7 @@ end
 
 function MahjongBoard:ShuffleTable(t)
     for i = #t, 2, -1 do
-        local j = math.random(i)
+        local j = self:NextRand(i)
         t[i], t[j] = t[j], t[i]
     end
 end
@@ -1019,12 +1029,12 @@ function MahjongBoard:RefreshTopLayerSprites(themeSpriteCount, externalSprites)
     end
     -- 剩余名额成对补齐（保证该图案全局总数仍为偶数）
     while #assign + 2 <= slots do
-        local s = math.random(themeSpriteCount)
+        local s = self:NextRand(themeSpriteCount)
         assign[#assign + 1] = s
         assign[#assign + 1] = s
     end
     -- 兜底：余量奇偶性无法满足时（例如余量里奇数图案比新层张数还多），随机补满
-    while #assign < slots do assign[#assign + 1] = math.random(themeSpriteCount) end
+    while #assign < slots do assign[#assign + 1] = self:NextRand(themeSpriteCount) end
 
     self:ShuffleTable(assign)
     for i, id in ipairs(ids) do
@@ -1059,7 +1069,7 @@ function MahjongBoard:ReplaceRandomTopTile(kind, category)
         end
     end
     if #ids == 0 then return nil end
-    local pick = ids[math.random(#ids)]
+    local pick = ids[self:NextRand(#ids)]
     if not self:ApplySpecialKind(pick, kind, category) then return nil end
     self:RecalcAfterRemoval()
     return pick

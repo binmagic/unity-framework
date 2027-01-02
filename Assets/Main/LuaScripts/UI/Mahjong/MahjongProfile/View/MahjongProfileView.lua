@@ -10,6 +10,7 @@ local GameObject = CS.UnityEngine.GameObject
 local Object = CS.UnityEngine.Object
 local Vector2 = CS.UnityEngine.Vector2
 local RectTransform = typeof(CS.UnityEngine.RectTransform)
+local UnityImage = typeof(CS.UnityEngine.UI.Image)
 local UnityButton = typeof(CS.UnityEngine.UI.Button)
 local TMPInputField = typeof(CS.TMPro.TMP_InputField)
 
@@ -78,15 +79,18 @@ end
 function MahjongProfileView:BuildAvatarButton(idx, selected)
     local parent = self.avatarsContainer.gameObject.transform
     local root = NewRect("AvatarButton_" .. tostring(idx), parent, 150, 150)
-
+    -- 动态创建的节点默认只有 RectTransform，必须先挂 Unity 侧 Image，UIImage/Button 才能取到组件
+    local rootUnityImage = root:AddComponent(UnityImage)
     local btnImg = self:AddComponent(UIImage, root)
     btnImg:LoadSprite(selected and SPRITE_CHECK or SPRITE_BTN)
     btnImg:SetRaycastTarget(true)
-    root:AddComponent(UnityButton)
+    local unityBtn = root:AddComponent(UnityButton)
+    unityBtn.targetGraphic = rootUnityImage
     local btn = self:AddComponent(UIButton, root)
     btn:SetOnClick(BindCallback(self, self.OnAvatarClick, idx))
 
     local faceGo = NewRect("AvatarFace", root.transform, 120, 120)
+    faceGo:AddComponent(UnityImage)
     local faceImg = self:AddComponent(UIImage, faceGo)
     faceImg:LoadSprite(Assets.GetAvatarPath(idx))
     faceImg:SetRaycastTarget(false)

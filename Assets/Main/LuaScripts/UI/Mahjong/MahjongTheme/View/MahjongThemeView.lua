@@ -32,10 +32,12 @@ end
 
 local function NewImage(self, name, parent, x, y, w, h, sprite, raycast)
     local go = NewRect(name, parent, x, y, w, h)
+    -- 动态创建的节点默认只有 RectTransform，必须先挂 Unity 侧 Image，UIImage 才能取到组件
+    local unityImage = go:AddComponent(UnityImage)
     local img = self:AddComponent(UIImage, go)
     if sprite then img:LoadSprite(sprite) end
     img:SetRaycastTarget(raycast == true)
-    return go, img
+    return go, img, unityImage
 end
 
 function MahjongThemeView:OnCreate()
@@ -87,8 +89,9 @@ function MahjongThemeView:BuildThemeButton(data, index, count, selected)
     local parent = self.themesContainer.gameObject.transform
     local root = NewRect("ThemeButton_" .. tostring(data.index), parent, 0, 0, 493, 148)
 
-    local plateGo = NewImage(self, "Plate", root.transform, 0, 0, 493, 148, SPRITE_PLATE, true)
-    plateGo:AddComponent(UnityButton)
+    local plateGo, _, plateUnityImage = NewImage(self, "Plate", root.transform, 0, 0, 493, 148, SPRITE_PLATE, true)
+    local unityBtn = plateGo:AddComponent(UnityButton)
+    unityBtn.targetGraphic = plateUnityImage
     local btn = self:AddComponent(UIButton, plateGo)
     btn:SetOnClick(BindCallback(self, self.OnThemeClick, data.index))
 

@@ -250,5 +250,196 @@ function MahjongData:SetFreeHighlight(v)
 end
 function MahjongData:IsFreeHighlight() return self.freeHighlight end
 
+--[[ ============ 挑战模式独立存档（mk_challenge_state） ============ ]]
+-- 串格式：v1|maxDay|YYYYMM,YYYYMM|YYYYMMDD:score:stars:trophy:rankScore:rankTimeMs,...
+-- 只读此键、只写此键；mk_gamelevel / mk_score_list / mk_mahjong_stars /
+-- mk_mahjong_hints / mk_mahjong_shuffle 在挑战全链路中严格不动。
+-- 兼容旧格式记录（仅 4 段 dateKey:score:stars:trophy）：缺省 rankScore=0 / rankTimeMs=0
+local CHALLENGE_PP_KEY = "mk_challenge_state"
+
+function MahjongData:LoadChallengeState()
+    local st = { version = 1, maxDay = -1, badges = {}, records = {} }
+    local raw = PP.GetString(CHALLENGE_PP_KEY, "")
+    if raw == nil or raw == "" then
+        self.challengeState = st
+        return st
+    end
+    local parts = string.split(raw, "|")
+    if not parts or #parts < 4 or parts[1] ~= "v1" then
+        self.challengeState = st
+        return st
+    end
+    st.maxDay = tonumber(parts[2]) or -1
+    for monthKey in string.gmatch(parts[3] or "", "[^,]+") do
+        st.badges[monthKey] = true
+    end
+    for rec in string.gmatch(parts[4] or "", "[^,]+") do
+        local f = {}
+        for seg in string.gmatch(rec, "[^:]+") do f[#f + 1] = seg end
+        if #f >= 4 and #f[1] == 8 then
+            st.records[f[1]] = {
+                score = tonumber(f[2]) or 0,
+                stars = tonumber(f[3]) or 0,
+                trophy = tonumber(f[4]) == 1,
+                rankScore = tonumber(f[5]) or 0,
+                rankTimeMs = tonumber(f[6]) or 0,
+            }
+        end
+    end
+    self.challengeState = st
+    return st
+end
+
+function MahjongData:SaveChallengeState()
+    local st = self.challengeState or self:LoadChallengeState()
+    local badges = {}
+    for k in pairs(st.badges) do if st.badges[k] then badges[#badges + 1] = k end end
+    table.sort(badges)
+    local keys = {}
+    for k in pairs(st.records) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local recs = {}
+    for i, k in ipairs(keys) do
+        local r = st.records[k]
+        recs[i] = string.format("%s:%d:%d:%d:%d:%d", k, r.score or 0, r.stars or 0, r.trophy and 1 or 0,
+            r.rankScore or 0, r.rankTimeMs or 0)
+    end
+    PP.SetString(CHALLENGE_PP_KEY, string.format("v1|%d|%s|%s",
+        st.maxDay or -1, table.concat(badges, ","), table.concat(recs, ",")))
+    PP.Save()
+end
+
+function MahjongData:GetChallengeState()
+    if not self.challengeState then return self:LoadChallengeState() end
+    return self.challengeState
+end
+
+function MahjongData:GetChallengeRecord(dateKey)
+    local st = self:GetChallengeState()
+    local r = st.records[tostring(dateKey)]
+    if not r then return nil end
+    return {
+        score = r.score, stars = r.stars, trophy = r.trophy,
+        rankScore = r.rankScore or 0, rankTimeMs = r.rankTimeMs or 0,
+    }
+end
+
+function MahjongData:GetChallengeMaxDay()
+    return self:GetChallengeState().maxDay or -1
+end
+
+--- 单调防回拨：记录已见最大挑战日，回拨系统时间不重置进度
+function MahjongData:ObserveChallengeDay(day)
+    local st = self:GetChallengeState()
+    day = tonumber(day) or -1
+    if day > (st.maxDay or -1) then
+        st.maxDay = day
+        self:SaveChallengeState()
+    end
+    return st.maxDay
+end
+
+--- 统计某月进度：cleared / elapsed（已发生天数）/ total / badge
+function MahjongData:GetChallengeMonthProgress(year, month, todayDateKey)
+    local st = self:GetChallengeState()
+    local Challenge = require "DataCenter.Mahjong.MahjongChallenge"
+    local total = Challenge.DaysInMonth(year, month)
+    local monthKey = string.format("%04d%02d", year, month)
+    local elapsed = total
+    if todayDateKey and todayDateKey:sub(1, 6) == monthKey then
+        elapsed = tonumber(todayDateKey:sub(7, 8)) or total
+    elseif todayDateKey and todayDateKey < monthKey .. "01" then
+        elapsed = 0
+    end
+    local cleared = 0
+    for d = 1, elapsed do
+        local key = string.format("%s%02d", monthKey, d)
+        local r = st.records[key]
+        if r and (r.stars or 0) > 0 then cleared = cleared + 1 end
+    end
+    return {
+        monthKey = monthKey,
+        cleared = cleared,
+        elapsed = elapsed,
+        total = total,
+        badge = st.badges[monthKey] == true,
+    }
+end
+
+function MahjongData:HasChallengeBadge(monthKey)
+    return self:GetChallengeState().badges[tostring(monthKey)] == true
+end
+
+--- 记录一次挑战通关；每日奖杯只发一次，月度徽章按「当月已发生天数全通」一次性发放
+--- run 可选：本次通关的榜单分信息 { elapsedSec, timeBonus, rankScore, parSec }
+--- 每日记录同时保存「积分最佳」与「榜单分最佳（及对应最快用时）」，榜单分只在更优时覆盖
+-- 返回 { newTrophy, newBadge, bestScore, bestStars, progress,
+--        score, stars, rankScore, timeBonus, elapsedSec, timeMs, parSec,
+--        newRecord, bestRankScore, bestRankTimeMs }
+function MahjongData:SaveChallengeResult(dateKey, score, stars, challengeDay, todayDateKey, run)
+    dateKey = tostring(dateKey)
+    score = math.max(0, math.floor(tonumber(score) or 0))
+    stars = math.max(0, math.min(3, math.floor(tonumber(stars) or 0)))
+    local st = self:GetChallengeState()
+    local old = st.records[dateKey] or { score = 0, stars = 0, trophy = false, rankScore = 0, rankTimeMs = 0 }
+    local trophyOnce = Config.GetNumber("challenge_trophy_once", 1) ~= 0
+    local newTrophy = stars > 0 and (not trophyOnce or not old.trophy)
+
+    local runRank = run and math.max(0, math.floor(tonumber(run.rankScore) or 0)) or 0
+    local runElapsedSec = run and math.max(0, tonumber(run.elapsedSec) or 0) or 0
+    local runTimeMs = math.floor(runElapsedSec * 1000 + 0.5)
+    local oldRank = old.rankScore or 0
+    local oldRankTimeMs = old.rankTimeMs or 0
+    local newRecord = false
+    local bestRank = oldRank
+    local bestRankTimeMs = oldRankTimeMs
+    if stars > 0 and run then
+        if runRank > oldRank
+            or (runRank == oldRank and runRank > 0 and (oldRankTimeMs <= 0 or runTimeMs < oldRankTimeMs)) then
+            newRecord = true
+            bestRank = runRank
+            bestRankTimeMs = runTimeMs
+        end
+    end
+
+    st.records[dateKey] = {
+        score = math.max(old.score or 0, score),
+        stars = math.max(old.stars or 0, stars),
+        trophy = (old.trophy == true) or newTrophy,
+        rankScore = bestRank,
+        rankTimeMs = bestRankTimeMs,
+    }
+    if challengeDay then
+        st.maxDay = math.max(st.maxDay or -1, tonumber(challengeDay) or -1)
+    end
+    local year = tonumber(dateKey:sub(1, 4))
+    local month = tonumber(dateKey:sub(5, 6))
+    local progress = self:GetChallengeMonthProgress(year, month, todayDateKey or dateKey)
+    local newBadge = false
+    if progress.elapsed > 0 and progress.cleared >= progress.elapsed and not st.badges[progress.monthKey] then
+        st.badges[progress.monthKey] = true
+        progress.badge = true
+        newBadge = true
+    end
+    self:SaveChallengeState()
+    return {
+        newTrophy = newTrophy == true,
+        newBadge = newBadge,
+        bestScore = st.records[dateKey].score,
+        bestStars = st.records[dateKey].stars,
+        progress = progress,
+        score = score,
+        stars = stars,
+        rankScore = runRank,
+        timeBonus = run and math.max(0, math.floor(tonumber(run.timeBonus) or 0)) or 0,
+        elapsedSec = runElapsedSec,
+        timeMs = runTimeMs,
+        parSec = run and math.max(0, tonumber(run.parSec) or 0) or 0,
+        newRecord = newRecord,
+        bestRankScore = bestRank,
+        bestRankTimeMs = bestRankTimeMs,
+    }
+end
+
 MahjongData.__init = __init
 return MahjongData

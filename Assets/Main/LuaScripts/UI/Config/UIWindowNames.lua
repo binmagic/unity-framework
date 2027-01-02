@@ -21,6 +21,10 @@ UIWindowNames = {
     MahjongAchievements = "MahjongAchievements",
     MahjongProfile = "MahjongProfile",
     MahjongTheme = "MahjongTheme",
+    -- 挑战模式日历（按日期确定性生成关卡）
+    MahjongChallenge = "MahjongChallenge",
+    -- 挑战模式专用胜利弹窗（榜单分 = 积分 + 时间奖励）
+    MahjongChallengeWin = "MahjongChallengeWin",
     -- 麻将 Debug 面板（仅骨架，暂无调试功能）
     MahjongDebug = "MahjongDebug",
 

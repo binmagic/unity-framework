@@ -18,6 +18,8 @@ local T_LEVEL_CELL = "mahjong_level_cell"
 local T_SPRITE = "mahjong_sprite"
 local T_ACHIEVEMENT = "mahjong_achievement"
 local T_CONFIG = "mahjong_config"
+local T_CHALLENGE_SHELL = "mahjong_challenge_shell"
+local T_CHALLENGE_VARIANT = "mahjong_challenge_variant"
 
 local function LC()
     return LocalController:instance()
@@ -105,51 +107,43 @@ local SEP_CELL = "|"
 local SEP_FIELD = ";"
 local SEP_LAYER = ","
 
---- 读取关卡牌位；返回 Board 可直接消费的 { {row, col, {layer...}}, ... }
---- row / col / layer 均为 0-based（Board 内部统一 +1）；关卡不存在返回 nil
-function MahjongConfig.GetLevelCells(levelId)
-    local id = tonumber(levelId)
-    if id == nil then return nil end
-    if not rowExists(getTableSafe(T_LEVEL_CELL), id) then return nil end
-
-    local raw = LC():getStrValue(T_LEVEL_CELL, id, "cells", "")
-    -- 先判空再解析：string.split 对 nil 会断言失败，空串返回空表
+--- 解析复合牌位串（| 组 / ; 字段 / , 层）；严格走 StringUtil，复制结果避免共享缓存
+local function ParseCellsRaw(raw)
     if raw == nil or raw == "" then return {} end
-
     local out = {}
-    -- 第 1 级：按 | 切成若干 cell
     local cellList = string.split(raw, SEP_CELL)
     if cellList == nil then return {} end
-
     for _, cellStr in ipairs(cellList) do
         if cellStr ~= nil and cellStr ~= "" then
-            -- 第 2 级：按 ; 切成 row;col;layers
             local fields = string.split(cellStr, SEP_FIELD)
-            -- 判长度再取下标，避免越界取到 nil
             if fields ~= nil and #fields >= 3 then
                 local row = tonumber(fields[1])
                 local col = tonumber(fields[2])
                 local layerStr = fields[3]
                 if row ~= nil and col ~= nil then
                     local layers = {}
-                    -- 第 3 级：按 , 切成层号
                     if layerStr ~= nil and layerStr ~= "" then
                         local parsed = string.string2array_i(layerStr, SEP_LAYER)
                         if parsed ~= nil then
-                            -- StringUtil 返回值可能被共享或缓存，复制成业务自己的数据
-                            for i = 1, #parsed do
-                                layers[i] = parsed[i]
-                            end
+                            for i = 1, #parsed do layers[i] = parsed[i] end
                         end
                     end
-                    if #layers > 0 then
-                        out[#out + 1] = { row, col, layers }
-                    end
+                    if #layers > 0 then out[#out + 1] = { row, col, layers } end
                 end
             end
         end
     end
     return out
+end
+
+--- 读取关卡牌位；返回 Board 可直接消费的 { {row, col, {layer...}}, ... }
+--- row / col / layer 均为 0-based（Board 内部统一 +1）；关卡不存在返回 nil
+function MahjongConfig.GetLevelCells(levelId)
+    local id = tonumber(levelId)
+    if id == nil then return nil end
+    if not rowExists(getTableSafe(T_LEVEL_CELL), id) then return nil end
+    local raw = LC():getStrValue(T_LEVEL_CELL, id, "cells", "")
+    return ParseCellsRaw(raw)
 end
 
 --- 牌位表是否存在该关卡（用于 HasLevel 判断）
@@ -408,6 +402,131 @@ function MahjongConfig.GetAchievements()
     table.sort(list, function(a, b) return a.id < b.id end)
     achievementCache = list
     return achievementCache
+end
+
+--[[ ============ 挑战模式：骨架与变体表 ============ ]]
+-- 只读访问表数据：按 index[field][1] 定位列，保留 bool / array / 小数原始类型；
+-- 主键先收集排序，避免 visitTable 的 pairs 遍历顺序引入不确定性。
+local function readField(tbl, id, field, default)
+    local idx = tbl and tbl.index and tbl.index[field]
+    local row = tbl and tbl.data and tbl.data[id]
+    if not idx or not row then return default end
+    local v = row[idx[1]]
+    if v == nil then return default end
+    return v
+end
+
+local challengeCache = nil
+local function ensureChallenge()
+    if challengeCache then return challengeCache end
+    challengeCache = { shells = {}, variants = {}, variantById = {} }
+    local ok = pcall(function()
+        local shellT = getTableSafe(T_CHALLENGE_SHELL)
+        if shellT and type(shellT.data) == "table" then
+            local ids = {}
+            for id in pairs(shellT.data) do ids[#ids + 1] = id end
+            table.sort(ids)
+            for _, id in ipairs(ids) do
+                challengeCache.shells[id] = {
+                    id = id,
+                    name = readField(shellT, id, "name", ""),
+                    vert_size = readField(shellT, id, "vert_size", 16),
+                    hor_size = readField(shellT, id, "hor_size", 16),
+                    scale = readField(shellT, id, "scale", 0.7),
+                    cells = ParseCellsRaw(readField(shellT, id, "cells", "")),
+                }
+            end
+        end
+        local varT = getTableSafe(T_CHALLENGE_VARIANT)
+        if varT and type(varT.data) == "table" then
+            local ids = {}
+            for id in pairs(varT.data) do ids[#ids + 1] = id end
+            table.sort(ids)
+            local function rf(id, f, d) return readField(varT, id, f, d) end
+            for _, id in ipairs(ids) do
+                local pool = rf(id, "shell_pool", {})
+                if type(pool) ~= "table" then pool = {} end
+                local v = {
+                    id = id,
+                    effective_month = tostring(rf(id, "effective_month", "")),
+                    rotate_index = rf(id, "rotate_index", 0),
+                    variant_id = rf(id, "variant_id", ""),
+                    display_name = rf(id, "display_name", ""),
+                    shell_pool = pool,
+                    order_bias = rf(id, "order_bias", "spread"),
+                    opening_pairs_min = rf(id, "opening_pairs_min", 4),
+                    opening_pairs_max = rf(id, "opening_pairs_max", 6),
+                    pm_density_min = rf(id, "pm_density_min", 0.06),
+                    pm_density_max = rf(id, "pm_density_max", 0.10),
+                    max_zero_match = rf(id, "max_zero_match", 3),
+                    star_pairs = rf(id, "star_pairs", 1),
+                    wild_pairs = rf(id, "wild_pairs", 0),
+                    category_wild_pairs = rf(id, "category_wild_pairs", 0),
+                    face_down_pairs = rf(id, "face_down_pairs", 0),
+                    allow_hint = rf(id, "allow_hint", true) == true,
+                    allow_shuffle = rf(id, "allow_shuffle", true) == true,
+                    allow_undo = rf(id, "allow_undo", true) == true,
+                    auto_rescue = rf(id, "auto_rescue", true) == true,
+                    shuffle_limit = rf(id, "shuffle_limit", -1),
+                    undo_limit = rf(id, "undo_limit", -1),
+                    hint_limit = rf(id, "hint_limit", -1),
+                    auto_rescue_limit = rf(id, "auto_rescue_limit", 5),
+                    star_2_ratio = rf(id, "star_2_ratio", 1.55),
+                    star_3_ratio = rf(id, "star_3_ratio", 2.05),
+                    max_shuffle_3star = rf(id, "max_shuffle_3star", 0),
+                    max_undo_3star = rf(id, "max_undo_3star", 1),
+                    require_no_restart_3star = rf(id, "require_no_restart_3star", false) == true,
+                }
+                challengeCache.variants[#challengeCache.variants + 1] = v
+                challengeCache.variantById[id] = v
+            end
+        end
+    end)
+    if not ok then
+        Logger.LogError("[MahjongConfig] 读取挑战模式配表失败")
+    end
+    table.sort(challengeCache.variants, function(a, b)
+        if a.effective_month ~= b.effective_month then return a.effective_month < b.effective_month end
+        return a.rotate_index < b.rotate_index
+    end)
+    return challengeCache
+end
+
+--- 读取骨架（含已解析的 cells）；不存在返回 nil
+function MahjongConfig.GetChallengeShell(id)
+    return ensureChallenge().shells[tonumber(id)]
+end
+
+--- 全部变体行（按 effective_month、rotate_index 升序）
+function MahjongConfig.GetChallengeVariants()
+    return ensureChallenge().variants
+end
+
+function MahjongConfig.GetChallengeVariantById(id)
+    return ensureChallenge().variantById[tonumber(id)]
+end
+
+--- 取 <= monthKey("YYYYMM") 的最大生效版本的变体轮换主键列表（有序）
+function MahjongConfig.GetChallengeRotation(monthKey)
+    local variants = ensureChallenge().variants
+    local bestMonth, list = "", {}
+    for _, v in ipairs(variants) do
+        if v.effective_month ~= "" and v.effective_month <= tostring(monthKey) then
+            if v.effective_month > bestMonth then bestMonth = v.effective_month; list = {} end
+            if v.effective_month == bestMonth then list[#list + 1] = v.id end
+        end
+    end
+    return list, bestMonth
+end
+
+--- 生成器所需的主题信息：图案数、[spriteId]=category、分类键数组
+function MahjongConfig.GetThemeInfo(themeIdx)
+    local t = themeAt(themeIdx)
+    return {
+        spriteCount = t and t.count or 0,
+        categoryMap = (t and t.categories) or {},
+        categories = MahjongConfig.GetCategories(),
+    }
 end
 
 return MahjongConfig
