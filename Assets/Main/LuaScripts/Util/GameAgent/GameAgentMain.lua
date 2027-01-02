@@ -52,7 +52,8 @@ local packLoadState = nil
 local packLoadError = nil
 
 --- Pack 模块路径（契约未规定；Pack 是可选的，缺失不算错误）。
-local PACK_MODULE = "Util.GameAgent.Pack.LianLianPack"
+--- 换游戏时只改这一行，桥与网关零改动；LianLianPack 保留供 Demo 夹具回归。
+local PACK_MODULE = "Util.GameAgent.Pack.MahjongPack"
 
 --- TestSwapHints 的还原现场（只在验收窗口期内非 nil）。
 local originalHintsProvider = nil

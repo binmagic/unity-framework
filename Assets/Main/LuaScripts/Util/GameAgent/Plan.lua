@@ -19,7 +19,11 @@
  *   { kind = "ui.wait",  params = { ["until"] = "stable", timeoutMs = 3000 } }
  *   { kind = "flow.expect", state = "lobby" }
  *   { kind = "query.check", id = "pack.q", params = {...}, expect = {...} }
- *   { kind = "emit", type = "gameplay.demo", data = {...} }
+ *   { kind = "emit", type = "gameplay.demo", data = {...}, dataQuery = { id = "pack.q", params = {...}, fields = {"score"} } }
+ *
+ * emit 的 dataQuery 是通用观测扩展：执行 emit 前先跑一次声明的只读 query，
+ * 把 fields 列出的字段并入事件 data（静态 data 同名字段优先，避免被覆盖）。
+ * 让事件能带上「点击后的实时数值」，框架层不写任何游戏业务字段。
  *
  * 为什么动词参数放 params 子对象：步骤自己的 `kind` 字段（ui.set）与 set 动词的 `kind` 参数
  * （toggle / slider / select）**同名**，平铺必然撞车。收进 params 后桥按
@@ -209,6 +213,14 @@ local function checkStep(step, index)
         end
         if string.sub(step.type, 1, 9) ~= "gameplay." then
             return "steps[" .. index .. "]（emit）的 type 必须以 gameplay. 开头: " .. tostring(step.type)
+        end
+        if step.dataQuery ~= nil then
+            if type(step.dataQuery) ~= "table" or type(step.dataQuery.id) ~= "string" or step.dataQuery.id == "" then
+                return "steps[" .. index .. "]（emit）的 dataQuery 必须给非空 id"
+            end
+            if step.dataQuery.fields ~= nil and type(step.dataQuery.fields) ~= "table" then
+                return "steps[" .. index .. "]（emit）的 dataQuery.fields 必须是数组"
+            end
         end
     end
 
@@ -428,7 +440,29 @@ function GameAgentPlan.Evaluate(step, state, queryRunner, emit)
             }
         end
 
-        local lseq, err = emit(step.type, step.data)
+        local data = step.data
+        if type(step.dataQuery) == "table" and type(step.dataQuery.id) == "string"
+            and type(queryRunner) == "function" then
+            local qdata = queryRunner(step.dataQuery.id, step.dataQuery.params)
+            if type(qdata) == "table" and type(step.dataQuery.fields) == "table" then
+                local merged = {}
+                if type(data) == "table" then
+                    for k, v in pairs(data) do
+                        merged[k] = v
+                    end
+                end
+                for i = 1, #step.dataQuery.fields do
+                    local key = step.dataQuery.fields[i]
+                    if type(key) == "string" and merged[key] == nil
+                        and qdata[key] ~= nil and not Json.IsNull(qdata[key]) then
+                        merged[key] = qdata[key]
+                    end
+                end
+                data = merged
+            end
+        end
+
+        local lseq, err = emit(step.type, data)
         if lseq == nil then
             return {
                 ok = false,
