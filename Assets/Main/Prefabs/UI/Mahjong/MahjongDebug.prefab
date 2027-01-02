@@ -5621,7 +5621,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 关卡重制（输入关卡数后点「重制」）
+  m_text: 关卡重制（输入关卡数后点重制）
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a7930c89158ce4714aa44b1c8e6b859f, type: 2}
   m_sharedMaterial: {fileID: -5829130730190251743, guid: a7930c89158ce4714aa44b1c8e6b859f, type: 2}
